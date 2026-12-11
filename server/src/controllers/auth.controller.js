@@ -69,9 +69,21 @@ async function forgotPassword(req, res) {
   return sendSuccess(res, result);
 }
 
+async function verifyResetOtp(req, res) {
+  const result = await authService.verifyResetOtp({
+    email: req.body.email,
+    otp: req.body.otp,
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, result);
+}
+
 async function resetPassword(req, res) {
   const result = await authService.resetPassword({
     token: req.body.token,
+    email: req.body.email,
+    otp: req.body.otp,
     newPassword: req.body.newPassword,
     ip: req.ip,
     requestId: req.requestId,
@@ -100,6 +112,7 @@ module.exports = {
   refresh,
   logout,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   changePassword,
   me,

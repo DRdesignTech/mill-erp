@@ -2,7 +2,7 @@ const path = require('path');
 const dotenv = require('dotenv');
 const { z } = require('zod');
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+dotenv.config({ path: [path.resolve(__dirname, '../../.env.local'), path.resolve(__dirname, '../../.env')] });
 
 const booleanEnv = z.enum(['true', 'false']).transform((v) => v === 'true');
 
@@ -12,6 +12,7 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']),
     CLIENT_ORIGIN: z.string().min(1, 'CLIENT_ORIGIN is required'),
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+    DATABASE_URL_UNPOOLED: z.string().min(1).optional(),
     TEST_DATABASE_URL: z.string().optional(),
 
     JWT_SECRET: z.string().optional(),

@@ -8,6 +8,13 @@ function buildPgConnectionConfig(rawUrl) {
   const url = new URL(rawUrl);
   const schema = url.searchParams.get('schema') || 'public';
   url.searchParams.delete('schema');
+
+  const isLocalHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (!isLocalHost && url.searchParams.get('sslmode') === 'require' && !url.searchParams.has('uselibpqcompat')) {
+    // Explicitly opt into verify-full semantics so pg-connection-string emits no security alias warning
+    url.searchParams.set('sslmode', 'verify-full');
+  }
+
   return {
     connectionString: url.toString(),
     schema,
@@ -18,9 +25,9 @@ const { connectionString, schema } = buildPgConnectionConfig(env.DATABASE_URL);
 
 const poolConfig = {
   connectionString,
-  max: 15,
+  max: 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 15000,
 };
 
 if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema) && schema !== 'public') {
