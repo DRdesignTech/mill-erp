@@ -1,0 +1,51 @@
+# Frontend Alignment Report
+
+Read-only inspection performed on `frontend/` (`src/utils/permissions.js`, `src/utils/constants.js`, `src/routes/`, `src/dummyData/`, `src/services/`, `src/store/`, `package.json`, `vite.config.js`). Nothing outside `server/` was modified.
+
+---
+
+## 1. Matches
+- **Six Roles**: Both frontend and backend model the same six roles: Owner (`OW`), Accountant (`AC`), Purchase Manager (`PM`), Purchase Executive (`PE`), Store Manager (`SM`), and Sales Executive (`SE`).
+- **CORS Origin**: Frontend runs on Vite dev server (`http://localhost:5173`, configured via `CLIENT_ORIGIN` in `server/.env` with `credentials: true` for httpOnly refresh cookies).
+- **JSON Field Naming**: Frontend uses `camelCase` across Redux state and service payloads (`roleCode`, `createdAt`, `lastLogin`, `bagWeightKg`, `financialYear`, `voucherNumber`). Backend M0 follows `camelCase` JSON envelopes (`{ data, meta }` / `{ error }`).
+- **Voucher Number Series**: Frontend `VOUCHER_PREFIXES` (`PUR/26-27/`, `INV/26-27/`, `RCT/26-27/`, `PAY/26-27/`, `EXP/26-27/`, `PKP/26-27/`, `JV/26-27/`, `CN/26-27/`, `DN/26-27/`) matches M0 `number_series` and `next_voucher_number(code, financial_year)` for FY April–March (`26-27`).
+- **Company & Mill Defaults**: `bagWeightKg: 50`, `financialYear: "2026-27"`, financial year start month `4` (April), and maker-checker rule match frontend `SEED_COMPANY_SETTINGS` and `ASSUMPTIONS.md`.
+- **Financial & Weight Precision**: Frontend stores money in integer paise (`Decimal(14,2)` in DB) and weight with 3 decimal places (`Decimal(14,3)` in DB).
+- **File Extensions**: Frontend `FileUploader` and `ExcelUploadPage` accept `.jpg`, `.jpeg`, `.png`, `.pdf`, `.xlsx`, `.xls`, `.csv`, matching M0 storage validation.
+- **Demo Users**: Frontend `SEED_USERS` lists the 6 role emails (`owner@demo.in`, `accounts@demo.in`, `purchase.manager@demo.in`, `purchase.exec@demo.in`, `store@demo.in`, `sales@demo.in`).
+
+---
+
+## 2. Differences (Backend Aligned to Frontend per Section 1)
+1. **Role Codes (`OW` vs `OWNER`, etc.)**:
+   - *Spec Section 5/6*: Uses `OWNER`, `ACCOUNTANT`, `PURCHASE_MANAGER`, `PURCHASE_EXECUTIVE`, `STORE_MANAGER`, `SALES_EXECUTIVE`.
+   - *Frontend (`src/utils/constants.js`, `src/utils/permissions.js`)*: Uses short 2-letter codes `OW`, `AC`, `PM`, `PE`, `SM`, `SE`.
+   - *Backend Decision*: Stored `OW`, `AC`, `PM`, `PE`, `SM`, `SE` in `roles.code` so `/auth/login`, `/me`, and `/roles` match the frontend directly. `idLetter` values remain `O`, `A`, `P`, `E`, `S`, `L` as specified in Section 7A.
+2. **Permission Keys**:
+   - *Spec Section 6/7*: Suggests `users.view/.create/.edit`, `roles.view/.edit`, `activity.view`, `settings.view/.edit`, `parties.vendors.*`, `parties.customers.*`, `documents.*`.
+   - *Frontend (`src/utils/permissions.js`)*: Uses `admin.users`, `admin.roles`, `admin.activity`, `admin.approvals`, `admin.settings`, `vendors.view/.create/.edit/.import/.sensitive`, `customers.view/.create/.edit/.import`, `imports.*`, `purchases.*`, `pickups.*`, `inventory.*`, `production.*`, `sales.*`, `receipts.*`, `payments.*`, `expenses.*`, `accounting.*`, `bank.*`, `reports.*`, `documents.view`, `documents.financial`.
+   - *Backend Decision*: Seeded **all frontend permission keys** (56 keys across 14 modules) and mapped M0 endpoints to them (`admin.users`, `admin.roles`, `admin.activity`, `admin.settings`, `documents.view`, `documents.financial`).
+3. **Landing Pages**:
+   - *Prompt Summary Table*: Listed role-specific landing pages (`/receipts`, `/approvals`, `/pickups`, `/inventory/stock`, `/sales/invoices`).
+   - *Actual Frontend (`frontend/src/utils/constants.js`)*: Currently sets `landing: '/dashboard'` for all six roles (`ROLES`), and `AppRoutes.jsx` redirects `/` to `/login`.
+4. **Auth Login Identifier & User Shape**:
+   - Frontend `LoginPage.jsx` currently sends `{ email, password }`; backend `POST /api/v1/auth/login` accepts `{ identifier, password }` (and also accepts `email` as an alias for `identifier` for smooth compatibility) where `identifier` matches either case-insensitive `email` or uppercase `userCode` (`JME26OAAA000`).
+   - Frontend `authSlice.js` expects `currentUser` with `id`, `name`, `email`, `mobile`, `roleCode`, `designation`, `status` (`'Active' | 'Inactive'`), `lastLogin`, `createdAt`. Backend returns all of those plus `userCode`, `isActive`, `mustChangePassword`, `lastLoginAt`, `roleId`, and top-level `{ user, roleCode, permissions, accessToken }` on `/auth/login` and `/me`.
+5. **Project Directory Layout**:
+   - Frontend lives inside `frontend/` (`C:\DDPL\Work\mill-erp\frontend`) while backend lives inside `server/` (`C:\DDPL\Work\mill-erp\server`), rather than frontend being at the root folder.
+
+---
+
+## 3. Suggestions for Later (Do Not Apply to Frontend in M0)
+1. **Wire Real Auth & `/me` Hydrated Permissions**: Replace `frontend/src/services/authService.js` simulated delay with `fetch` (`credentials: 'include'`) targeting `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/me`, and store `permissions` from `/me` into Redux `adminSlice.rolePermissions[roleCode]` on login/refresh.
+2. **Add `identifier` Label on Login Form**: Update the login email label/input in `frontend/src/pages/common/LoginPage.jsx` to "Email or User ID (`JME...`)" and display `user.userCode` in the user table, topbar user menu, and activity log.
+3. **Force Password Change Flow**: When `user.mustChangePassword === true` on login, redirect the user to `/profile` or a change-password modal calling `POST /api/v1/auth/change-password`.
+4. **Granular Users/Roles/Settings Permissions (Optional)**: Currently `admin.users` governs view, create, edit, and deactivate together. If non-Owner roles ever need read-only user lookup, split `admin.users` into `users.view`, `users.create`, `users.edit`.
+5. **Update `vite.config.js` Proxy (Optional)**: Add a `/api` dev proxy to `http://localhost:5000` in `frontend/vite.config.js` or configure `VITE_API_URL=http://localhost:5000/api/v1`.
+
+---
+
+## 4. Questions for Future Milestones
+1. Should `frontend/src/utils/constants.js` keep `/dashboard` as the landing route for all 6 roles, or restore role-specific landing routes (`/receipts`, `/approvals`, `/pickups`, `/inventory/stock`, `/sales/invoices`)?
+2. For M1+ vendor/customer endpoints, should `vendors.sensitive` also control field-level API masking of `pan` and `bankAccount` on the server (so API responses mask them for roles without `vendors.sensitive`), matching the frontend UI masking?
+3. When `SEED_DEMO_USERS=true` is used in development, does the frontend's "Switch Role (Demo Only)" menu need an explicit demo endpoint or should it be removed once real JWT auth is wired?

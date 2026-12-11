@@ -6,6 +6,6 @@ storage_uploads/
 src/generated/
 .windsurf
 .claude
-docs
+
 
 .env.example

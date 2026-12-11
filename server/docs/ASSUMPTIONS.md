@@ -1,0 +1,39 @@
+# Backend Milestone M0 - Assumptions & Setup Log
+
+## 1. Fixes Applied to the Existing `server/` Setup
+1. **Renamed `prisma7.config.ts` -> `prisma.config.js`**: Prisma 7 looks for `prisma.config.ts` or `prisma.config.js` automatically; the unusually named `prisma7.config.ts` required `--config` on every command. Using `prisma.config.js` (CommonJS, matching `"type": "commonjs"`) lets `npx prisma ...` and all `npm run db:*` scripts work natively on Windows PowerShell without extra flags.
+2. **Replaced Initial Prototype Schema & `db push` Workflow**: Removed the earlier ad-hoc `initDb` raw SQL table setup in favor of proper Prisma migrations (`prisma/migrations/`) with PostgreSQL extensions (`pgcrypto`, `pg_trgm`, `citext`), triggers, functions, and indexes.
+3. **Updated `package.json` Scripts & Added `eslint.config.js`**: Added `db:migrate`, `db:deploy`, `db:reset`, and `test` (`node --test --test-concurrency=1 tests/*.test.js`). Kept `db:push` for reference while documenting `db:migrate` / `db:deploy` as the required migration workflow. Added `eslint.config.js` (ESLint 10 flat config) so `npm run lint` executes cleanly on `src/`, `prisma/seed.js`, and `tests/`.
+4. **Recreated Empty `src/models/` Folder**: Maintained the empty `src/models/` directory per Section 3/4 convention (Prisma schema is the model layer; no files placed in `src/models/`).
+5. **Updated `.env.example` & Startup Validation**: Added all required M0 environment variables (`PORT`, `NODE_ENV`, `CLIENT_ORIGIN`, `DATABASE_URL`, `TEST_DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL_DAYS`, `COOKIE_SECURE`, `STORAGE_DRIVER`, `LOCAL_UPLOAD_DIR`, `MAX_UPLOAD_MB`, `USER_CODE_PREFIX`, `LOCKOUT_MAX_ATTEMPTS`, `LOCKOUT_MINUTES`, `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_PASSWORD`, `SEED_DEMO_USERS`, `DEMO_USER_PASSWORD`, `EMAIL_DRIVER`, `AWS_*`). Startup fails fast via Zod if required secrets/URLs are missing.
+
+## 2. Packages Added in M0 (Section 3.8)
+| Package | Type | Reason |
+| --- | --- | --- |
+| `swagger-ui-express` | dependency | Serves interactive OpenAPI 3.0 documentation at `/docs` |
+| `supertest` | devDependency | HTTP integration tests with Node's built-in `node:test` runner |
+
+## 3. Sensible Defaults & Design Decisions
+1. **Role Codes Aligned to Frontend (`OW`, `AC`, `PM`, `PE`, `SM`, `SE`)**: Stored the frontend's 2-letter role codes in `roles.code` instead of `OWNER`/`ACCOUNTANT`/etc. Both `OW` and `OWNER` are explicitly blocked in `POST /api/v1/users` (returning `403 FORBIDDEN`) so Owners can only be created via seed.
+2. **Role `idLetter` Mapping (Section 7A)**:
+   - `OW` (Owner) = `O`
+   - `AC` (Accountant) = `A`
+   - `PM` (Purchase Manager) = `P`
+   - `PE` (Purchase Executive) = `E` (avoids collision with `P` for Purchase Manager)
+   - `SM` (Store Manager) = `S`
+   - `SE` (Sales Executive) = `L` (avoids collision with `S` for Store Manager)
+3. **Permission Keys**: Used the exact 67 permission keys across the 14 modules from `frontend/src/utils/permissions.js` (e.g., `admin.users`, `admin.roles`, `admin.activity`, `admin.approvals`, `admin.settings`, `vendors.*`, `customers.*`, `documents.view`, `documents.financial`). `GET/POST/PATCH /users` checks `admin.users`; `/roles` & `/permissions` check `admin.roles`; `/activity` checks `admin.activity`; `/settings` checks `admin.settings`; `POST / GET /files` checks `documents.view`; `DELETE /files/:id` checks `documents.financial`.
+4. **Refresh Token Rotation & Reuse Detection**: Refresh tokens are 48-byte random opaque tokens hashed with SHA-256 before persistence in `refresh_tokens` with a `family_id`. Reusing a previously rotated/revoked token revokes the entire `family_id` and returns `401 UNAUTHENTICATED`.
+5. **Account Lockout**: Default `LOCKOUT_MAX_ATTEMPTS = 5` and `LOCKOUT_MINUTES = 15`. Failed logins increment `failed_attempts`; reaching the threshold sets `locked_until` and returns `429 RATE_LIMITED` (or `401` with lock notice—implemented as `429 RATE_LIMITED` with clear retry timestamp so automated checks distinguish lockout from bad password).
+6. **File Storage & Virus Scan Hook**:
+   - Local driver stores files in `LOCAL_UPLOAD_DIR` (resolved outside `src/` and never served statically) using random UUID keys (`YYYY/MM/<uuid>.<ext>`).
+   - File validation verifies magic-byte signatures (`JPG`, `PNG`, `PDF`, `XLSX/ZIP`, `XLS/OLE2`) and UTF-8 text sanity for `CSV`, rather than trusting file extensions alone.
+   - Download URLs (`/api/v1/files/:id/url`) issue HMAC-SHA256 signed tokens valid for 120 seconds, redeemed at `GET /api/v1/files/download/:token` (public signed endpoint without needing an Authorization header on `<img src>` or browser download links).
+   - `scanFileBuffer(buffer, meta)` hook in `src/lib/virusScanner.js` defaults to a clean pass-through stub ready for ClamAV integration.
+   - S3 storage driver (`src/lib/storage/s3Storage.js`) implements the full driver interface (`save`, `getSignedUrl`, `readStream`, `remove`) as a clearly documented stub when AWS credentials are not configured.
+7. **Email Sender Stub**: `src/lib/mailer.js` implements a driver interface (`console` in development logs reset links to stdout without exposing secrets in production; SMTP/SES can be plugged in later).
+8. **Optimistic Locking**: `PATCH /api/v1/users/:id` and `PUT /api/v1/settings` support an optional `version` integer field; if provided and mismatched, the service throws `409 CONFLICT`.
+9. **Test Database Isolation**: Tests run against `TEST_DATABASE_URL` (default `mill_erp_test` on the same PostgreSQL instance) and never touch development data in `mill_erp`.
+10. **Strict `.env` Configuration**: `src/configs/env.js` removes all hardcoded `.default(...)` values and HMAC fallback derivations; every setting (`PORT`, `NODE_ENV`, `CLIENT_ORIGIN`, `DATABASE_URL`, JWT secrets/TTLs, cookie/lockout/storage/email/owner vars) must come from `.env`, with legacy aliases supported (`JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`).
+11. **Standalone Owner Seed & Financial Year Rollover**: Extracted `prisma/seedOwner.js` (`npm run db:seed:owner`, shared by `prisma/seed.js`) to validate `.env` Owner credentials and check whether an Owner account or email already exists in DB. Added migration `202612110004_m0_auto_init_number_series` so `next_voucher_number` auto-initializes new financial years (`0001`) for allowed prefixes (`PUR`, `INV`, `RCT`, `PAY`, `EXP`, `PKP`, `JV`, `CN`, `DN`).
+12. **Frontend Handoff Guide**: Added `server/API.README.md` mapping all 28 `/api/v1` endpoints to their exact routes, components, and services in `frontend/src/`.
