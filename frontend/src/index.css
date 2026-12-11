@@ -1,0 +1,391 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Helvetica font family from public/font/ — excluding U+20B9 (₹) so Inter Variable renders the rupee glyph cleanly */
+@font-face {
+  font-family: 'Helvetica';
+  src: url('/font/helvetica-light-587ebe5a59211.ttf') format('truetype');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica';
+  src: url('/font/Helvetica.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica';
+  src: url('/font/Helvetica-Oblique.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica';
+  src: url('/font/Helvetica-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica';
+  src: url('/font/Helvetica-BoldOblique.ttf') format('truetype');
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica Compressed';
+  src: url('/font/helvetica-compressed-5871d14b6903a.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+@font-face {
+  font-family: 'Helvetica Rounded';
+  src: url('/font/helvetica-rounded-bold-5871d05ead8de.otf') format('opentype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-20B8, U+20BA-FFFF;
+}
+
+:root {
+  --color-palladian: #EEE9DF;
+  --color-oatmeal: #C9C1B1;
+  --color-blue: #2C3B4D;
+  --color-flame: #FFB162;
+  --color-truffle: #A35139;
+  --color-abyss: #1B2632;
+
+  --bg-page: #EEE9DF;
+  --bg-surface: #FAF8F4;
+  --bg-surface-alt: #F2EDE4;
+  --border-color: #C9C1B1;
+  --text-main: #1B2632;
+  --text-muted: #5B6572;
+  --bg-sidebar: #1B2632;
+  --text-sidebar: #C9C1B1;
+  --text-sidebar-active: #FFB162;
+  --bg-primary-btn: #FFB162;
+  --text-primary-btn: #1B2632;
+  --bg-secondary-btn: #2C3B4D;
+  --text-secondary-btn: #EEE9DF;
+  --text-accent: #A35139;
+  --color-success: #2F6B45;
+  --bg-success-soft: #E6F2EA;
+  --color-warning: #8A5A00;
+  --bg-warning-soft: #FDF3DF;
+  --color-danger: #9B2C2C;
+  --bg-danger-soft: #FCEAEA;
+  --color-info: #2B5C8A;
+  --bg-info-soft: #E8F0F8;
+  --chart-primary: #2C3B4D;
+}
+
+.dark {
+  --bg-page: #1B2632;
+  --bg-surface: #2C3B4D;
+  --bg-surface-alt: #243140;
+  --border-color: #44546A;
+  --text-main: #EEE9DF;
+  --text-muted: #A9B1BC;
+  --bg-sidebar: #141D27;
+  --text-sidebar: #C9C1B1;
+  --text-sidebar-active: #FFB162;
+  --bg-primary-btn: #FFB162;
+  --text-primary-btn: #1B2632;
+  --bg-secondary-btn: #EEE9DF;
+  --text-secondary-btn: #1B2632;
+  --text-accent: #FFB162;
+  --color-success: #7FCB9A;
+  --bg-success-soft: rgba(127, 203, 154, 0.14);
+  --color-warning: #F2C46D;
+  --bg-warning-soft: rgba(242, 196, 109, 0.14);
+  --color-danger: #F19A9A;
+  --bg-danger-soft: rgba(241, 154, 154, 0.14);
+  --color-info: #8FBDE8;
+  --bg-info-soft: rgba(143, 189, 232, 0.14);
+  --chart-primary: #EEE9DF;
+}
+
+@theme {
+  --font-heading: 'Helvetica', 'Inter Variable', Arial, sans-serif;
+  --font-body: 'Inter Variable', 'Helvetica', Arial, sans-serif;
+
+  --color-palladian: #EEE9DF;
+  --color-oatmeal: #C9C1B1;
+  --color-blue: #2C3B4D;
+  --color-flame: #FFB162;
+  --color-truffle: #A35139;
+  --color-abyss: #1B2632;
+
+  --color-page: var(--bg-page);
+  --color-surface: var(--bg-surface);
+  --color-surface-alt: var(--bg-surface-alt);
+  --color-border: var(--border-color);
+  --color-main: var(--text-main);
+  --color-muted: var(--text-muted);
+  --color-sidebar: var(--bg-sidebar);
+  --color-sidebar-text: var(--text-sidebar);
+  --color-sidebar-active: var(--text-sidebar-active);
+  --color-primary: var(--bg-primary-btn);
+  --color-primary-fg: var(--text-primary-btn);
+  --color-secondary: var(--bg-secondary-btn);
+  --color-secondary-fg: var(--text-secondary-btn);
+  --color-accent: var(--text-accent);
+  --color-success: var(--color-success);
+  --color-success-soft: var(--bg-success-soft);
+  --color-warning: var(--color-warning);
+  --color-warning-soft: var(--bg-warning-soft);
+  --color-danger: var(--color-danger);
+  --color-danger-soft: var(--bg-danger-soft);
+  --color-info: var(--color-info);
+  --color-info-soft: var(--bg-info-soft);
+}
+
+@layer base {
+  html, body {
+    background-color: var(--bg-page);
+    color: var(--text-main);
+    font-family: var(--font-body);
+    font-synthesis: none;
+    overflow-x: clip;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+    background: transparent;
+  }
+
+  /* Sleek thin scrollbars across all scrollable containers (tables, dropdowns, modals, panels) */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(48, 59, 46, 0.28) transparent;
+    }
+
+    .dark * {
+      scrollbar-color: rgba(238, 233, 223, 0.26) transparent;
+    }
+  }
+
+  *::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(48, 59, 46, 0.24);
+    border-radius: 9999px;
+    transition: background-color 0.15s ease;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(48, 59, 46, 0.44);
+  }
+
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(48, 59, 46, 0.58);
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background-color: rgba(238, 233, 223, 0.24);
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(238, 233, 223, 0.42);
+  }
+
+  .dark *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(238, 233, 223, 0.56);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+  }
+}
+
+/* Transparent scrollbar for sidebar and scrollable panels while keeping scroll functional */
+.sidebar-scroll,
+.scrollbar-transparent {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-scroll::-webkit-scrollbar,
+.scrollbar-transparent::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track,
+.sidebar-scroll::-webkit-scrollbar-thumb,
+.scrollbar-transparent::-webkit-scrollbar-track,
+.scrollbar-transparent::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+/* Custom shimmer sweep animation for skeleton loaders */
+@keyframes shimmer-sweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: rgba(201, 193, 177, 0.34);
+  background-image: linear-gradient(
+    90deg,
+    rgba(201, 193, 177, 0) 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    rgba(201, 193, 177, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-sweep 1.4s infinite linear;
+}
+
+.dark .skeleton-shimmer {
+  background-color: rgba(68, 84, 106, 0.38);
+  background-image: linear-gradient(
+    90deg,
+    rgba(68, 84, 106, 0) 0%,
+    rgba(238, 233, 223, 0.14) 50%,
+    rgba(68, 84, 106, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-sweep 1.4s infinite linear;
+}
+
+.skeleton-shimmer-dark {
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-sweep 1.4s infinite linear;
+}
+
+.tabular-nums-slashed {
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.font-heading-strict {
+  font-family: var(--font-heading);
+}
+
+.font-hero-display {
+  font-family: 'Bricolage Grotesque', 'Helvetica Rounded', var(--font-heading);
+}
+
+/* DataTable responsive truncation: expands smoothly using actual available slack without horizontal overflow */
+.dt-container .dt-trunc {
+  max-width: calc(var(--trunc-base, 120px) + var(--dt-bonus, 0px));
+}
+
+/* Welcome & Login allowed gradient */
+.erp-hero-gradient {
+  background: linear-gradient(135deg, #1B2632 0%, #2C3B4D 42%, #A35139 78%, #FFB162 100%);
+}
+
+/* Print stylesheet (A4) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    color: #1B2632 !important;
+  }
+
+  .dt-container,
+  .dt-scroll {
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    box-shadow: none !important;
+  }
+
+  .dt-container thead {
+    position: static !important;
+    display: table-header-group;
+  }
+
+  .dt-container tfoot {
+    display: table-footer-group;
+  }
+
+  .dt-container tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+    color: #1B2632 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}

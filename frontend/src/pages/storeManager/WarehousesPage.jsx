@@ -1,0 +1,122 @@
+import { useState } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { LuPlus, LuPencil, LuBuilding2 } from 'react-icons/lu';
+import { warehousesSelectors, saveWarehouseThunk } from '@/store/slices/mastersSlice';
+import { selectStockData } from '@/store/selectors/erpSelectors';
+import { pushToast } from '@/store/actions';
+import PageHeader from '@/components/shared/PageHeader';
+import Card from '@/components/ui/Card';
+import Modal from '@/components/ui/Modal';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+import Badge from '@/components/ui/Badge';
+
+export default function WarehousesPage() {
+  const dispatch = useDispatch();
+  const warehouses = useSelector(warehousesSelectors.selectAll);
+  const stockData = useSelector(selectStockData);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ code: '', name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
+  const [saving, setSaving] = useState(false);
+
+  const getWarehouseStockKg = (whId) =>
+    Object.values(stockData.byProductWarehouse)
+      .filter((x) => x.warehouseId === whId)
+      .reduce((s, x) => s + x.qtyKg, 0);
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return;
+    setSaving(true);
+    try {
+      const saved = await dispatch(saveWarehouseThunk({ ...form, capacityKg: Number(form.capacityKg) || 100000 })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
+      setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Warehouses & Godowns"
+        subtitle="Manage mill godowns, storage capacity, and current occupancy"
+        actions={
+          <Button
+            size="sm"
+            icon={LuPlus}
+            onClick={() => {
+              setForm({ code: `GDN-${String.fromCharCode(65 + warehouses.length)}`, name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
+              setOpen(true);
+            }}
+          >
+            Add Godown
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {warehouses.map((wh) => {
+          const usedKg = getWarehouseStockKg(wh.id);
+          const pct = Math.min(100, Math.round((usedKg / (wh.capacityKg || 1)) * 100));
+          return (
+            <Card
+              key={wh.id}
+              title={wh.name}
+              subtitle={`${wh.code} • ${wh.location}`}
+              action={<Badge status={wh.status} />}
+            >
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted inline-flex items-center gap-1"><LuBuilding2 className="h-3.5 w-3.5" /> In-Charge</span>
+                  <span className="font-medium text-main">{wh.managerName}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">Stored Stock</span>
+                  <span className="font-bold tabular-nums-slashed">{usedKg.toFixed(3)} KG ({(usedKg / 100).toFixed(1)} Qtl)</span>
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-muted mb-1">
+                    <span>Utilization ({pct}%)</span>
+                    <span>Cap: {(wh.capacityKg / 1000).toFixed(0)} Ton</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-surface-alt overflow-hidden">
+                    <div className="h-full bg-secondary" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon={LuPencil}
+                  onClick={() => {
+                    setForm({ ...wh });
+                    setOpen(true);
+                  }}
+                >
+                  Edit Godown
+                </Button>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+
+      <Modal open={open} onClose={() => setOpen(false)} title={form.id ? 'Edit Godown' : 'New Godown'} size="sm">
+        <form onSubmit={handleSave} className="space-y-3">
+          <Input label="Godown Code" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <Input label="Godown Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input label="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Capacity (KG)" type="number" value={form.capacityKg} onChange={(e) => setForm({ ...form, capacityKg: e.target.value })} />
+            <Input label="In-Charge" value={form.managerName} onChange={(e) => setForm({ ...form, managerName: e.target.value })} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Save</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

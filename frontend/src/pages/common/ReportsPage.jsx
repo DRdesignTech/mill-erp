@@ -1,0 +1,265 @@
+import { useState, useMemo, useEffect } from 'react';
+import { useSelector } from 'react-redux';
+import { useParams, useNavigate } from 'react-router';
+import { LuPrinter, LuChartBar, LuArrowLeft } from 'react-icons/lu';
+import { REPORT_DEFINITIONS } from '@/utils/reportConfigs';
+import {
+  vendorsSelectors,
+  customersSelectors,
+  productsSelectors,
+} from '@/store/slices/mastersSlice';
+import {
+  selectStockData,
+  selectVendorBalances,
+  selectCustomerBalances,
+  selectFinancialStatements,
+} from '@/store/selectors/erpSelectors';
+import { PAYMENT_MODES, TODAY_ISO } from '@/utils/constants';
+import { formatINR } from '@/utils/formatters';
+import { usePermission } from '@/hooks/usePermission';
+import { useTableFilters } from '@/hooks/useTableFilters';
+import PageHeader from '@/components/shared/PageHeader';
+import Card from '@/components/ui/Card';
+import DataTable from '@/components/shared/DataTable';
+import DateRangePicker from '@/components/shared/DateRangePicker';
+import Select from '@/components/ui/Select';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+
+export default function ReportsPage() {
+  const { type } = useParams();
+  const navigate = useNavigate();
+  const { can } = usePermission();
+
+  const visibleReports = useMemo(
+    () => REPORT_DEFINITIONS.filter((r) => can('reports.finance') || can(r.perm)),
+    [can]
+  );
+
+  const activeConfig = visibleReports.find((r) => r.key === type) || null;
+
+  const vendors = useSelector(vendorsSelectors.selectAll);
+  const customers = useSelector(customersSelectors.selectAll);
+  const products = useSelector(productsSelectors.selectAll);
+  const vendorsMap = useSelector(vendorsSelectors.selectEntities);
+  const customersMap = useSelector(customersSelectors.selectEntities);
+  const purchases = useSelector((state) => state.purchases.purchases);
+  const pickups = useSelector((state) => state.pickups.pickups);
+  const production = useSelector((state) => state.inventory.productionBatches);
+  const invoices = useSelector((state) => state.salesFinance.invoices);
+  const receipts = useSelector((state) => state.salesFinance.receipts);
+  const payments = useSelector((state) => state.salesFinance.payments);
+  const expenses = useSelector((state) => state.salesFinance.expenses);
+  const bankStatements = useSelector((state) => state.accounting.bankStatements);
+  const stockData = useSelector(selectStockData);
+  const vendorBal = useSelector(selectVendorBalances);
+  const customerBal = useSelector(selectCustomerBalances);
+  const fs = useSelector(selectFinancialStatements);
+
+  const [fromDate, setFromDate] = useState('2026-06-01');
+  const [toDate, setToDate] = useState(TODAY_ISO);
+  const [vendorId, setVendorId] = useState('ALL');
+  const [customerId, setCustomerId] = useState('ALL');
+  const [productId, setProductId] = useState('ALL');
+  const [mode, setMode] = useState('ALL');
+  const [employee, setEmployee] = useState('ALL');
+  const [vehicle, setVehicle] = useState('');
+  const [status, setStatus] = useState('ALL');
+  const { filters, setFilter, setSort } = useTableFilters({ pageSize: 12 });
+
+  useEffect(() => {
+    setFilter('page', 1);
+  }, [type, fromDate, toDate, vendorId, customerId, productId, mode, employee, vehicle, status, setFilter]);
+
+  const rawRows = useMemo(() => {
+    if (!activeConfig) return [];
+    switch (activeConfig.key) {
+      case 'purchase':
+        return purchases.map((p) => ({
+          ...p,
+          vendorName: vendorsMap[p.vendorId]?.name || p.vendorId,
+          productId: p.lines?.[0]?.productId,
+          productName: p.lines?.[0]?.productName || '—',
+          weightKg: (p.lines || []).reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
+        }));
+      case 'sales':
+        return invoices.map((i) => ({
+          ...i,
+          customerName: customersMap[i.customerId]?.name || i.customerId,
+          productId: i.lines?.[0]?.productId,
+          productName: i.lines?.[0]?.productName || '—',
+        }));
+      case 'vendor-ledger':
+        return vendors.map((v) => ({
+          id: v.id,
+          vendorId: v.id,
+          code: v.code,
+          name: v.name,
+          ...(vendorBal[v.id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, balancePaise: 0 }),
+        }));
+      case 'customer-ledger':
+        return customers.map((c) => ({
+          id: c.id,
+          customerId: c.id,
+          code: c.code,
+          name: c.name,
+          ...(customerBal[c.id] || { openingPaise: 0, invoicedPaise: 0, receivedPaise: 0, balancePaise: 0 }),
+        }));
+      case 'pickup':
+      case 'transportation':
+        return pickups.map((p) => ({ ...p, date: p.pickupDate }));
+      case 'stock':
+        return stockData.productStocks.map((p) => ({ ...p, productId: p.id }));
+      case 'production':
+        return production;
+      case 'payment':
+        return payments.map((p) => ({
+          ...p,
+          partyName: p.partyType === 'customer' ? customersMap[p.partyId]?.name : vendorsMap[p.partyId]?.name || p.partyId,
+        }));
+      case 'receipt':
+        return receipts.map((r) => ({
+          ...r,
+          customerName: customersMap[r.customerId]?.name || r.customerId,
+          refStr: r.utr || r.rrn || r.transactionId || '—',
+          reconStatus: r.reconciled ? 'Matched' : 'Not reconciled',
+        }));
+      case 'expense':
+        return expenses;
+      case 'outstanding':
+        return [
+          ...customers
+            .map((c) => ({ id: `c-${c.id}`, partyType: 'Customer (Receivable)', partyName: c.name, balancePaise: customerBal[c.id]?.balancePaise || 0 }))
+            .filter((x) => x.balancePaise > 0),
+          ...vendors
+            .map((v) => ({ id: `v-${v.id}`, partyType: 'Vendor (Payable)', partyName: v.name, balancePaise: vendorBal[v.id]?.balancePaise || 0 }))
+            .filter((x) => x.balancePaise > 0),
+        ];
+      case 'bank-reconciliation':
+        return bankStatements.flatMap((s) => s.rows.map((r) => ({ ...r, statementFile: s.fileName })));
+      case 'profit-loss':
+        return [
+          ...fs.incomeRows.map((r) => ({ id: r.id, group: 'Income', name: r.name, amountPaise: r.closingCreditPaise - r.closingDebitPaise })),
+          ...fs.expenseRows.map((r) => ({ id: r.id, group: 'Expense', name: r.name, amountPaise: r.closingDebitPaise - r.closingCreditPaise })),
+          { id: 'net', group: 'Summary', name: fs.netProfitPaise >= 0 ? 'Net Profit' : 'Net Loss', amountPaise: fs.netProfitPaise },
+        ];
+      default:
+        return [];
+    }
+  }, [activeConfig, purchases, invoices, vendors, customers, vendorsMap, customersMap, vendorBal, customerBal, pickups, stockData, production, payments, receipts, expenses, bankStatements, fs]);
+
+  const filteredRows = useMemo(() => {
+    if (!activeConfig) return [];
+    return rawRows.filter((r) => {
+      if (activeConfig.filters.includes('dateRange') && r.date) {
+        if (fromDate && r.date < fromDate) return false;
+        if (toDate && r.date > toDate) return false;
+      }
+      if (vendorId !== 'ALL' && r.vendorId !== vendorId) return false;
+      if (customerId !== 'ALL' && r.customerId !== customerId) return false;
+      if (productId !== 'ALL' && r.productId !== productId) return false;
+      if (mode !== 'ALL' && r.mode !== mode) return false;
+      if (employee !== 'ALL' && r.pickupPerson !== employee) return false;
+      if (vehicle && !(r.vehicleNumber || '').toLowerCase().includes(vehicle.toLowerCase())) return false;
+      if (status !== 'ALL' && r.status !== status) return false;
+      return true;
+    });
+  }, [activeConfig, rawRows, fromDate, toDate, vendorId, customerId, productId, mode, employee, vehicle, status]);
+
+  if (!activeConfig) {
+    return (
+      <div>
+        <PageHeader title="Reports Hub" subtitle="Real-time operational, inventory, and financial reports with CSV, Excel & PDF export" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {visibleReports.map((rep) => (
+            <Card key={rep.key} title={rep.title} subtitle={rep.description}>
+              <Button size="sm" variant="outline" icon={LuChartBar} onClick={() => navigate(`/reports/${rep.key}`)}>
+                Open Report
+              </Button>
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const columnsWithTotals = activeConfig.columns.map((c) =>
+    c.sumKey
+      ? { ...c, footer: (list) => formatINR(list.reduce((s, r) => s + (Number(r[c.sumKey]) || 0), 0)) }
+      : c
+  );
+
+  const uniqueEmployees = [...new Set(pickups.map((p) => p.pickupPerson).filter(Boolean))];
+  const uniqueStatuses = [...new Set(rawRows.map((r) => r.status).filter(Boolean))];
+
+  return (
+    <div className="space-y-4">
+      <div className="no-print">
+        <PageHeader
+          title={activeConfig.title}
+          subtitle={activeConfig.description}
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/reports')}>
+                All Reports
+              </Button>
+              <Button variant="secondary" size="sm" icon={LuPrinter} onClick={() => window.print()}>
+                Print / PDF
+              </Button>
+            </div>
+          }
+        />
+
+        <div className="rounded-lg border border-border bg-surface p-3 mb-4 flex flex-wrap items-end gap-3">
+          {activeConfig.filters.includes('dateRange') && (
+            <DateRangePicker label="Date Range" fromDate={fromDate} toDate={toDate} onFromChange={setFromDate} onToChange={setToDate} />
+          )}
+          {activeConfig.filters.includes('vendor') && (
+            <Select label="Vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)} options={[{ value: 'ALL', label: 'All Vendors' }, ...vendors.map((v) => ({ value: v.id, label: v.name }))]} />
+          )}
+          {activeConfig.filters.includes('customer') && (
+            <Select label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)} options={[{ value: 'ALL', label: 'All Customers' }, ...customers.map((c) => ({ value: c.id, label: c.name }))]} />
+          )}
+          {activeConfig.filters.includes('product') && (
+            <Select label="Product" value={productId} onChange={(e) => setProductId(e.target.value)} options={[{ value: 'ALL', label: 'All Products' }, ...products.map((p) => ({ value: p.id, label: p.name }))]} />
+          )}
+          {activeConfig.filters.includes('mode') && (
+            <Select label="Payment Mode" value={mode} onChange={(e) => setMode(e.target.value)} options={[{ value: 'ALL', label: 'All Modes' }, ...PAYMENT_MODES.map((m) => ({ value: m, label: m }))]} />
+          )}
+          {activeConfig.filters.includes('employee') && (
+            <Select label="Pickup Person" value={employee} onChange={(e) => setEmployee(e.target.value)} options={[{ value: 'ALL', label: 'All Staff' }, ...uniqueEmployees.map((e) => ({ value: e, label: e }))]} />
+          )}
+          {activeConfig.filters.includes('vehicle') && (
+            <Input label="Vehicle #" value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="MH-35..." />
+          )}
+          {activeConfig.filters.includes('status') && (
+            <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: 'ALL', label: 'All Statuses' }, ...uniqueStatuses.map((s) => ({ value: s, label: s }))]} />
+          )}
+        </div>
+      </div>
+
+      <div className="hidden print:block border-b border-border pb-2 mb-3">
+        <h1 className="text-lg font-bold text-main">{activeConfig.title}</h1>
+        <p className="text-xs text-muted">{activeConfig.description}</p>
+      </div>
+
+      <DataTable
+        columns={columnsWithTotals}
+        data={filteredRows}
+        sortBy={filters.sortBy}
+        sortDir={filters.sortDir}
+        onSort={setSort}
+        page={filters.page}
+        pageSize={filters.pageSize}
+        onPageChange={(p) => setFilter('page', p)}
+        onPageSizeChange={(size) => setFilter('pageSize', size)}
+        pageSizeOptions={[8, 12, 20, 50]}
+        alwaysShowPagination
+        itemLabel="records"
+        scrollClassName="overflow-x-auto"
+        showTotals={activeConfig.columns.some((c) => c.sumKey)}
+        exportFileName={`mill-erp-${activeConfig.key}-report`}
+      />
+    </div>
+  );
+}

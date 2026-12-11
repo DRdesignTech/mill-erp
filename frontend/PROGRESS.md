@@ -1,0 +1,65 @@
+# Build Progress & Route Checklist
+
+## Build Steps
+- [x] Step 1: Project setup, theme tokens, fonts, CSS, base UI components
+- [x] Step 2: Seed data, Redux store and slices, services, accounting and stock logic
+- [x] Step 3: Login, layout, permissions, error pages
+- [x] Step 4: Admin, vendors, customers, transporters
+- [x] Step 5: Excel automation, purchases, approvals
+- [x] Step 6: Pickups
+- [x] Step 7: Inventory, production
+- [x] Step 8: Sales, receipts, payments, expenses
+- [x] Step 9: Accounting, bank reconciliation
+- [x] Step 10: Dashboard, reports, notifications, documents
+- [x] Step 11: Final check & documentation
+
+## All 49 Routes Checklist
+- [x] 1. `/login` — Login
+- [x] 2. `/forgot-password`, `/reset-password` — Forgot & Reset Password
+- [x] 3. `/profile` — Profile & Change Password
+- [x] 4. `/403`, `/session-expired`, `*` — Error Pages (403, 404, Session Expired)
+- [x] 5. `/admin/users` — Users (list, add, edit, deactivate)
+- [x] 6. `/admin/roles` — Roles & Permissions
+- [x] 7. `/admin/activity` — Activity Log
+- [x] 8. `/admin/approvals` — Approval Workflow Settings
+- [x] 9. `/admin/settings` — Company Settings
+- [x] 10. `/vendors`, `/vendors/new`, `/vendors/:id`, `/vendors/:id/edit` — Vendors
+- [x] 11. `/customers`, `/customers/new`, `/customers/:id`, `/customers/:id/edit` — Customers
+- [x] 12. `/transporters` — Transporters
+- [x] 13. `/vendors/import`, `/customers/import` — Import Vendors & Customers
+- [x] 14. `/purchase-imports/new` — Excel Upload
+- [x] 15. `/purchase-imports/:id/mapping` — Preview & Column Mapping
+- [x] 16. `/purchase-imports/:id/review` — Review & Approval
+- [x] 17. `/purchase-imports` — Upload History
+- [x] 18. `/purchase-imports/templates` — Mapping Templates
+- [x] 19. `/purchases` — Purchase List
+- [x] 20. `/purchases/new`, `/purchases/:id/edit` — Purchase Create & Edit
+- [x] 21. `/purchases/:id` — Purchase Detail
+- [x] 22. `/purchase-returns` — Purchase Returns
+- [x] 23. `/approvals` — Approvals Inbox
+- [x] 24. `/pickups` — Pickup List & Status Board
+- [x] 25. `/pickups/new`, `/pickups/:id` — Pickup Create, Edit, Detail
+- [x] 26. `/inventory/products` — Categories & Varieties
+- [x] 27. `/inventory/warehouses` — Warehouses / Godowns
+- [x] 28. `/inventory/stock` — Stock Overview & Low-Stock Alerts
+- [x] 29. `/inventory/movements` — Inward, Outward, Dispatch
+- [x] 30. `/inventory/transfers`, `/inventory/adjustments`, `/inventory/opening` — Transfers, Adjustments, Opening Stock
+- [x] 31. `/production` — Production Batches (Optional)
+- [x] 32. `/sales/invoices` — Invoice List
+- [x] 33. `/sales/invoices/new`, `/sales/invoices/:id/edit` — Invoice Create & Edit
+- [x] 34. `/sales/invoices/:id` — Invoice Detail
+- [x] 35. `/sales/returns`, `/sales/notes` — Sales Returns, Credit & Debit Notes
+- [x] 36. `/receipts`, `/receipts/new`, `/receipts/:id` — Receipts & Payment Screenshots
+- [x] 37. `/payments` — Vendor Payments, Advances, Customer Refunds
+- [x] 38. `/expenses` — Expenses
+- [x] 39. `/accounting/accounts` — Chart of Accounts, Cash & Bank Accounts
+- [x] 40. `/accounting/vouchers` — Journal & Contra Vouchers
+- [x] 41. `/accounting/ledgers` — Ledgers
+- [x] 42. `/accounting/books` — Day, Cash & Bank Books, Account Statements
+- [x] 43. `/accounting/statements` — Trial Balance, P&L, Balance Sheet
+- [x] 44. `/bank/statements` — Bank Statement Upload & History
+- [x] 45. `/bank/reconcile/:id` — Reconciliation
+- [x] 46. `/dashboard` — Dashboard
+- [x] 47. `/reports`, `/reports/:type` — Reports Hub & Viewer
+- [x] 48. `/notifications` — Notifications
+- [x] 49. `/documents` — Document Centre

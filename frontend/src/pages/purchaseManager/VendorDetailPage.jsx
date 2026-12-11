@@ -1,0 +1,163 @@
+import { useState, useMemo } from 'react';
+import { useSelector } from 'react-redux';
+import { useParams, useNavigate } from 'react-router';
+import { LuPencil, LuArrowLeft } from 'react-icons/lu';
+import { vendorsSelectors } from '@/store/slices/mastersSlice';
+import { selectVendorBalances, selectLedgerPostings, selectAllDocuments } from '@/store/selectors/erpSelectors';
+import { formatINR, formatDate, maskSensitive } from '@/utils/formatters';
+import { usePermission } from '@/hooks/usePermission';
+import PageHeader from '@/components/shared/PageHeader';
+import Card from '@/components/ui/Card';
+import Tabs from '@/components/ui/Tabs';
+import Badge from '@/components/ui/Badge';
+import Button from '@/components/ui/Button';
+import DataTable from '@/components/shared/DataTable';
+import StatCard from '@/components/shared/StatCard';
+
+export default function VendorDetailPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { can } = usePermission();
+  const vendor = useSelector((state) => vendorsSelectors.selectById(state, id));
+  const balances = useSelector(selectVendorBalances);
+  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.vendorId === id));
+  const postings = useSelector(selectLedgerPostings);
+  const allDocs = useSelector(selectAllDocuments);
+  const [tab, setTab] = useState('overview');
+
+  const bal = balances[id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, returnsPaise: 0, balancePaise: 0 };
+  const showSensitive = can('vendors.sensitive');
+
+  const ledgerRows = useMemo(
+    () => postings.filter((p) => p.partyType === 'vendor' && p.partyId === id),
+    [postings, id]
+  );
+
+  const vendorDocs = useMemo(
+    () => allDocs.filter((d) => purchases.some((p) => p.voucherNumber === d.reference)),
+    [allDocs, purchases]
+  );
+
+  if (!vendor) {
+    return (
+      <div className="p-8 text-center">
+        <p className="text-sm text-muted">Vendor not found.</p>
+        <Button className="mt-3" onClick={() => navigate('/vendors')}>Back to Vendors</Button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title={vendor.name}
+        subtitle={`${vendor.code} • ${vendor.vendorType}`}
+        badge={<Badge status={vendor.status} />}
+        actions={
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/vendors')}>Back</Button>
+            {can('vendors.edit') && (
+              <Button size="sm" icon={LuPencil} onClick={() => navigate(`/vendors/${vendor.id}/edit`)}>Edit Vendor</Button>
+            )}
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <StatCard label="Opening Balance" value={formatINR(bal.openingPaise)} />
+        <StatCard label="Total Purchased" value={formatINR(bal.purchasedPaise)} />
+        <StatCard label="Paid & Returns" value={formatINR(bal.paidPaise + bal.returnsPaise)} />
+        <StatCard label="Net Payable Outstanding" value={formatINR(bal.balancePaise)} tone={bal.balancePaise > 0 ? 'warning' : 'success'} />
+      </div>
+
+      <Tabs
+        activeTab={tab}
+        onChange={setTab}
+        className="mb-4"
+        tabs={[
+          { key: 'overview', label: 'Overview' },
+          { key: 'history', label: 'Purchase History', count: purchases.length },
+          { key: 'ledger', label: 'Ledger Statement', count: ledgerRows.length },
+          { key: 'outstanding', label: 'Outstanding' },
+          { key: 'documents', label: 'Documents', count: vendorDocs.length },
+        ]}
+      />
+
+      {tab === 'overview' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card title="Contact & Tax Registration">
+            <dl className="grid grid-cols-2 gap-y-2 text-xs">
+              <dt className="text-muted">Contact Person</dt><dd className="font-medium">{vendor.contactPerson}</dd>
+              <dt className="text-muted">Mobile</dt><dd className="tabular-nums-slashed">{vendor.mobile}</dd>
+              <dt className="text-muted">GSTIN</dt><dd className="tabular-nums-slashed font-medium">{vendor.gstin || '—'}</dd>
+              <dt className="text-muted">PAN</dt><dd className="tabular-nums-slashed">{showSensitive ? vendor.pan : maskSensitive(vendor.pan, 3)}</dd>
+              <dt className="text-muted">Payment Terms</dt><dd>{vendor.paymentTerms}</dd>
+              <dt className="text-muted">Address</dt><dd>{vendor.address}</dd>
+            </dl>
+          </Card>
+          <Card title="Bank Settlement Details" subtitle={!showSensitive ? 'Masked for your role' : undefined}>
+            <dl className="grid grid-cols-2 gap-y-2 text-xs">
+              <dt className="text-muted">Bank Name</dt><dd className="font-medium">{vendor.bankName || '—'}</dd>
+              <dt className="text-muted">Account Number</dt><dd className="tabular-nums-slashed">{showSensitive ? vendor.bankAccount : maskSensitive(vendor.bankAccount)}</dd>
+              <dt className="text-muted">IFSC</dt><dd className="tabular-nums-slashed">{vendor.ifsc || '—'}</dd>
+            </dl>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'history' && (
+        <DataTable
+          data={purchases}
+          onRowClick={(r) => navigate(`/purchases/${r.id}`)}
+          columns={[
+            { key: 'voucherNumber', label: 'Voucher #', render: (r) => <span className="font-bold">{r.voucherNumber}</span> },
+            { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
+            { key: 'source', label: 'Source', render: (r) => <Badge status={r.source} /> },
+            { key: 'finalAmountPaise', label: 'Final Amount', align: 'right', render: (r) => formatINR(r.finalAmountPaise) },
+            { key: 'status', label: 'Approval', render: (r) => <Badge status={r.status} /> },
+            { key: 'paymentStatus', label: 'Payment', render: (r) => <Badge status={r.paymentStatus} /> },
+          ]}
+        />
+      )}
+
+      {tab === 'ledger' && (
+        <DataTable
+          data={ledgerRows}
+          columns={[
+            { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
+            { key: 'voucherNumber', label: 'Voucher #' },
+            { key: 'narration', label: 'Particulars' },
+            { key: 'debitPaise', label: 'Debit (₹)', align: 'right', render: (r) => (r.debitPaise ? formatINR(r.debitPaise) : '—') },
+            { key: 'creditPaise', label: 'Credit (₹)', align: 'right', render: (r) => (r.creditPaise ? formatINR(r.creditPaise) : '—') },
+          ]}
+        />
+      )}
+
+      {tab === 'outstanding' && (
+        <DataTable
+          data={purchases.filter((p) => p.status === 'Approved' && p.paymentStatus !== 'Paid')}
+          onRowClick={(r) => navigate(`/purchases/${r.id}`)}
+          columns={[
+            { key: 'voucherNumber', label: 'Voucher #' },
+            { key: 'date', label: 'Bill Date', render: (r) => formatDate(r.date) },
+            { key: 'dueDate', label: 'Due Date', render: (r) => formatDate(r.dueDate) },
+            { key: 'finalAmountPaise', label: 'Amount', align: 'right', render: (r) => formatINR(r.finalAmountPaise) },
+            { key: 'paymentStatus', label: 'Status', render: (r) => <Badge status={r.paymentStatus} /> },
+          ]}
+        />
+      )}
+
+      {tab === 'documents' && (
+        <DataTable
+          data={vendorDocs}
+          columns={[
+            { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
+            { key: 'docType', label: 'Type' },
+            { key: 'fileName', label: 'File Name' },
+            { key: 'reference', label: 'Voucher #' },
+          ]}
+        />
+      )}
+    </div>
+  );
+}

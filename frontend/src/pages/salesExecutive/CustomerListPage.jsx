@@ -1,0 +1,155 @@
+import { useMemo } from 'react';
+import { useSelector } from 'react-redux';
+import { useNavigate } from 'react-router';
+import { LuPlus, LuUpload, LuEye, LuPencil } from 'react-icons/lu';
+import { customersSelectors } from '@/store/slices/mastersSlice';
+import { selectCustomerBalances } from '@/store/selectors/erpSelectors';
+import { formatINR } from '@/utils/formatters';
+import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
+import { usePermission } from '@/hooks/usePermission';
+import { useTableFilters } from '@/hooks/useTableFilters';
+import PageHeader from '@/components/shared/PageHeader';
+import FilterBar from '@/components/shared/FilterBar';
+import DataTable from '@/components/shared/DataTable';
+import Button from '@/components/ui/Button';
+import Badge from '@/components/ui/Badge';
+
+export default function CustomerListPage() {
+  const navigate = useNavigate();
+  const { can } = usePermission();
+  const customers = useSelector(customersSelectors.selectAll);
+  const balances = useSelector(selectCustomerBalances);
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+
+  const rows = useMemo(() => {
+    const q = filters.q.toLowerCase();
+    return customers
+      .map((c) => ({ ...c, outstandingPaise: balances[c.id]?.balancePaise || 0 }))
+      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.mobile.includes(q) || (c.gstin || '').toLowerCase().includes(q));
+  }, [customers, balances, filters.q]);
+
+  const custCol = (col) => alignCol(col, COMPACT_COL_OPTS);
+
+  const columns = [
+    custCol({ key: 'code', label: 'Code', sortable: true, cellClassName: 'tabular-nums-slashed font-medium' }),
+    custCol({
+      key: 'name',
+      label: 'Customer Name',
+      sortable: true,
+      render: (r) => <span className="font-bold text-main">{renderTruncated(r.name, 'max-w-[70px] xl:max-w-[160px] 2xl:max-w-[210px]')}</span>,
+    }),
+    custCol({
+      key: 'contactPerson',
+      label: 'Contact',
+      render: (r) => renderTruncated(r.contactPerson, 'max-w-[56px] xl:max-w-[130px]'),
+    }),
+    custCol({ key: 'mobile', label: 'Mobile', cellClassName: 'tabular-nums-slashed' }),
+    custCol({
+      key: 'gstin',
+      label: 'GSTIN',
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) => renderTruncated(r.gstin || '—', 'max-w-[62px] xl:max-w-[145px]'),
+    }),
+    custCol({
+      key: 'creditLimitPaise',
+      label: 'Credit Limit',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) => formatINR(r.creditLimitPaise),
+    }),
+    custCol({
+      key: 'outstandingPaise',
+      label: 'Receivable Balance',
+      align: 'right',
+      sortable: true,
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) => (
+        <span className={`font-bold ${r.outstandingPaise > r.creditLimitPaise ? 'text-danger' : 'text-main'}`}>
+          {formatINR(r.outstandingPaise)}
+        </span>
+      ),
+      footer: (list) => formatINR(list.reduce((s, r) => s + r.outstandingPaise, 0)),
+    }),
+    custCol({
+      key: 'status',
+      label: 'Status',
+      headerClassName: '!pl-2.5',
+      cellClassName: '!pl-2.5',
+      render: (r) => <Badge status={r.status} className={COMPACT_BADGE} />,
+    }),
+    custCol({
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      noExport: true,
+      render: (r) => (
+        <div className="inline-flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+            icon={LuEye}
+            aria-label="View customer"
+            title="View"
+            onClick={() => navigate(`/customers/${r.id}`)}
+          />
+          {can('customers.edit') && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              icon={LuPencil}
+              aria-label="Edit customer"
+              title="Edit"
+              onClick={() => navigate(`/customers/${r.id}/edit`)}
+            />
+          )}
+        </div>
+      ),
+    }),
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        title="Customers & Wholesale Buyers"
+        subtitle={`${customers.length} active customers across Maharashtra, MP, CG, TS & GJ`}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {can('customers.import') && (
+              <Button variant="outline" size="sm" icon={LuUpload} onClick={() => navigate('/customers/import')}>
+                Import Excel
+              </Button>
+            )}
+            {can('customers.create') && (
+              <Button size="sm" icon={LuPlus} onClick={() => navigate('/customers/new')}>
+                Add Customer
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search customer, mobile, GSTIN..." onReset={resetFilters} />
+
+      <DataTable
+        columns={columns}
+        data={rows}
+        sortBy={filters.sortBy}
+        sortDir={filters.sortDir}
+        onSort={setSort}
+        page={filters.page}
+        pageSize={filters.pageSize}
+        onPageChange={(p) => setFilter('page', p)}
+        onPageSizeChange={(size) => setFilter('pageSize', size)}
+        pageSizeOptions={[8, 12, 20, 50]}
+        alwaysShowPagination
+        itemLabel="customers"
+        scrollClassName="overflow-x-auto"
+        onRowClick={(r) => navigate(`/customers/${r.id}`)}
+        showTotals
+        exportFileName="mill-erp-customers"
+      />
+    </div>
+  );
+}

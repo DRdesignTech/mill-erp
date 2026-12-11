@@ -1,0 +1,182 @@
+import { useSelector } from 'react-redux';
+import { LuPlus, LuTrash2 } from 'react-icons/lu';
+import { productsSelectors } from '@/store/slices/mastersSlice';
+import { UNITS, GST_RATES } from '@/utils/constants';
+import { convertToKg, formatINR, toPaise } from '@/utils/formatters';
+import Button from '@/components/ui/Button';
+import Select from '@/components/ui/Select';
+
+export default function LineItems({ lines = [], onChange, showGst = false, isIntraState = true }) {
+  const products = useSelector(productsSelectors.selectAll);
+  const bagWeightKg = useSelector((state) => state.admin.companySettings.bagWeightKg || 50);
+
+  const recalcLine = (line) => {
+    const qty = Number(line.quantity) || 0;
+    const ratePaise = Number(line.ratePaise) || 0;
+    const grossPaise = Math.round(qty * ratePaise);
+    const discountPaise = Number(line.discountPaise) || 0;
+    const taxablePaise = Math.max(0, grossPaise - discountPaise);
+    const gstRate = showGst ? Number(line.gstRate) || 0 : 0;
+    const gstPaise = Math.round((taxablePaise * gstRate) / 100);
+    const cgstPaise = isIntraState ? Math.round(gstPaise / 2) : 0;
+    const sgstPaise = isIntraState ? gstPaise - cgstPaise : 0;
+    const igstPaise = isIntraState ? 0 : gstPaise;
+    const weightKg = convertToKg(qty, line.unit || 'Quintal', bagWeightKg);
+    return {
+      ...line,
+      weightKg,
+      amountPaise: grossPaise,
+      taxablePaise,
+      cgstPaise,
+      sgstPaise,
+      igstPaise,
+      lineTotalPaise: taxablePaise + cgstPaise + sgstPaise + igstPaise,
+    };
+  };
+
+  const updateLine = (idx, patch) => {
+    const next = lines.map((l, i) => (i === idx ? recalcLine({ ...l, ...patch }) : l));
+    onChange(next);
+  };
+
+  const addLine = () => {
+    const first = products[0];
+    const base = {
+      id: `line-${Date.now()}-${lines.length}`,
+      productId: first?.id || '',
+      category: first?.category || '',
+      productName: first?.name || '',
+      hsn: first?.hsn || '100630',
+      quantity: 1,
+      unit: first?.defaultUnit || 'Quintal',
+      ratePaise: first?.defaultRatePerQuintalPaise || 250000,
+      discountPaise: 0,
+      gstRate: showGst ? first?.gstRate ?? 5 : 0,
+    };
+    onChange([...lines, recalcLine(base)]);
+  };
+
+  const removeLine = (idx) => {
+    if (lines.length <= 1) return;
+    onChange(lines.filter((_, i) => i !== idx));
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full text-xs border-collapse">
+          <thead className="bg-surface-alt border-b border-border text-main">
+            <tr>
+              <th className="px-2.5 py-2 text-left min-w-[210px]">Product / Variety *</th>
+              <th className="px-2.5 py-2 text-right w-24">Qty *</th>
+              <th className="px-2.5 py-2 text-left w-28">Unit</th>
+              <th className="px-2.5 py-2 text-right w-28">Weight (KG)</th>
+              <th className="px-2.5 py-2 text-right w-28">Rate (₹/Unit) *</th>
+              {showGst && <th className="px-2.5 py-2 text-right w-24">Disc (₹)</th>}
+              {showGst && <th className="px-2.5 py-2 text-right w-20">GST %</th>}
+              <th className="px-2.5 py-2 text-right w-32">Line Total</th>
+              <th className="px-2 py-2 w-10"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60 bg-surface">
+            {lines.map((line, idx) => (
+              <tr key={line.id || idx}>
+                <td className="p-2">
+                  <Select
+                    size="sm"
+                    placeholder="Select variety"
+                    value={line.productId}
+                    options={products.map((p) => ({ value: p.id, label: `${p.name} (${p.category})` }))}
+                    onChange={(e) => {
+                      const p = products.find((item) => item.id === e.target.value);
+                      if (!p) return;
+                      updateLine(idx, {
+                        productId: p.id,
+                        category: p.category,
+                        productName: p.name,
+                        hsn: p.hsn,
+                        unit: p.defaultUnit,
+                        ratePaise: p.defaultRatePerQuintalPaise,
+                        gstRate: showGst ? p.gstRate : 0,
+                      });
+                    }}
+                  />
+                </td>
+                <td className="p-2">
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.001"
+                    value={line.quantity}
+                    onChange={(e) => updateLine(idx, { quantity: e.target.value })}
+                    className="w-full h-8 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                  />
+                </td>
+                <td className="p-2">
+                  <Select
+                    size="sm"
+                    value={line.unit}
+                    options={UNITS.map((u) => ({ value: u.value, label: u.label }))}
+                    onChange={(e) => updateLine(idx, { unit: e.target.value })}
+                  />
+                </td>
+                <td className="p-2 text-right tabular-nums-slashed text-muted">
+                  {Number(line.weightKg || 0).toFixed(3)} KG
+                </td>
+                <td className="p-2">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={(Number(line.ratePaise || 0) / 100).toFixed(2)}
+                    onChange={(e) => updateLine(idx, { ratePaise: toPaise(e.target.value) })}
+                    className="w-full h-8 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                  />
+                </td>
+                {showGst && (
+                  <td className="p-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={(Number(line.discountPaise || 0) / 100).toFixed(2)}
+                      onChange={(e) => updateLine(idx, { discountPaise: toPaise(e.target.value) })}
+                      className="w-full h-8 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                    />
+                  </td>
+                )}
+                {showGst && (
+                  <td className="p-2">
+                    <Select
+                      size="sm"
+                      value={line.gstRate ?? 0}
+                      options={GST_RATES.map((r) => ({ value: r, label: `${r}%` }))}
+                      onChange={(e) => updateLine(idx, { gstRate: Number(e.target.value) })}
+                    />
+                  </td>
+                )}
+                <td className="p-2 text-right font-bold tabular-nums-slashed">
+                  {formatINR(showGst ? line.lineTotalPaise : line.amountPaise)}
+                </td>
+                <td className="p-2 text-center">
+                  <button
+                    type="button"
+                    disabled={lines.length <= 1}
+                    onClick={() => removeLine(idx)}
+                    aria-label="Remove line"
+                    className="text-muted hover:text-danger disabled:opacity-30 cursor-pointer"
+                  >
+                    <LuTrash2 className="h-4 w-4" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Button type="button" variant="outline" size="xs" icon={LuPlus} onClick={addLine}>
+        Add Product Line
+      </Button>
+    </div>
+  );
+}
