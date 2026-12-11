@@ -137,6 +137,7 @@ model Attachment {
   kind         String    @db.VarChar(60)
   originalName String    @map("original_name") @db.VarChar(255)
   storedKey    String    @unique @map("stored_key") @db.VarChar(255)
+  url          String?   @db.VarChar(500)
   mimeType     String    @map("mime_type") @db.VarChar(120)
   sizeBytes    Int       @map("size_bytes")
   checksum     String    @db.VarChar(64)

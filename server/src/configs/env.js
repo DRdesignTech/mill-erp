@@ -27,12 +27,15 @@ const envSchema = z
     LOCKOUT_MINUTES: z.coerce.number().int().positive(),
     USER_CODE_PREFIX: z.string().regex(/^[A-Z]{2,5}$/, 'USER_CODE_PREFIX must be 2-5 uppercase letters'),
 
-    STORAGE_DRIVER: z.enum(['local', 's3']),
+    STORAGE_DRIVER: z.enum(['local', 's3', 'cloudinary']),
     LOCAL_UPLOAD_DIR: z.string().optional(),
     UPLOAD_DIR: z.string().optional(),
     MAX_UPLOAD_MB: z.coerce.number().positive(),
     SIGNED_URL_SECRET: z.string().min(16, 'SIGNED_URL_SECRET must be at least 16 characters'),
     SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive(),
+
+    CLOUDINARY_URL: z.string().optional(),
+    CLOUDINARY_FOLDER: z.string().optional(),
 
     AWS_REGION: z.string().optional(),
     AWS_S3_BUCKET: z.string().optional(),
@@ -74,6 +77,16 @@ const envSchema = z
           code: 'custom',
           path: ['LOCAL_UPLOAD_DIR'],
           message: 'LOCAL_UPLOAD_DIR (or UPLOAD_DIR) is required when STORAGE_DRIVER=local',
+        });
+      }
+    }
+
+    if (data.STORAGE_DRIVER === 'cloudinary') {
+      if (!data.CLOUDINARY_URL || !data.CLOUDINARY_URL.startsWith('cloudinary://')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CLOUDINARY_URL'],
+          message: 'CLOUDINARY_URL (starting with cloudinary://) is required when STORAGE_DRIVER=cloudinary',
         });
       }
     }
