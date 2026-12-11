@@ -1,14 +1,32 @@
-const REDACT_KEYS = new Set([
+const REDACT_EXACT = new Set([
   'password',
-  'newPassword',
-  'currentPassword',
-  'passwordHash',
+  'newpassword',
+  'currentpassword',
+  'generatedpassword',
+  'passwordhash',
   'token',
-  'accessToken',
-  'refreshToken',
+  'accesstoken',
+  'refreshtoken',
+  'resettoken',
+  'tokenhash',
   'authorization',
+  'cookie',
+  'set-cookie',
   'secret',
+  'otp',
+  'apikey',
 ]);
+
+function shouldRedactKey(key) {
+  const lower = String(key || '').toLowerCase();
+  if (REDACT_EXACT.has(lower)) return true;
+  return (
+    lower.includes('password') ||
+    lower.includes('secret') ||
+    lower.includes('token') ||
+    lower.endsWith('otp')
+  );
+}
 
 function redactObject(value) {
   if (value === null || value === undefined) return value;
@@ -16,7 +34,7 @@ function redactObject(value) {
   if (typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = REDACT_KEYS.has(k) ? '[REDACTED]' : redactObject(v);
+      out[k] = shouldRedactKey(k) ? '[REDACTED]' : redactObject(v);
     }
     return out;
   }
