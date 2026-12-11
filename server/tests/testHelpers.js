@@ -1,0 +1,77 @@
+const path = require('path');
+const { getTestDatabaseUrl } = require('./setupTestDb');
+
+// Force isolated test environment variables BEFORE loading env/prisma/app
+process.env.PORT = '5055';
+process.env.NODE_ENV = 'test';
+process.env.CLIENT_ORIGIN = 'http://localhost:5173';
+process.env.DATABASE_URL = getTestDatabaseUrl();
+process.env.JWT_ACCESS_SECRET = 'test_jwt_access_secret_at_least_32_chars';
+process.env.JWT_REFRESH_SECRET = 'test_jwt_refresh_secret_at_least_32_chars';
+process.env.ACCESS_TOKEN_TTL = '15m';
+process.env.REFRESH_TOKEN_TTL_DAYS = '7';
+process.env.COOKIE_SECURE = 'false';
+process.env.LOCKOUT_MAX_ATTEMPTS = '3';
+process.env.LOCKOUT_MINUTES = '15';
+process.env.USER_CODE_PREFIX = 'JME';
+process.env.STORAGE_DRIVER = 'local';
+process.env.LOCAL_UPLOAD_DIR = './storage_uploads_test';
+process.env.MAX_UPLOAD_MB = '10';
+process.env.SIGNED_URL_SECRET = 'test_signed_url_secret_at_least_32_chars';
+process.env.SIGNED_URL_TTL_SECONDS = '60';
+process.env.EMAIL_DRIVER = 'console';
+process.env.MAIL_FROM = 'noreply@demomill.in';
+process.env.OWNER_NAME = 'Mill Owner';
+process.env.OWNER_EMAIL = 'owner@demo.in';
+process.env.OWNER_PASSWORD = 'OwnerTest#123';
+process.env.OWNER_MOBILE = '9822000001';
+process.env.SEED_DEMO_USERS = 'false';
+
+const { prisma, disconnectDb, nextVoucherNumber } = require('../src/lib/prisma');
+const { invalidateRolePermissionCache } = require('../src/middlewares/requirePermission');
+const { seedDatabase } = require('../prisma/seed');
+const app = require('../src/app');
+
+const UPLOAD_TEST_DIR = path.resolve(__dirname, '..', 'storage_uploads_test');
+
+async function resetAndSeedTestDb(options = {}) {
+  await prisma.$executeRawUnsafe(`
+    TRUNCATE TABLE
+      "idempotency_keys",
+      "activity_log",
+      "attachments",
+      "password_reset_tokens",
+      "refresh_tokens",
+      "users",
+      "role_permissions",
+      "permissions",
+      "roles",
+      "number_series",
+      "app_settings",
+      "user_code_counters"
+    RESTART IDENTITY CASCADE;
+  `);
+
+  invalidateRolePermissionCache();
+
+  return seedDatabase({
+    ownerName: process.env.OWNER_NAME,
+    ownerEmail: process.env.OWNER_EMAIL,
+    ownerPassword: process.env.OWNER_PASSWORD,
+    seedDemoUsers: Boolean(options.seedDemoUsers),
+    demoPassword: options.demoPassword || 'DemoPass#123',
+  });
+}
+
+module.exports = {
+  app,
+  prisma,
+  disconnectDb,
+  nextVoucherNumber,
+  resetAndSeedTestDb,
+  UPLOAD_TEST_DIR,
+  OWNER_CREDENTIALS: {
+    identifier: process.env.OWNER_EMAIL,
+    password: process.env.OWNER_PASSWORD,
+  },
+};

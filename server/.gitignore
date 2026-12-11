@@ -1,0 +1,9 @@
+node_modules/
+.env
+uploads/
+storage_uploads/
+*.log
+src/generated/
+.windsurf
+.claude
+docs
