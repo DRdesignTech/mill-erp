@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { prisma } = require('../lib/prisma');
 const env = require('../configs/env');
@@ -251,9 +252,13 @@ async function logout({ rawRefreshToken, actorUserId = null, ip = null, requestI
   return { loggedOut: true };
 }
 
+function otpResetTokenHash(userId, otp) {
+  return sha256Hex(`otp:${userId}:${String(otp || '').trim()}`);
+}
+
 async function forgotPassword({ email, ip = null, requestId = null }) {
   const genericResponse = {
-    message: 'If an account exists for that email, a password reset link has been dispatched.',
+    message: 'If an account exists for that email, a password reset OTP and link have been sent (printed in server console during development).',
   };
 
   const normalized = String(email || '').trim().toLowerCase();
@@ -262,18 +267,33 @@ async function forgotPassword({ email, ip = null, requestId = null }) {
     return genericResponse;
   }
 
+  const otp = String(crypto.randomInt(100000, 1000000));
   const rawToken = randomToken(32);
-  const tokenHash = sha256Hex(rawToken);
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  const linkExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
 
   await prisma.$transaction(async (tx) => {
-    await tx.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash,
-        expiresAt,
-      },
+    // Invalidate prior unused OTPs/tokens for this user
+    await tx.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
     });
+
+    await tx.passwordResetToken.createMany({
+      data: [
+        {
+          userId: user.id,
+          tokenHash: otpResetTokenHash(user.id, otp),
+          expiresAt: otpExpiresAt,
+        },
+        {
+          userId: user.id,
+          tokenHash: sha256Hex(rawToken),
+          expiresAt: linkExpiresAt,
+        },
+      ],
+    });
+
     await logActivity(tx, {
       userId: user.id,
       action: 'PASSWORD_RESET_REQUESTED',
@@ -286,22 +306,100 @@ async function forgotPassword({ email, ip = null, requestId = null }) {
 
   const resetOrigin = env.ALLOWED_ORIGINS[0];
   const resetLink = `${resetOrigin}/reset-password?token=${rawToken}`;
-  await sendPasswordResetEmail({ to: user.email, name: user.name, resetLink });
+  await sendPasswordResetEmail({
+    to: user.email,
+    name: user.name,
+    otp,
+    resetLink,
+    expiresMinutes: 10,
+  });
 
   return genericResponse;
 }
 
-async function resetPassword({ token, newPassword, ip = null, requestId = null }) {
-  const tokenHash = sha256Hex(String(token || ''));
+async function verifyResetOtp({ email, otp, ip = null, requestId = null }) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const user = await prisma.user.findUnique({ where: { email: normalized } });
+
+  if (!user || !user.isActive) {
+    throw new AppError('VALIDATION_ERROR', 'OTP is invalid or has expired', [
+      { field: 'otp', message: 'Invalid or expired OTP' },
+    ]);
+  }
+
   const record = await prisma.passwordResetToken.findUnique({
-    where: { tokenHash },
-    include: { user: true },
+    where: { tokenHash: otpResetTokenHash(user.id, otp) },
   });
 
   if (!record || record.usedAt || record.expiresAt <= new Date()) {
-    throw new AppError('VALIDATION_ERROR', 'Reset token is invalid or has expired', [
-      { field: 'token', message: 'Invalid or expired reset token' },
+    throw new AppError('VALIDATION_ERROR', 'OTP is invalid or has expired', [
+      { field: 'otp', message: 'Invalid or expired OTP' },
     ]);
+  }
+
+  // Exchange verified OTP for a short-lived single-use resetToken
+  const rawToken = randomToken(32);
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    await tx.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: sha256Hex(rawToken),
+        expiresAt,
+      },
+    });
+
+    await logActivity(tx, {
+      userId: user.id,
+      action: 'PASSWORD_RESET_OTP_VERIFIED',
+      entityType: 'user',
+      entityId: user.id,
+      ip,
+      requestId,
+    });
+  });
+
+  return {
+    verified: true,
+    resetToken: rawToken,
+  };
+}
+
+async function resetPassword({ token, email, otp, newPassword, ip = null, requestId = null }) {
+  let record = null;
+
+  if (email && otp) {
+    const normalized = String(email).trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: normalized } });
+    if (user && user.isActive) {
+      record = await prisma.passwordResetToken.findUnique({
+        where: { tokenHash: otpResetTokenHash(user.id, otp) },
+        include: { user: true },
+      });
+    }
+    if (!record || record.usedAt || record.expiresAt <= new Date()) {
+      throw new AppError('VALIDATION_ERROR', 'OTP is invalid or has expired', [
+        { field: 'otp', message: 'Invalid or expired OTP' },
+      ]);
+    }
+  } else {
+    const tokenHash = sha256Hex(String(token || ''));
+    record = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (!record || record.usedAt || record.expiresAt <= new Date() || !record.user.isActive) {
+      throw new AppError('VALIDATION_ERROR', 'Reset token is invalid or has expired', [
+        { field: 'token', message: 'Invalid or expired reset token' },
+      ]);
+    }
   }
 
   assertPasswordPolicy(newPassword, record.user.email);
@@ -319,8 +417,8 @@ async function resetPassword({ token, newPassword, ip = null, requestId = null }
       },
     });
 
-    await tx.passwordResetToken.update({
-      where: { id: record.id },
+    await tx.passwordResetToken.updateMany({
+      where: { userId: record.userId, usedAt: null },
       data: { usedAt: new Date() },
     });
 
@@ -421,6 +519,7 @@ module.exports = {
   refresh,
   logout,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   changePassword,
   getMe,

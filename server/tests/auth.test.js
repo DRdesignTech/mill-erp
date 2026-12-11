@@ -131,3 +131,74 @@ test('logout revokes refresh family and forgot/reset password completes', async 
     .send({ identifier: OWNER_CREDENTIALS.identifier, password: 'NewOwnerPass#999' });
   assert.equal(newLogin.status, 200);
 });
+
+test('verify-reset-otp exchanges valid OTP for resetToken and rejects invalid or reused OTP', async () => {
+  await resetAndSeedTestDb();
+  const owner = await prisma.user.findUnique({ where: { email: OWNER_CREDENTIALS.identifier } });
+  const testOtp = '654321';
+
+  await prisma.passwordResetToken.create({
+    data: {
+      userId: owner.id,
+      tokenHash: sha256Hex(`otp:${owner.id}:${testOtp}`),
+      expiresAt: new Date(Date.now() + 600_000),
+    },
+  });
+
+  const badVerify = await request(app)
+    .post('/api/v1/auth/verify-reset-otp')
+    .send({ email: owner.email, otp: '000000' });
+  assert.equal(badVerify.status, 422);
+
+  const okVerify = await request(app)
+    .post('/api/v1/auth/verify-reset-otp')
+    .send({ email: owner.email, otp: testOtp });
+  assert.equal(okVerify.status, 200);
+  assert.equal(okVerify.body.data.verified, true);
+  assert.ok(okVerify.body.data.resetToken);
+
+  // Reusing the same OTP must fail
+  const reuseVerify = await request(app)
+    .post('/api/v1/auth/verify-reset-otp')
+    .send({ email: owner.email, otp: testOtp });
+  assert.equal(reuseVerify.status, 422);
+
+  const resetRes = await request(app)
+    .post('/api/v1/auth/reset-password')
+    .send({ token: okVerify.body.data.resetToken, newPassword: 'OtpVerifiedPass#123' });
+  assert.equal(resetRes.status, 200);
+
+  const loginAfter = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ identifier: owner.email, password: 'OtpVerifiedPass#123' });
+  assert.equal(loginAfter.status, 200);
+});
+
+test('reset-password also accepts email + OTP directly and rejects bad OTP', async () => {
+  await resetAndSeedTestDb();
+  const owner = await prisma.user.findUnique({ where: { email: OWNER_CREDENTIALS.identifier } });
+  const testOtp = '789012';
+
+  await prisma.passwordResetToken.create({
+    data: {
+      userId: owner.id,
+      tokenHash: sha256Hex(`otp:${owner.id}:${testOtp}`),
+      expiresAt: new Date(Date.now() + 600_000),
+    },
+  });
+
+  const badReset = await request(app)
+    .post('/api/v1/auth/reset-password')
+    .send({ email: owner.email, otp: '111111', newPassword: 'AnotherPass#123' });
+  assert.equal(badReset.status, 422);
+
+  const goodReset = await request(app)
+    .post('/api/v1/auth/reset-password')
+    .send({ email: owner.email, otp: testOtp, newPassword: 'DirectOtpPass#123' });
+  assert.equal(goodReset.status, 200);
+
+  const loginAfter = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ identifier: owner.email, password: 'DirectOtpPass#123' });
+  assert.equal(loginAfter.status, 200);
+});

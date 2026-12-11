@@ -61,6 +61,7 @@ When wiring `frontend/src/services/apiClient.js`, `authService.js`, and `adminSe
 | 4 | `POST /auth/refresh` | Public (Cookie) | Global API interceptor (`apiClient.js`, `authSlice.js`) |
 | 5 | `POST /auth/logout` | Public (Cookie) | Topbar Logout button (`Topbar.jsx`, `authSlice.js`) |
 | 6 | `POST /auth/forgot-password` | Public | `/forgot-password` (`ForgotPasswordPage.jsx`, `authService.js`) |
+| 6b | `POST /auth/verify-reset-otp` | Public | OTP verification step before `/reset-password` |
 | 7 | `POST /auth/reset-password` | Public | `/reset-password` (`ResetPasswordPage.jsx`, `authService.js`) |
 | 8 | `POST /auth/change-password` | Signed-in user | `/profile` (`ProfilePage.jsx` -> Change Password form) |
 | 9 | `GET /me` | Signed-in user | App bootstrap, `ProtectedRoute.jsx`, `Sidebar.jsx`, `usePermission.js`, `ProfilePage.jsx` |
@@ -173,21 +174,41 @@ When wiring `frontend/src/services/apiClient.js`, `authService.js`, and `adminSe
   ```json
   { "email": "accounts@demo.in" }
   ```
+- **Dev Behavior (`EMAIL_DRIVER=console`)**: Prints a 6-digit OTP (valid 10 mins) and reset link in the backend server terminal.
 - **Response (`200`)**: Always generic (does not leak account existence):
   ```json
   {
     "data": {
-      "message": "If an account exists for that email, a password reset link has been dispatched."
+      "message": "If an account exists for that email, a password reset OTP and link have been sent (printed in server console during development)."
     }
   }
   ```
 
-#### 7. `POST /api/v1/auth/reset-password`
-- **Where used**: `ResetPasswordPage.jsx` (`/reset-password?token=...`).
+#### 6b. `POST /api/v1/auth/verify-reset-otp` *(Optional 2-Step Verification)*
+- **Where used**: OTP verification step before entering the new password.
 - **Body**:
   ```json
   {
-    "token": "<token-from-reset-url>",
+    "email": "accounts@demo.in",
+    "otp": "482910"
+  }
+  ```
+- **Response (`200`)**: `{ "data": { "verified": true, "resetToken": "<single-use-reset-token>" } }` (returns `422 VALIDATION_ERROR` if OTP is invalid/expired).
+
+#### 7. `POST /api/v1/auth/reset-password`
+- **Where used**: `ResetPasswordPage.jsx` (`/reset-password?token=...` or OTP form).
+- **Body Option A (with email + 6-digit OTP from terminal)**:
+  ```json
+  {
+    "email": "accounts@demo.in",
+    "otp": "482910",
+    "newPassword": "NewStrongPassword@123"
+  }
+  ```
+- **Body Option B (with `resetToken` from `/verify-reset-otp` or console link)**:
+  ```json
+  {
+    "token": "<token-from-verify-otp-or-url>",
     "newPassword": "NewStrongPassword@123"
   }
   ```
