@@ -83,3 +83,57 @@ DROP TABLE IF EXISTS "permissions";
 DROP TABLE IF EXISTS "roles";
 DELETE FROM "_prisma_migrations" WHERE migration_name = '202612110001_m0_extensions_rbac_users';
 ```
+
+---
+
+## 6. Milestone M1 — Master Data Tables & Rules
+
+### M1 Tables
+| Table | Purpose | Key Constraints / Indexes |
+| --- | --- | --- |
+| `vendor_types` | Vendor classifications (`Market Vendor`, `Supplier`, `Farmer`, `Other`) | Unique `name` |
+| `product_categories` | Grain/pulse categories (10 seeded) | Unique `code`, `name` |
+| `products` | Varieties / SKUs (`PRD-0001`) | Unique `code`, unique `(category_id, name)`, GIN trigram on `name`, `unit IN ('KG','QUINTAL','TON','BAG')`, `min_stock >= 0` |
+| `warehouses` | Godowns (`WH-01`) | Unique `code`, `name`, partial unique index `uq_warehouses_single_default` (`WHERE is_default = true`) |
+| `parties` | Vendors (`VND-0001`), Customers (`CUS-0001`), Transporters (`TRN-0001`) | Partial unique `uq_parties_gstin_type` on `(gstin, type) WHERE gstin IS NOT NULL`; non-unique index on `pan`; GIN trigram on `name`; CHECKs on mobile, pincode, GSTIN, PAN, credit limit, opening balance/side |
+| `party_bank_accounts` | Encrypted party bank accounts | AES-256-GCM ciphertext in `account_number_enc` + `account_last4`; partial unique `uq_party_bank_single_primary` |
+| `party_vehicles` | Transporter fleet vehicles | Unique `(party_id, vehicle_number)` |
+| `company_bank_accounts` | Company bank accounts (`CURRENT`, `SAVINGS`, `CASH_CREDIT`) | AES-256-GCM `account_number_enc`; partial unique `uq_company_bank_single_default` |
+| `party_import_batches` | Bulk party Excel/CSV import batches | Status `UPLOADED | VALIDATED | COMMITTED | FAILED` |
+| `party_import_rows` | Row-level import staging & errors | Unique `(batch_id, row_number)`, status `VALID | ERROR | DUPLICATE | COMMITTED` |
+
+### Non-Yearly Master Number Series
+Master entity codes (`VND-0001`, `CUS-0001`, `TRN-0001`, `PRD-0001`, `WH-01`) reuse `next_voucher_number(code, 'ALL')` with fixed marker `financial_year = 'ALL'` so codes increment sequentially inside the caller's transaction and never reset across financial years.
+
+### Bank Account Encryption (`DATA_ENCRYPTION_KEY`)
+`account_number_enc` uses Node `crypto` AES-256-GCM with a random 12-byte IV per record (`<ivHex>:<tagHex>:<cipherHex>`). Back up `DATA_ENCRYPTION_KEY` securely—losing it renders encrypted account numbers permanently unrecoverable (`account_last4` remains unencrypted for display).
+
+### Note for M2 (Ledger Lock on Opening Balances)
+`parties.opening_balance`, `opening_balance_side`, and `company_bank_accounts.opening_balance` are editable in M1 while no ledger transactions exist. **Milestone M2 must reject edits to opening balance once any voucher/ledger entry references that party or bank account.**
+
+### Manual Rollbacks (M1)
+
+#### Rollback `202612120003_m1_company_bank_accounts`
+```sql
+DROP TABLE IF EXISTS "company_bank_accounts";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612120003_m1_company_bank_accounts';
+```
+
+#### Rollback `202612120002_m1_parties_banks_vehicles_imports`
+```sql
+DROP TABLE IF EXISTS "party_import_rows";
+DROP TABLE IF EXISTS "party_import_batches";
+DROP TABLE IF EXISTS "party_vehicles";
+DROP TABLE IF EXISTS "party_bank_accounts";
+DROP TABLE IF EXISTS "parties";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612120002_m1_parties_banks_vehicles_imports';
+```
+
+#### Rollback `202612120001_m1_products_warehouses_vendor_types`
+```sql
+DROP TABLE IF EXISTS "warehouses";
+DROP TABLE IF EXISTS "products";
+DROP TABLE IF EXISTS "product_categories";
+DROP TABLE IF EXISTS "vendor_types";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612120001_m1_products_warehouses_vendor_types';
+```

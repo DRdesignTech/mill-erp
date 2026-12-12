@@ -49,3 +49,22 @@ Read-only inspection performed on `frontend/` (`src/utils/permissions.js`, `src/
 1. Should `frontend/src/utils/constants.js` keep `/dashboard` as the landing route for all 6 roles, or restore role-specific landing routes (`/receipts`, `/approvals`, `/pickups`, `/inventory/stock`, `/sales/invoices`)?
 2. For M1+ vendor/customer endpoints, should `vendors.sensitive` also control field-level API masking of `pan` and `bankAccount` on the server (so API responses mask them for roles without `vendors.sensitive`), matching the frontend UI masking?
 3. When `SEED_DEMO_USERS=true` is used in development, does the frontend's "Switch Role (Demo Only)" menu need an explicit demo endpoint or should it be removed once real JWT auth is wired?
+
+---
+
+## M1 — Master Data Alignment (Read-Only Inspection)
+
+Inspected `frontend/src/dummyData/` (`vendors.js`, `customers.js`, `transporters.js`, `products.js`, `warehouses.js`, `company.js`), `frontend/src/services/masterService.js`, and `frontend/src/components/shared/PartyImport.jsx`.
+
+### M1 Matches
+- **Role Codes**: `OW`, `AC`, `PM`, `PE`, `SM`, `SE` match M0.
+- **10 Starter Product Categories**: `Paddy`, `Raw Rice`, `Basmati Rice`, `Non-Basmati Rice`, `Wheat`, `Chana Dal`, `Moong Dal`, `Masoor Dal`, `Toor Dal`, `Urad Dal` (frontend also includes `By-Product`, which can be created via `POST /product-categories`).
+- **Product Units & Tax**: `KG`, `QUINTAL`, `TON`, `BAG`, `hsnCode`, `gstRate`, `minStock` align cleanly.
+- **Indian Validation Formats**: 10-digit mobile (`^[6-9]\d{9}$`), 15-char GSTIN, 10-char PAN, 11-char IFSC.
+
+### M1 Differences & Backend Choices
+1. **Master Code Formats**: Frontend uses `VND-001`, `CUST-001`, `PRD-SKU`, `GDN-A`; M1 backend generates `VND-0001`, `CUS-0001`, `TRN-0001`, `PRD-0001`, `WH-01` using `number_series` with `financialYear = 'ALL'` (non-yearly).
+2. **Money Precision**: Frontend dummy data uses integer paise (`creditLimitPaise`, `openingBalancePaise`); M1 backend uses `Decimal(14,2)` rupees (`creditLimit`, `openingBalance`) per M0/M1 DB conventions.
+3. **Status Representation**: Frontend uses `'Active' | 'Inactive'`; backend uses `isActive: boolean`.
+4. **Permissions**: M1 adds `parties.vendors.view/create/edit`, `parties.customers.view/create/edit`, `parties.bank.view`, `products.view`, `products.edit`, `warehouses.view`, `warehouses.edit`, `banks.view`, `banks.edit`, `imports.parties` alongside M0 keys (`vendors.*`, `customers.*`) without breaking M0.
+5. **Bank Account Security**: Backend encrypts account numbers (`accountNumberEnc` via AES-256-GCM), stores `accountLast4`, and masks numbers (`XXXXXX1234`) + hides `upiId` when the caller lacks `parties.bank.view`.

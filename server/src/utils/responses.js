@@ -10,7 +10,7 @@ function sendCreated(res, data, meta = undefined) {
   return sendSuccess(res, data, meta, 201);
 }
 
-function sendError(res, { statusCode = 500, code = 'INTERNAL', message = 'Internal server error', fields, requestId }) {
+function sendError(res, { statusCode = 500, code = 'INTERNAL', message = 'Internal server error', fields, details, requestId }) {
   const errorObj = {
     code,
     message,
@@ -18,6 +18,9 @@ function sendError(res, { statusCode = 500, code = 'INTERNAL', message = 'Intern
   };
   if (Array.isArray(fields) && fields.length > 0) {
     errorObj.fields = fields;
+  }
+  if (details !== undefined) {
+    errorObj.details = details;
   }
   return res.status(statusCode).json({ error: errorObj });
 }

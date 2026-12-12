@@ -11,6 +11,7 @@ function errorHandler(err, req, res, _next) {
       code: err.code,
       message: err.message,
       fields: err.fields,
+      details: err.details,
       requestId,
     });
   }

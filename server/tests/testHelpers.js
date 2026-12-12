@@ -26,6 +26,10 @@ process.env.OWNER_EMAIL = 'owner@demo.in';
 process.env.OWNER_PASSWORD = 'OwnerTest#123';
 process.env.OWNER_MOBILE = '9822000001';
 process.env.SEED_DEMO_USERS = 'false';
+process.env.DATA_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+process.env.IMPORT_MAX_UPLOAD_MB = '5';
+process.env.IMPORT_MAX_ROWS = '5000';
+process.env.SEED_SAMPLE_MASTERS = 'false';
 
 const { prisma, disconnectDb, nextVoucherNumber } = require('../src/lib/prisma');
 const { invalidateRolePermissionCache } = require('../src/middlewares/requirePermission');
@@ -37,6 +41,16 @@ const UPLOAD_TEST_DIR = path.resolve(__dirname, '..', 'storage_uploads_test');
 async function resetAndSeedTestDb(options = {}) {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "party_import_rows",
+      "party_import_batches",
+      "party_vehicles",
+      "party_bank_accounts",
+      "parties",
+      "company_bank_accounts",
+      "warehouses",
+      "products",
+      "product_categories",
+      "vendor_types",
       "idempotency_keys",
       "activity_log",
       "attachments",
@@ -60,6 +74,7 @@ async function resetAndSeedTestDb(options = {}) {
     ownerPassword: process.env.OWNER_PASSWORD,
     seedDemoUsers: Boolean(options.seedDemoUsers),
     demoPassword: options.demoPassword || 'DemoPass#123',
+    seedSampleMasters: Boolean(options.seedSampleMasters),
   });
 }
 

@@ -93,3 +93,53 @@ Interactive OpenAPI / Swagger UI: `GET /docs` (`GET /docs.json` for raw OpenAPI 
 ### Settings (`admin.settings`)
 - `GET /api/v1/settings` — Returns `{ company, operations, versions }`.
 - `PUT /api/v1/settings` — Updates `company` and/or `operations` (supports `versions: { company, operations }` for optimistic locking).
+
+---
+
+## 3. Milestone M1 — Master Data Endpoints
+
+### Parties (`/api/v1/parties`)
+Permission depends on `type`: `parties.vendors.*` for `VENDOR` and `TRANSPORTER`; `parties.customers.*` for `CUSTOMER`.
+- `GET /api/v1/parties?type=VENDOR|CUSTOMER|TRANSPORTER&q=&isActive=&vendorTypeId=&state=&page=1&pageSize=25`
+- `POST /api/v1/parties` — Creates a party with sequential code (`VND-0001`, `CUS-0001`, `TRN-0001`). Duplicate GSTIN returns `409 CONFLICT`; same `(name, mobile)` returns `409 DUPLICATE_SUSPECTED` unless `allowDuplicate: true`.
+  - Example Request:
+    ```json
+    {
+      "type": "VENDOR",
+      "name": "Shree Ganesh Agro Mandi",
+      "contactPerson": "Ramesh Agrawal",
+      "mobile": "9822100001",
+      "state": "Maharashtra",
+      "pincode": "441614",
+      "gstin": "27AABCS1101A1Z1",
+      "pan": "AABCS1101A",
+      "paymentTermsDays": 7,
+      "openingBalance": 0
+    }
+    ```
+  - Example Response (`201`): `{ "data": { "id": "uuid", "code": "VND-0001", "type": "VENDOR", "name": "Shree Ganesh Agro Mandi", "version": 1, "isActive": true } }`
+- `GET /api/v1/parties/:id` & `GET /api/v1/parties/:id/summary` (returns profile, opening balance, bank accounts—masked as `XXXXXX1234` unless role has `parties.bank.view`—and vehicles).
+- `PATCH /api/v1/parties/:id` (supports optimistic `version`, `type` immutable), `POST /api/v1/parties/:id/activate`, `POST /api/v1/parties/:id/deactivate`.
+
+### Party Bank Accounts & Vehicles
+- `GET / POST /api/v1/parties/:id/bank-accounts`, `PATCH /api/v1/parties/:id/bank-accounts/:bankId`, `POST .../make-primary`, `POST .../deactivate` (AES-256-GCM encrypted in DB; masked unless `parties.bank.view`).
+- `GET / POST /api/v1/parties/:id/vehicles`, `PATCH /api/v1/parties/:id/vehicles/:vehicleId`, `POST .../deactivate` (`TRANSPORTER` only).
+
+### Vendor Types, Categories, Products, Warehouses, Company Banks
+- `GET / POST / PATCH /api/v1/vendor-types` (`parties.vendors.*`)
+- `GET / POST / PATCH /api/v1/product-categories` (`products.view`, `products.edit`)
+- `GET / POST /api/v1/products`, `GET / PATCH /api/v1/products/:id`, `POST /api/v1/products/:id/activate`, `POST /api/v1/products/:id/deactivate` (`products.*`)
+- `GET / POST /api/v1/warehouses`, `PATCH /api/v1/warehouses/:id`, `POST .../make-default`, `POST .../activate`, `POST .../deactivate` (`warehouses.*`)
+- `GET / POST /api/v1/company-bank-accounts`, `PATCH /api/v1/company-bank-accounts/:id`, `POST .../make-default`, `POST .../deactivate` (`banks.*`)
+
+### Lookups (Active Records Only, Safe Dropdown Fields)
+- `GET /api/v1/lookups/parties?type=&q=`
+- `GET /api/v1/lookups/products?q=&categoryId=`
+- `GET /api/v1/lookups/warehouses`
+- `GET /api/v1/lookups/vendor-types`
+
+### Bulk Party Import (`imports.parties` + party edit permission)
+- `GET /api/v1/parties/import/template?type=VENDOR|CUSTOMER` — Downloads Excel template (`Template` + `Notes` sheets).
+- `POST /api/v1/parties/import` — Multipart `file` (`.xlsx` / `.csv`; `.xls` rejected `422`) + `type`. Validates rows and flags duplicates (`VALID`, `ERROR`, `DUPLICATE`).
+- `GET /api/v1/parties/import/:id`, `GET /api/v1/parties/import/:id/rows?status=`, `GET /api/v1/parties/import/:id/errors.csv` (formula-neutralized CSV).
+- `POST /api/v1/parties/import/:id/commit` — Atomically creates parties for `VALID` rows (`409` on second commit).

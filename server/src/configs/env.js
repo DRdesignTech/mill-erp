@@ -50,6 +50,14 @@ const envSchema = z
 
     SEED_DEMO_USERS: booleanEnv,
     DEMO_USER_PASSWORD: z.string().optional(),
+
+    DATA_ENCRYPTION_KEY: z
+      .string()
+      .trim()
+      .regex(/^[0-9a-fA-F]{64}$/, 'DATA_ENCRYPTION_KEY must be a 64-character hex string (32 bytes)'),
+    IMPORT_MAX_UPLOAD_MB: z.coerce.number().positive(),
+    IMPORT_MAX_ROWS: z.coerce.number().int().positive(),
+    SEED_SAMPLE_MASTERS: booleanEnv,
   })
   .superRefine((data, ctx) => {
     const accessSecret = data.JWT_ACCESS_SECRET || data.JWT_SECRET;
@@ -135,6 +143,7 @@ const config = {
   ACCESS_TOKEN_TTL: (raw.ACCESS_TOKEN_TTL || raw.JWT_EXPIRES_IN).trim(),
   LOCAL_UPLOAD_DIR: (raw.LOCAL_UPLOAD_DIR || raw.UPLOAD_DIR || '').trim(),
   MAX_UPLOAD_BYTES: Math.floor(raw.MAX_UPLOAD_MB * 1024 * 1024),
+  IMPORT_MAX_UPLOAD_BYTES: Math.floor(raw.IMPORT_MAX_UPLOAD_MB * 1024 * 1024),
   ALLOWED_ORIGINS: raw.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
 };
 
