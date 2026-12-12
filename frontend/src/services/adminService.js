@@ -1,19 +1,77 @@
-import { simulateApi, generateId } from '@/services/apiClient';
+import { apiRequest, simulateApi } from '@/services/apiClient';
+import { API_ENDPOINTS } from '@/services/apiEndpoints';
+
+function buildQuery(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      sp.set(k, String(v));
+    }
+  });
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
 
 export const adminService = {
-  saveUser: (user) =>
-    simulateApi(() => ({
-      ...user,
-      id: user.id || generateId('usr'),
-      createdAt: user.createdAt || '2026-12-04T10:30:00+05:30',
-    })),
+  listUsers: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.USERS}${buildQuery(params)}`, { method: 'GET' }),
 
-  updateUserStatus: ({ id, status }) => simulateApi(() => ({ id, status })),
+  getUser: (id) =>
+    apiRequest(`${API_ENDPOINTS.USERS}/${id}`, { method: 'GET' }),
 
-  saveRolePermissions: ({ roleCode, permissions }) =>
-    simulateApi(() => ({ roleCode, permissions })),
+  createUser: (payload) =>
+    apiRequest(API_ENDPOINTS.USERS, {
+      method: 'POST',
+      body: payload,
+      headers: {
+        'Idempotency-Key': `usr-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    }),
+
+  updateUser: (id, payload) =>
+    apiRequest(`${API_ENDPOINTS.USERS}/${id}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+
+  activateUser: (id) =>
+    apiRequest(`${API_ENDPOINTS.USERS}/${id}/activate`, { method: 'POST' }),
+
+  deactivateUser: (id) =>
+    apiRequest(`${API_ENDPOINTS.USERS}/${id}/deactivate`, { method: 'POST' }),
+
+  resetUserPassword: (id, password) =>
+    apiRequest(`${API_ENDPOINTS.USERS}/${id}/reset-password`, {
+      method: 'POST',
+      body: password ? { password } : {},
+    }),
+
+  listRoles: () =>
+    apiRequest(API_ENDPOINTS.ROLES, { method: 'GET' }),
+
+  getRole: (id) =>
+    apiRequest(`${API_ENDPOINTS.ROLES}/${id}`, { method: 'GET' }),
+
+  listPermissions: () =>
+    apiRequest(API_ENDPOINTS.PERMISSIONS, { method: 'GET' }),
+
+  saveRolePermissions: ({ roleId, permissions }) =>
+    apiRequest(`${API_ENDPOINTS.ROLES}/${roleId}/permissions`, {
+      method: 'PUT',
+      body: { permissions },
+    }),
+
+  listActivity: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.ACTIVITY}${buildQuery(params)}`, { method: 'GET' }),
+
+  getCompanySettings: () =>
+    apiRequest(API_ENDPOINTS.SETTINGS, { method: 'GET' }),
+
+  saveCompanySettings: (payload) =>
+    apiRequest(API_ENDPOINTS.SETTINGS, {
+      method: 'PUT',
+      body: payload,
+    }),
 
   saveApprovalRules: (rules) => simulateApi(() => rules),
-
-  saveCompanySettings: (settings) => simulateApi(() => settings),
 };

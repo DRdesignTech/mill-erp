@@ -1,46 +1,79 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuSave, LuDatabase, LuCircleCheck } from 'react-icons/lu';
-import { saveCompanySettingsThunk } from '@/store/slices/adminSlice';
-import { addActivityLog, pushToast } from '@/store/actions';
+import { LuSave, LuRefreshCw, LuCircleAlert } from 'react-icons/lu';
+import {
+  fetchCompanySettingsThunk,
+  saveCompanySettingsThunk,
+} from '@/store/slices/adminSlice';
+import { pushToast } from '@/store/actions';
 import { isValidGSTIN, isValidPAN, isValidMobile } from '@/utils/validators';
-import { formatDateTime } from '@/utils/formatters';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
-import Badge from '@/components/ui/Badge';
 
 export default function CompanySettingsPage() {
   const dispatch = useDispatch();
   const settings = useSelector((state) => state.admin.companySettings);
-  const currentUser = useSelector((state) => state.auth.currentUser);
-  const [form, setForm] = useState(() => JSON.parse(JSON.stringify(settings)));
+  const settingsLoading = useSelector((state) => state.admin.settingsLoading);
+  const settingsError = useSelector((state) => state.admin.settingsError);
+  const settingsSaving = useSelector((state) => state.admin.settingsSaving);
+
+  const [companyDraft, setCompanyDraft] = useState(null);
+  const [opsDraft, setOpsDraft] = useState(null);
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState([]);
+
+  useEffect(() => {
+    dispatch(fetchCompanySettingsThunk());
+  }, [dispatch]);
+
+  const company = companyDraft || settings?.company || null;
+  const operations = opsDraft || settings?.operations || null;
+
+  const getFieldErr = (field) =>
+    fieldErrors.find((f) => f.field === field || f.field?.endsWith(`.${field}`))?.message || '';
+
+  const updateCompanyField = (key, value) => {
+    setCompanyDraft({ ...(company || {}), [key]: value });
+  };
+
+  const updateOpsField = (key, value) => {
+    setOpsDraft({ ...(operations || {}), [key]: value });
+  };
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!company || !operations) return;
     setError('');
-    if (!isValidGSTIN(form.gstin)) return setError('Invalid GSTIN format.');
-    if (!isValidPAN(form.pan)) return setError('Invalid PAN format.');
-    if (!isValidMobile(form.phone)) return setError('Invalid 10-digit mobile number.');
-    setSaving(true);
+    setFieldErrors([]);
+
+    if (company.gstin && !isValidGSTIN(company.gstin)) {
+      return setError('Invalid GSTIN format.');
+    }
+    if (company.pan && !isValidPAN(company.pan)) {
+      return setError('Invalid PAN format.');
+    }
+    if (company.phone && !isValidMobile(company.phone)) {
+      return setError('Invalid 10-digit mobile number.');
+    }
+
     try {
-      await dispatch(saveCompanySettingsThunk(form)).unwrap();
-      dispatch(
-        addActivityLog({
-          userId: currentUser?.id,
-          userName: currentUser?.name,
-          roleCode: currentUser?.roleCode,
-          module: 'Settings',
-          action: 'Updated',
-          details: 'Updated company profile, bag weight, and voucher series settings',
-        })
-      );
+      await dispatch(
+        saveCompanySettingsThunk({
+          company,
+          operations,
+          versions: settings?.versions,
+        }),
+      ).unwrap();
+      setCompanyDraft(null);
+      setOpsDraft(null);
       dispatch(pushToast({ type: 'success', message: 'Company settings saved.' }));
-    } finally {
-      setSaving(false);
+    } catch (apiErr) {
+      const msg = apiErr?.message || 'Failed to save company settings.';
+      setError(msg);
+      setFieldErrors(apiErr?.fields || []);
+      dispatch(pushToast({ type: 'error', message: msg }));
     }
   };
 
@@ -48,78 +81,175 @@ export default function CompanySettingsPage() {
     <form onSubmit={handleSave}>
       <PageHeader
         title="Company & Mill Settings"
-        subtitle="GSTIN, bank accounts, voucher prefixes, bag conversion weight, and backup health"
+        subtitle="Manage company identity, tax registration, and mill operations configuration"
         actions={
-          <Button type="submit" icon={LuSave} loading={saving}>
-            Save Settings
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              icon={LuRefreshCw}
+              onClick={() => {
+                setCompanyDraft(null);
+                setOpsDraft(null);
+                setError('');
+                setFieldErrors([]);
+                dispatch(fetchCompanySettingsThunk());
+              }}
+              disabled={settingsLoading}
+            >
+              Refresh
+            </Button>
+            <Button
+              type="submit"
+              icon={LuSave}
+              loading={settingsSaving}
+              disabled={!company || !operations || settingsLoading}
+            >
+              Save Settings
+            </Button>
+          </div>
         }
       />
 
-      {error && <p className="mb-3 text-xs text-danger font-medium">{error}</p>}
+      {(settingsError || error) && (
+        <div
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          role="alert"
+        >
+          <div className="flex items-center gap-2">
+            <LuCircleAlert className="h-4 w-4 shrink-0" />
+            <span>{error || settingsError}</span>
+          </div>
+          {settingsError && (
+            <Button size="xs" variant="outline" onClick={() => dispatch(fetchCompanySettingsThunk())}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="Company Identity & Tax Registration">
-          <div className="space-y-3">
-            <Input label="Display / Mill Name" required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
-            <Input label="Legal Entity Name" value={form.legalName} onChange={(e) => setForm({ ...form, legalName: e.target.value })} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="GSTIN" required value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} className="tabular-nums-slashed" />
-              <Input label="PAN" required value={form.pan} onChange={(e) => setForm({ ...form, pan: e.target.value.toUpperCase() })} className="tabular-nums-slashed" />
+      {settingsLoading && !company ? (
+        <div className="rounded-xl border border-border bg-surface p-6 text-center text-xs text-muted">
+          Loading company settings...
+        </div>
+      ) : !company || !operations ? (
+        <div className="rounded-xl border border-border bg-surface p-6 text-center text-xs text-muted">
+          Company settings unavailable.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card title="Company Identity & Tax Registration">
+            <div className="space-y-3">
+              <Input
+                label="Display / Mill Name"
+                required
+                value={company.companyName || ''}
+                onChange={(e) => updateCompanyField('companyName', e.target.value)}
+                error={getFieldErr('companyName')}
+              />
+              <Input
+                label="Legal Entity Name"
+                value={company.legalName || ''}
+                onChange={(e) => updateCompanyField('legalName', e.target.value)}
+                error={getFieldErr('legalName')}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="GSTIN"
+                  required
+                  value={company.gstin || ''}
+                  onChange={(e) => updateCompanyField('gstin', e.target.value.toUpperCase())}
+                  className="tabular-nums-slashed"
+                  error={getFieldErr('gstin')}
+                />
+                <Input
+                  label="PAN"
+                  required
+                  value={company.pan || ''}
+                  onChange={(e) => updateCompanyField('pan', e.target.value.toUpperCase())}
+                  className="tabular-nums-slashed"
+                  error={getFieldErr('pan')}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Phone"
+                  required
+                  value={company.phone || ''}
+                  onChange={(e) => updateCompanyField('phone', e.target.value)}
+                  error={getFieldErr('phone')}
+                />
+                <Input
+                  label="Email"
+                  type="email"
+                  value={company.email || ''}
+                  onChange={(e) => updateCompanyField('email', e.target.value)}
+                  error={getFieldErr('email')}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="State"
+                  value={company.state || ''}
+                  onChange={(e) => updateCompanyField('state', e.target.value)}
+                  error={getFieldErr('state')}
+                />
+                <Input
+                  label="State Code"
+                  value={company.stateCode || ''}
+                  onChange={(e) => updateCompanyField('stateCode', e.target.value)}
+                  error={getFieldErr('stateCode')}
+                />
+              </div>
+              <Input
+                label="Registered Address"
+                value={company.address || ''}
+                onChange={(e) => updateCompanyField('address', e.target.value)}
+                error={getFieldErr('address')}
+              />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Phone" required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          </Card>
+
+          <Card title="Operations Configuration">
+            <div className="space-y-3">
               <Input
                 label="Default Bag Weight (KG)"
                 type="number"
-                value={form.bagWeightKg}
-                onChange={(e) => setForm({ ...form, bagWeightKg: Number(e.target.value) || 50 })}
+                value={operations.bagWeightKg ?? 50}
+                onChange={(e) => updateOpsField('bagWeightKg', Number(e.target.value) || 50)}
                 helperText="Used when converting Bags to KG"
+                error={getFieldErr('bagWeightKg')}
               />
-            </div>
-            <Input label="Registered Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-          </div>
-        </Card>
-
-        <div className="space-y-4">
-          <Card title="Mill Bank Accounts">
-            <div className="space-y-2.5">
-              {form.banks.map((b) => (
-                <div key={b.id} className="rounded-lg border border-border bg-surface-alt/40 p-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-main">{b.bankName} — {b.branch}</span>
-                    {b.isDefault && <Badge status="Active">Primary</Badge>}
-                  </div>
-                  <p className="text-muted mt-1 tabular-nums-slashed">
-                    A/C: {b.accountNumber} • IFSC: {b.ifsc} • UPI: {b.upiId}
-                  </p>
+              <Input
+                label="Financial Year Start Month (1-12)"
+                type="number"
+                min={1}
+                max={12}
+                value={operations.financialYearStartMonth ?? 4}
+                onChange={(e) =>
+                  updateOpsField('financialYearStartMonth', Number(e.target.value) || 4)
+                }
+                helperText="4 = April (standard Indian FY)"
+                error={getFieldErr('financialYearStartMonth')}
+              />
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt/50 p-3 text-xs cursor-pointer">
+                <div>
+                  <span className="font-semibold text-main block">Maker-Checker Approvals</span>
+                  <span className="text-muted">
+                    Require secondary approval for sensitive transactions
+                  </span>
                 </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card title="Voucher Number Series (FY 2026-27)">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-              {Object.entries(form.numberSeries).map(([k, v]) => (
-                <div key={k} className="rounded border border-border bg-surface-alt/30 px-2.5 py-2">
-                  <span className="text-[11px] text-muted capitalize block">{k}</span>
-                  <span className="font-bold tabular-nums-slashed text-main">{v}</span>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card title="Automated Backup Status (UI Demo)" action={<Badge status="Active" icon={LuCircleCheck}>{form.backupStatus.status}</Badge>}>
-            <div className="flex items-center gap-3 text-xs">
-              <LuDatabase className="h-8 w-8 text-info shrink-0" />
-              <div>
-                <p className="font-medium text-main">Last Backup: {formatDateTime(form.backupStatus.lastBackupAt)}</p>
-                <p className="text-muted">{form.backupStatus.schedule} • Retention: {form.backupStatus.retentionDays} days • Size: {form.backupStatus.storageUsedMb} MB</p>
-              </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(operations.makerCheckerEnabled)}
+                  onChange={(e) => updateOpsField('makerCheckerEnabled', e.target.checked)}
+                  className="h-4 w-4 accent-truffle cursor-pointer"
+                />
+              </label>
             </div>
           </Card>
         </div>
-      </div>
+      )}
     </form>
   );
 }

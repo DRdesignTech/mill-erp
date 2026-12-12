@@ -7,9 +7,9 @@ import pickupsReducer from '@/store/slices/pickupsSlice';
 import inventoryReducer from '@/store/slices/inventorySlice';
 import salesFinanceReducer from '@/store/slices/salesFinanceSlice';
 import accountingReducer from '@/store/slices/accountingSlice';
+import { getStoredSession, setStoredSession, clearStoredSession } from '@/services/apiClient';
 
 const STORAGE_KEY = 'mill_erp_state_v1';
-const SESSION_AUTH_KEY = 'mill_erp_session_v1';
 
 const rootReducer = combineReducers({
   auth: authReducer,
@@ -22,33 +22,27 @@ const rootReducer = combineReducers({
   accounting: accountingReducer,
 });
 
-function loadSessionAuth() {
-  try {
-    const raw = sessionStorage.getItem(SESSION_AUTH_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function loadPersistedState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    const sessionAuth = loadSessionAuth();
+    const sessionAuth = getStoredSession();
 
     if (!raw) {
-      if (!sessionAuth?.currentUser) return undefined;
+      if (!sessionAuth?.currentUser || !sessionAuth?.accessToken) return undefined;
       return {
         auth: {
           currentUser: sessionAuth.currentUser,
-          sessionToken: sessionAuth.sessionToken || null,
+          accessToken: sessionAuth.accessToken,
+          permissions: sessionAuth.permissions || [],
           sessionExpired: false,
           themeByUser: {},
           guestTheme: 'light',
           loading: false,
+          forgotLoading: false,
+          resetLoading: false,
+          changePasswordLoading: false,
           error: null,
+          errorFields: [],
         },
       };
     }
@@ -58,22 +52,28 @@ function loadPersistedState() {
     // Never persist transient toasts or loading spinners
     if (parsed.admin) {
       parsed.admin.toasts = [];
-      if (parsed.admin.companySettings?.companyName === 'Demo Rice & Pulses Mill') {
-        parsed.admin.companySettings.companyName = 'Julfkar Rice & Pulses Mill';
-      }
-      if (parsed.admin.companySettings?.legalName === 'Demo Agro Milling Industries Pvt. Ltd.') {
-        parsed.admin.companySettings.legalName = 'Julfkar Agro Milling Industries Pvt. Ltd.';
+      parsed.admin.users = Array.isArray(parsed.admin.users) ? parsed.admin.users : [];
+      parsed.admin.roles = Array.isArray(parsed.admin.roles) ? parsed.admin.roles : [];
+      parsed.admin.permissionsList = Array.isArray(parsed.admin.permissionsList) ? parsed.admin.permissionsList : [];
+      parsed.admin.activityLogs = Array.isArray(parsed.admin.activityLogs) ? parsed.admin.activityLogs : [];
+      if (parsed.admin.companySettings && !parsed.admin.companySettings.company) {
+        parsed.admin.companySettings = null;
       }
     }
-    // Restore active login session only from sessionStorage so opening the app lands on /login
+    // Restore active login session only from sessionStorage
     parsed.auth = {
       currentUser: sessionAuth?.currentUser || null,
-      sessionToken: sessionAuth?.sessionToken || null,
+      accessToken: sessionAuth?.accessToken || null,
+      permissions: sessionAuth?.permissions || [],
       sessionExpired: false,
       themeByUser: parsed.auth?.themeByUser || {},
       guestTheme: parsed.auth?.guestTheme || 'light',
       loading: false,
+      forgotLoading: false,
+      resetLoading: false,
+      changePasswordLoading: false,
       error: null,
+      errorFields: [],
     };
     return parsed;
   } catch {
@@ -100,12 +100,17 @@ function sanitizeForStorage(state) {
     ...state,
     auth: {
       currentUser: null,
-      sessionToken: null,
+      accessToken: null,
+      permissions: [],
       sessionExpired: false,
       themeByUser: state.auth?.themeByUser || {},
       guestTheme: state.auth?.guestTheme || 'light',
       loading: false,
+      forgotLoading: false,
+      resetLoading: false,
+      changePasswordLoading: false,
       error: null,
+      errorFields: [],
     },
     admin: { ...state.admin, toasts: [] },
     salesFinance: { ...state.salesFinance, receipts },
@@ -119,15 +124,16 @@ export const store = configureStore({
 
 let saveTimer = null;
 store.subscribe(() => {
-  const { currentUser, sessionToken } = store.getState().auth || {};
-  try {
-    if (currentUser) {
-      sessionStorage.setItem(SESSION_AUTH_KEY, JSON.stringify({ currentUser, sessionToken }));
-    } else {
-      sessionStorage.removeItem(SESSION_AUTH_KEY);
-    }
-  } catch {
-    // Ignore sessionStorage errors gracefully
+  const { currentUser, accessToken, permissions } = store.getState().auth || {};
+  if (currentUser && accessToken) {
+    setStoredSession({
+      currentUser,
+      accessToken,
+      roleCode: currentUser.roleCode,
+      permissions: permissions || [],
+    });
+  } else {
+    clearStoredSession();
   }
 
   if (saveTimer) clearTimeout(saveTimer);

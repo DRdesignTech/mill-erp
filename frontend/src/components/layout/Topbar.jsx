@@ -13,12 +13,9 @@ import {
   LuLogOut,
   LuRotateCcw,
   LuClock,
-  LuArrowRightLeft,
 } from 'react-icons/lu';
-import { toggleTheme, switchDemoRole, logout, expireSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
+import { toggleTheme, logoutUser, expireSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
 import { resetAllDemoData } from '@/store/thunks/appThunks';
-import { pushToast } from '@/store/actions';
-import { ROLES } from '@/utils/constants';
 import { usePermission } from '@/hooks/usePermission';
 import { EASE_OUT } from '@/utils/motionConfig';
 
@@ -116,13 +113,6 @@ export default function Topbar({ onOpenMobileMenu }) {
     { label: 'New Sales Invoice', to: '/sales/invoices/new', show: can('sales.create') },
     { label: 'New Customer Receipt', to: '/receipts/new', show: can('receipts.create') },
   ].filter((x) => x.show);
-
-  const handleSwitchRole = async (code) => {
-    setUserOpen(false);
-    const res = await dispatch(switchDemoRole(code)).unwrap();
-    dispatch(pushToast({ type: 'info', message: `Switched demo role to ${res.role.name}` }));
-    navigate(res.role.landing);
-  };
 
   return (
     <header className="no-print sticky top-0 z-30 bg-page/85 backdrop-blur-md px-2.5 sm:px-3.5 pt-3 pb-2 flex items-center justify-between gap-2.5">
@@ -299,25 +289,6 @@ export default function Topbar({ onOpenMobileMenu }) {
                 </button>
 
                 <div className="border-t border-border my-1 pt-1">
-                  <p className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted flex items-center gap-1">
-                    <LuArrowRightLeft className="h-3 w-3" /> Switch Role (Demo Only)
-                  </p>
-                  {ROLES.map((r) => (
-                    <button
-                      key={r.code}
-                      type="button"
-                      onClick={() => handleSwitchRole(r.code)}
-                      className={`w-full px-3.5 py-1.5 text-left text-xs hover:bg-surface-alt flex items-center justify-between cursor-pointer transition-colors ${
-                        user?.roleCode === r.code ? 'text-accent font-bold' : 'text-main'
-                      }`}
-                    >
-                      <span>{r.name}</span>
-                      <span className="text-[10px] text-muted">{r.code}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="border-t border-border my-1 pt-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -342,9 +313,9 @@ export default function Topbar({ onOpenMobileMenu }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setUserOpen(false);
-                      dispatch(logout());
+                      await dispatch(logoutUser());
                       navigate('/login');
                     }}
                     className="w-full px-3.5 py-2 text-left text-xs text-danger hover:bg-surface-alt flex items-center gap-2 cursor-pointer transition-colors"

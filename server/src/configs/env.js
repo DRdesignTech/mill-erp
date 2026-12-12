@@ -11,6 +11,7 @@ const envSchema = z
     PORT: z.coerce.number().int().positive(),
     NODE_ENV: z.enum(['development', 'test', 'production']),
     CLIENT_ORIGIN: z.string().min(1, 'CLIENT_ORIGIN is required'),
+    ALLOWED_ORIGINS: z.string().min(1, 'ALLOWED_ORIGINS is required'),
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
     DATABASE_URL_UNPOOLED: z.string().min(1).optional(),
     TEST_DATABASE_URL: z.string().optional(),
@@ -135,7 +136,7 @@ const config = {
   ACCESS_TOKEN_TTL: (raw.ACCESS_TOKEN_TTL || raw.JWT_EXPIRES_IN).trim(),
   LOCAL_UPLOAD_DIR: (raw.LOCAL_UPLOAD_DIR || raw.UPLOAD_DIR || '').trim(),
   MAX_UPLOAD_BYTES: Math.floor(raw.MAX_UPLOAD_MB * 1024 * 1024),
-  ALLOWED_ORIGINS: raw.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  ALLOWED_ORIGINS: raw.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
 };
 
 module.exports = config;

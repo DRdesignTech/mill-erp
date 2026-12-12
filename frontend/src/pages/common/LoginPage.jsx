@@ -1,41 +1,75 @@
 import { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useNavigate, useLocation } from 'react-router';
+import { useNavigate, useLocation, useSearchParams } from 'react-router';
 import {
   loginUser,
+  forgotPasswordThunk,
+  verifyResetOtpThunk,
+  resetPasswordThunk,
   clearAuthError,
   toggleTheme,
   selectTheme,
 } from '@/store/slices/authSlice';
-import { authService } from '@/services/authService';
 import { ROLES } from '@/utils/constants';
 import { pushToast } from '@/store/actions';
 import millHarvestHero from '@/assets/mill-harvest-hero.jpg';
+
+function ButtonSpinner() {
+  return (
+    <span className="relative inline-flex h-[18px] w-[18px] items-center justify-center shrink-0" aria-hidden="true">
+      <svg className="h-[18px] w-[18px] animate-spin" viewBox="0 0 24 24" fill="none">
+        <circle
+          cx="12"
+          cy="12"
+          r="9"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          className="opacity-25"
+        />
+        <path
+          d="M21 12a9 9 0 0 0-9-9"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
+}
 
 export default function LoginPage({ initialView = 'login' }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentUser, loading, error } = useSelector((state) => state.auth);
+  const [searchParams] = useSearchParams();
+  const urlToken = searchParams.get('token') || '';
+
+  const {
+    currentUser,
+    loading,
+    forgotLoading,
+    resetLoading,
+    error,
+    errorFields,
+  } = useSelector((state) => state.auth);
   const isDark = useSelector(selectTheme) === 'dark';
 
-  const [view, setView] = useState(initialView); // 'login' | 'forgot' | 'reset'
-  const [email, setEmail] = useState('');
+  const [view, setView] = useState(initialView); // 'login' | 'forgot' | 'otp' | 'reset'
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [formErr, setFormErr] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Forgot & Reset Password state (inline on LoginPage)
+  // Forgot -> Verify OTP -> Reset Password state (inline on LoginPage)
   const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotLoading, setForgotLoading] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
-  const [resetToken, setResetToken] = useState('');
+  const [resetSentMsg, setResetSentMsg] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetToken, setResetToken] = useState(urlToken);
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
   const [showNewPass, setShowNewPass] = useState(false);
   const [showConfirmPass, setShowConfirmPass] = useState(false);
-  const [resetLoading, setResetLoading] = useState(false);
 
   useEffect(() => {
     if (currentUser) {
@@ -52,6 +86,12 @@ export default function LoginPage({ initialView = 'login' }) {
     }
   };
 
+  const getFieldError = (fieldName) => {
+    if (!Array.isArray(errorFields) || errorFields.length === 0) return '';
+    const match = errorFields.find((f) => f.field === fieldName);
+    return match?.message || '';
+  };
+
   const switchView = (nextView, options = {}) => {
     dispatch(clearAuthError());
     setFormErr('');
@@ -59,11 +99,16 @@ export default function LoginPage({ initialView = 'login' }) {
       setStatusMsg('');
     }
     if (nextView === 'forgot') {
-      setForgotEmail(email.trim());
-      setResetSent(false);
+      setForgotEmail(identifier.includes('@') ? identifier.trim() : '');
+      setResetSentMsg('');
+    }
+    if (nextView === 'otp') {
+      setResetOtp('');
     }
     if (nextView === 'reset') {
-      setResetToken('');
+      if (!options.keepToken) {
+        setResetToken(urlToken);
+      }
       setNewPass('');
       setConfirmPass('');
       setShowNewPass(false);
@@ -77,81 +122,136 @@ export default function LoginPage({ initialView = 'login' }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    dispatch(clearAuthError());
     setFormErr('');
-    if (!email.trim() || !password.trim()) {
-      setFormErr('Please enter both email and password.');
+    setStatusMsg('');
+
+    const trimmedId = identifier.trim();
+    if (!trimmedId || !password) {
+      setFormErr('Please enter both email / user code and password.');
       return;
     }
-    setStatusMsg(`Signing in as ${email.trim()}...`);
+
     try {
-      const res = await dispatch(loginUser({ email, password })).unwrap();
+      const res = await dispatch(loginUser({ identifier: trimmedId, password })).unwrap();
       dispatch(pushToast({ type: 'success', message: `Welcome back, ${res.user.name}` }));
       navigate(res.role.landing, { replace: true });
     } catch {
-      setStatusMsg('');
+      // Backend error is stored in Redux state.auth.error & state.auth.errorFields
     }
   };
 
   const handleForgotSubmit = async (e) => {
     e.preventDefault();
+    dispatch(clearAuthError());
     setFormErr('');
-    if (!forgotEmail.trim()) {
+    const trimmedEmail = forgotEmail.trim();
+    if (!trimmedEmail) {
       setFormErr('Please enter your registered email address.');
       return;
     }
-    setForgotLoading(true);
+
     try {
-      await authService.requestPasswordReset({ email: forgotEmail.trim() });
-      setResetSent(true);
-    } catch (err) {
-      setFormErr(err.message);
-    } finally {
-      setForgotLoading(false);
+      const res = await dispatch(forgotPasswordThunk({ email: trimmedEmail })).unwrap();
+      const msg = res?.message || 'Password reset OTP has been sent to your email.';
+      setResetSentMsg(msg);
+      setStatusMsg(msg);
+      switchView('otp', { keepStatus: true });
+    } catch {
+      // Backend error is stored in Redux state.auth.error & state.auth.errorFields
+    }
+  };
+
+  const handleVerifyOtpSubmit = async (e) => {
+    e.preventDefault();
+    dispatch(clearAuthError());
+    setFormErr('');
+    setStatusMsg('');
+
+    const trimmedEmail = forgotEmail.trim();
+    const trimmedOtp = resetOtp.trim();
+    if (!trimmedEmail) {
+      setFormErr('Please enter your registered email address.');
+      return;
+    }
+    if (!/^\d{6}$/.test(trimmedOtp)) {
+      setFormErr('OTP must be a 6-digit code.');
+      return;
+    }
+
+    try {
+      const res = await dispatch(
+        verifyResetOtpThunk({ email: trimmedEmail, otp: trimmedOtp }),
+      ).unwrap();
+      if (res?.resetToken) {
+        setResetToken(res.resetToken);
+      }
+      setStatusMsg('OTP verified. Please set your new password.');
+      switchView('reset', { keepStatus: true, keepToken: true });
+    } catch {
+      // Backend error is stored in Redux state.auth.error & state.auth.errorFields
     }
   };
 
   const handleResetSubmit = async (e) => {
     e.preventDefault();
+    dispatch(clearAuthError());
     setFormErr('');
+
+    if (!resetToken.trim()) {
+      setFormErr('Reset token is missing. Please verify your OTP first.');
+      return;
+    }
+    if (newPass.length < 8) {
+      setFormErr('Password must be at least 8 characters long.');
+      return;
+    }
     if (newPass !== confirmPass) {
       setFormErr('Passwords do not match.');
       return;
     }
-    setResetLoading(true);
+
     try {
-      await authService.resetPassword({ token: resetToken, newPassword: newPass });
+      await dispatch(
+        resetPasswordThunk({ token: resetToken.trim(), newPassword: newPass }),
+      ).unwrap();
+
       const msg = 'Password updated successfully. Please sign in with your new password.';
       dispatch(pushToast({ type: 'success', message: msg }));
       if (forgotEmail.trim()) {
-        setEmail(forgotEmail.trim());
+        setIdentifier(forgotEmail.trim());
       }
+      setPassword('');
       setStatusMsg(msg);
       switchView('login', { keepStatus: true });
-    } catch (err) {
-      setFormErr(err.message);
-    } finally {
-      setResetLoading(false);
+    } catch {
+      // Backend error is stored in Redux state.auth.error & state.auth.errorFields
     }
   };
 
   const activeError = formErr || error;
   const inputCls =
     "w-full pl-10 pr-4 py-1.5 rounded-[12px] bg-white dark:bg-[#1A1C1B] border border-[#C1C8C3] dark:border-[#424844] text-[14px] leading-[20px] text-[#1A1C1B] dark:text-[#E3E2E0] placeholder:text-[#424844] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#07241A] dark:focus:border-[#AECEBE] focus:ring-1 focus:ring-[#07241A] dark:focus:ring-[#AECEBE] transition-colors duration-150 ease-out";
-  const primaryBtnCls =
-    "w-full inline-flex items-center justify-center gap-2 px-6 py-2 rounded-[12px] bg-[#07241A] dark:bg-[#AECEBE] text-white dark:text-[#1A362B] font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] tracking-[0.1px] font-semibold transition-colors duration-150 ease-out hover:bg-[#1E3A2F] dark:hover:bg-[#BDC9C2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#07241A] dark:focus-visible:outline-[#AECEBE] active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
+  const btnBaseCls =
+    "w-full inline-flex items-center justify-center gap-2 px-6 py-2 rounded-[12px] font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] tracking-[0.1px] font-semibold transition-colors duration-150 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
+  const primaryBtnCls = `${btnBaseCls} bg-[#07241A] dark:bg-[#AECEBE] text-white dark:text-[#1A362B] hover:bg-[#1E3A2F] dark:hover:bg-[#BDC9C2] focus-visible:outline-[#07241A] dark:focus-visible:outline-[#AECEBE]`;
 
   const headingText =
     view === 'forgot'
       ? 'Forgot Password'
-      : view === 'reset'
-        ? 'Reset Password'
-        : 'Welcome Back';
+      : view === 'otp'
+        ? 'Verify OTP'
+        : view === 'reset'
+          ? 'Reset Password'
+          : 'Welcome Back';
   const subtitleText =
     view === 'forgot'
-      ? 'Enter your registered email to receive reset instructions'
-      : view === 'reset'
-        ? 'Enter your reset token and new password'
-        : 'Sign in to manage your mill operations';
+      ? 'Enter your registered email to receive a 6-digit OTP'
+      : view === 'otp'
+        ? 'Enter the 6-digit OTP sent to your email'
+        : view === 'reset'
+          ? 'Choose a new password for your account'
+          : 'Sign in to manage your mill operations';
 
   return (
     <main className="min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
@@ -162,7 +262,6 @@ export default function LoginPage({ initialView = 'login' }) {
           alt="Golden paddy fields, grain silos, and burlap sacks of rice and pulses at Julfkar Mill"
           className="absolute inset-0 w-full h-full object-cover object-center"
         />
-        {/* Top and bottom gradient scrims for crisp text legibility */}
         <div className="absolute inset-0 bg-gradient-to-b from-[#07241A]/90 via-[#07241A]/25 to-[#07241A]/95 pointer-events-none" />
 
         {/* Brand Lockup */}
@@ -197,7 +296,6 @@ export default function LoginPage({ initialView = 'login' }) {
       <section className="lg:col-span-6 lg:h-full lg:min-h-0 lg:overflow-y-auto scrollbar-transparent flex flex-col justify-between p-5 lg:py-3 lg:px-8 bg-[#FAF9F7] dark:bg-[#121413]">
         {/* Top Utility Bar: Theme Switcher */}
         <div className="flex items-center justify-end">
-
           <div
             className="inline-flex items-center p-1 rounded-full bg-[#EEEEEB] dark:bg-[#1E201F] border border-[#C1C8C3] dark:border-[#424844]"
             role="group"
@@ -277,7 +375,7 @@ export default function LoginPage({ initialView = 'login' }) {
 
           {view === 'forgot' ? (
             <div className="flex flex-col gap-3">
-              {resetSent ? (
+              {resetSentMsg ? (
                 <div className="flex flex-col gap-3">
                   <div
                     className="flex items-start gap-2 px-3.5 py-2.5 rounded-[12px] bg-[#D6E3DB] dark:bg-[#434E48] text-[#1E2B24] dark:text-[#D9E5DE] border border-[#C1C8C3] dark:border-[#424844]"
@@ -287,7 +385,7 @@ export default function LoginPage({ initialView = 'login' }) {
                       check_circle
                     </span>
                     <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[17px] tracking-[0.1px]">
-                      Reset instructions have been sent to <strong>{forgotEmail}</strong>. Proceed to the next step to enter your reset token and set a new password.
+                      {resetSentMsg}
                     </span>
                   </div>
 
@@ -327,6 +425,11 @@ export default function LoginPage({ initialView = 'login' }) {
                         className={inputCls}
                       />
                     </div>
+                    {getFieldError('email') && (
+                      <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                        {getFieldError('email')}
+                      </span>
+                    )}
                   </label>
 
                   <button
@@ -334,9 +437,13 @@ export default function LoginPage({ initialView = 'login' }) {
                     disabled={forgotLoading}
                     className={primaryBtnCls}
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      mail
-                    </span>
+                    {forgotLoading ? (
+                      <ButtonSpinner />
+                    ) : (
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        mail
+                      </span>
+                    )}
                     <span>{forgotLoading ? 'Sending...' : 'Send Reset Instructions'}</span>
                   </button>
                 </form>
@@ -355,31 +462,137 @@ export default function LoginPage({ initialView = 'login' }) {
                 </button>
               </div>
             </div>
-          ) : view === 'reset' ? (
+          ) : view === 'otp' ? (
             <div className="flex flex-col gap-3">
-              <form onSubmit={handleResetSubmit} className="flex flex-col gap-2.5">
-                <label htmlFor="reset-token-input" className="flex flex-col gap-1 w-full">
+              <form onSubmit={handleVerifyOtpSubmit} className="flex flex-col gap-2.5">
+                <label htmlFor="otp-email-input" className="flex flex-col gap-1 w-full">
                   <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
-                    Reset Token <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                    Registered Email <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
                   </span>
                   <div className="relative flex items-center">
                     <span
                       aria-hidden="true"
                       className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
                     >
-                      verified_user
+                      mail
                     </span>
                     <input
-                      id="reset-token-input"
-                      type="text"
-                      value={resetToken}
-                      onChange={(e) => setResetToken(e.target.value)}
-                      placeholder="Enter reset token"
+                      id="otp-email-input"
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      placeholder="Enter your registered email"
+                      inputMode="email"
+                      autoComplete="email"
                       required
                       className={inputCls}
                     />
                   </div>
+                  {getFieldError('email') && (
+                    <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                      {getFieldError('email')}
+                    </span>
+                  )}
                 </label>
+
+                <label htmlFor="reset-otp-input" className="flex flex-col gap-1 w-full">
+                  <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                    6-Digit OTP <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      pin
+                    </span>
+                    <input
+                      id="reset-otp-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={resetOtp}
+                      onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Enter 6-digit OTP"
+                      required
+                      className={inputCls}
+                    />
+                  </div>
+                  {getFieldError('otp') && (
+                    <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                      {getFieldError('otp')}
+                    </span>
+                  )}
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={resetLoading}
+                  className={`${primaryBtnCls} mt-1`}
+                >
+                  {resetLoading ? (
+                    <ButtonSpinner />
+                  ) : (
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      verified_user
+                    </span>
+                  )}
+                  <span>{resetLoading ? 'Verifying...' : 'Verify OTP'}</span>
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-[#C1C8C3] dark:border-[#424844] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => switchView('forgot')}
+                  className="inline-flex items-center gap-1 font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    arrow_back
+                  </span>
+                  <span>Resend / Change Email</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#424844] dark:text-[#C1C8C3] hover:underline cursor-pointer"
+                >
+                  Back to Login
+                </button>
+              </div>
+            </div>
+          ) : view === 'reset' ? (
+            <div className="flex flex-col gap-3">
+              <form onSubmit={handleResetSubmit} className="flex flex-col gap-2.5">
+                {!resetToken && (
+                  <label htmlFor="reset-token-input" className="flex flex-col gap-1 w-full">
+                    <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                      Reset Token <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                    </span>
+                    <div className="relative flex items-center">
+                      <span
+                        aria-hidden="true"
+                        className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      >
+                        verified_user
+                      </span>
+                      <input
+                        id="reset-token-input"
+                        type="text"
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                        placeholder="Enter reset token"
+                        required
+                        className={inputCls}
+                      />
+                    </div>
+                    {getFieldError('token') && (
+                      <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                        {getFieldError('token')}
+                      </span>
+                    )}
+                  </label>
+                )}
 
                 <div className="flex flex-col gap-1 w-full">
                   <label
@@ -400,7 +613,7 @@ export default function LoginPage({ initialView = 'login' }) {
                       type={showNewPass ? 'text' : 'password'}
                       value={newPass}
                       onChange={(e) => setNewPass(e.target.value)}
-                      placeholder="Enter new password"
+                      placeholder="Minimum 8 characters"
                       autoComplete="new-password"
                       required
                       className={`${inputCls} pr-11`}
@@ -416,6 +629,11 @@ export default function LoginPage({ initialView = 'login' }) {
                       </span>
                     </button>
                   </div>
+                  {(getFieldError('newPassword') || getFieldError('password')) && (
+                    <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                      {getFieldError('newPassword') || getFieldError('password')}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1 w-full">
@@ -460,9 +678,13 @@ export default function LoginPage({ initialView = 'login' }) {
                   disabled={resetLoading}
                   className={`${primaryBtnCls} mt-1`}
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    key
-                  </span>
+                  {resetLoading ? (
+                    <ButtonSpinner />
+                  ) : (
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      key
+                    </span>
+                  )}
                   <span>{resetLoading ? 'Updating...' : 'Update Password'}</span>
                 </button>
               </form>
@@ -481,95 +703,105 @@ export default function LoginPage({ initialView = 'login' }) {
               </div>
             </div>
           ) : (
-            <>
-              {/* Credentials Form */}
-              <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
-                {/* Email Field */}
-                <label htmlFor="email-input" className="flex flex-col gap-1 w-full">
-                  <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
-                    Email Address
+            <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
+              {/* Email or User Code Field */}
+              <label htmlFor="identifier-input" className="flex flex-col gap-1 w-full">
+                <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                  Email or User Code
+                </span>
+                <div className="relative flex items-center">
+                  <span
+                    aria-hidden="true"
+                    className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                  >
+                    person
                   </span>
-                  <div className="relative flex items-center">
-                    <span
-                      aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
-                    >
-                      person
-                    </span>
-                    <input
-                      id="email-input"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Enter your email address"
-                      inputMode="email"
-                      autoComplete="email"
-                      required
-                      className={inputCls}
-                    />
-                  </div>
-                </label>
-
-                {/* Password Field */}
-                <div className="flex flex-col gap-1 w-full">
-                  <div className="flex items-center justify-between">
-                    <label
-                      htmlFor="password-input"
-                      className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]"
-                    >
-                      Password
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => switchView('forgot')}
-                      className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-                  <div className="relative flex items-center">
-                    <span
-                      aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
-                    >
-                      lock
-                    </span>
-                    <input
-                      id="password-input"
-                      type={showPass ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      autoComplete="current-password"
-                      required
-                      className={`${inputCls} pr-11`}
-                    />
-                    <button
-                      type="button"
-                      aria-label={showPass ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPass((prev) => !prev)}
-                      className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-full text-[#424844] dark:text-[#C1C8C3] hover:bg-[#EEEEEB] dark:hover:bg-[#1E201F] transition-colors duration-150 ease-out cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                        {showPass ? 'visibility_off' : 'visibility'}
-                      </span>
-                    </button>
-                  </div>
+                  <input
+                    id="identifier-input"
+                    type="text"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="Enter email or user code"
+                    autoComplete="username"
+                    required
+                    className={inputCls}
+                  />
                 </div>
+                {getFieldError('identifier') && (
+                  <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                    {getFieldError('identifier')}
+                  </span>
+                )}
+              </label>
 
-                {/* Primary Sign In CTA */}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className={`${primaryBtnCls} mt-1`}
-                >
+              {/* Password Field */}
+              <div className="flex flex-col gap-1 w-full">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="password-input"
+                    className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => switchView('forgot')}
+                    className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative flex items-center">
+                  <span
+                    aria-hidden="true"
+                    className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                  >
+                    lock
+                  </span>
+                  <input
+                    id="password-input"
+                    type={showPass ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    required
+                    className={`${inputCls} pr-11`}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPass((prev) => !prev)}
+                    className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-full text-[#424844] dark:text-[#C1C8C3] hover:bg-[#EEEEEB] dark:hover:bg-[#1E201F] transition-colors duration-150 ease-out cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      {showPass ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
+                {getFieldError('password') && (
+                  <span className="text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                    {getFieldError('password')}
+                  </span>
+                )}
+              </div>
+
+              {/* Primary Sign In CTA */}
+              <button
+                type="submit"
+                disabled={loading}
+                className={`${primaryBtnCls} mt-1`}
+              >
+                {loading ? (
+                  <ButtonSpinner />
+                ) : (
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                     login
                   </span>
-                  <span>{loading ? 'Signing In...' : 'Sign In'}</span>
-                </button>
-              </form>
-            </>
+                )}
+                <span>{loading ? 'Signing In...' : 'Sign In'}</span>
+              </button>
+            </form>
           )}
         </div>
 

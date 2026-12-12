@@ -9,7 +9,7 @@ import Select from '@/components/ui/Select';
  * Keeps RRN, UTR, Transaction ID as strings to preserve leading zeros.
  */
 export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarning }) {
-  const banks = useSelector((state) => state.admin.companySettings.banks || []);
+  const banks = useSelector((state) => state.admin?.companySettings?.banks || []);
   const mode = value.mode || 'UPI';
 
   const setField = (k, v) => {

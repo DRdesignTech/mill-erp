@@ -8,7 +8,7 @@ import Select from '@/components/ui/Select';
 
 export default function LineItems({ lines = [], onChange, showGst = false, isIntraState = true }) {
   const products = useSelector(productsSelectors.selectAll);
-  const bagWeightKg = useSelector((state) => state.admin.companySettings.bagWeightKg || 50);
+  const bagWeightKg = useSelector((state) => state.admin?.companySettings?.bagWeightKg || 50);
 
   const recalcLine = (line) => {
     const qty = Number(line.quantity) || 0;
