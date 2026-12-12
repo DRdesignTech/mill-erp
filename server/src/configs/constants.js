@@ -28,7 +28,9 @@ const PERMISSION_MODULES = [
 
 const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((mod) =>
   mod.permissions.map((permKey) => {
-    const [moduleName, actionName] = permKey.split('.');
+    const firstDot = permKey.indexOf('.');
+    const moduleName = permKey.slice(0, firstDot);
+    const actionName = permKey.slice(firstDot + 1);
     return {
       key: permKey,
       module: moduleName,
@@ -79,6 +81,29 @@ const DEFAULT_ROLE_PERMISSIONS = {
 
 const DEFAULT_NUMBER_SERIES_CODES = ['PUR', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CN', 'DN'];
 
+const DEFAULT_MASTER_SERIES = [
+  { code: 'VND', prefix: 'VND-', padding: 4 },
+  { code: 'CUS', prefix: 'CUS-', padding: 4 },
+  { code: 'TRN', prefix: 'TRN-', padding: 4 },
+  { code: 'PRD', prefix: 'PRD-', padding: 4 },
+  { code: 'WH', prefix: 'WH-', padding: 2 },
+];
+
+const SEED_VENDOR_TYPES = ['Market Vendor', 'Supplier', 'Farmer', 'Other'];
+
+const SEED_PRODUCT_CATEGORIES = [
+  { code: 'PAD', name: 'Paddy', displayOrder: 1, starterUnit: 'QUINTAL' },
+  { code: 'RAW', name: 'Raw Rice', displayOrder: 2, starterUnit: 'QUINTAL' },
+  { code: 'BAS', name: 'Basmati Rice', displayOrder: 3, starterUnit: 'QUINTAL' },
+  { code: 'NBR', name: 'Non-Basmati Rice', displayOrder: 4, starterUnit: 'QUINTAL' },
+  { code: 'WHT', name: 'Wheat', displayOrder: 5, starterUnit: 'QUINTAL' },
+  { code: 'CHN', name: 'Chana Dal', displayOrder: 6, starterUnit: 'QUINTAL' },
+  { code: 'MNG', name: 'Moong Dal', displayOrder: 7, starterUnit: 'QUINTAL' },
+  { code: 'MSR', name: 'Masoor Dal', displayOrder: 8, starterUnit: 'QUINTAL' },
+  { code: 'TOR', name: 'Toor Dal', displayOrder: 9, starterUnit: 'QUINTAL' },
+  { code: 'URD', name: 'Urad Dal', displayOrder: 10, starterUnit: 'QUINTAL' },
+];
+
 const DEFAULT_SETTINGS = {
   company: {
     companyName: 'Julfkar Rice & Pulses Mill',
@@ -104,5 +129,8 @@ module.exports = {
   ALL_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_NUMBER_SERIES_CODES,
+  DEFAULT_MASTER_SERIES,
+  SEED_VENDOR_TYPES,
+  SEED_PRODUCT_CATEGORIES,
   DEFAULT_SETTINGS,
 };

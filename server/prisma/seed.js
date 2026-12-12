@@ -11,6 +11,13 @@ const {
 const { getIstYearTwoDigits, getFinancialYearLabel } = require('../src/utils/dates');
 const { generateUserCode } = require('../src/utils/userCode');
 const { ensureOwnerFromEnv } = require('./seedOwner');
+const {
+  seedMasterSeries,
+  seedVendorTypes,
+  seedCategoriesAndStarterProducts,
+  seedDefaultWarehouse,
+  seedSampleMasters,
+} = require('./seedMasters');
 
 const DEMO_USERS_META = [
   { roleCode: 'AC', name: 'Priya Nair', email: 'accounts@demo.in', mobile: '9822000002', designation: 'Senior Accountant' },
@@ -37,23 +44,25 @@ async function seedRolesAndPermissions(tx) {
     roleMap[r.code] = role;
   }
 
-  const permMap = {};
+  const existingPerms = await tx.permission.findMany();
+  const permMap = Object.fromEntries(existingPerms.map((p) => [p.key, p]));
+  const newlyCreatedPermKeys = new Set();
+
   for (const p of ALL_PERMISSIONS) {
-    const perm = await tx.permission.upsert({
-      where: { key: p.key },
-      update: { module: p.module, action: p.action, description: p.description },
-      create: p,
-    });
-    permMap[p.key] = perm;
+    if (!permMap[p.key]) {
+      newlyCreatedPermKeys.add(p.key);
+      permMap[p.key] = await tx.permission.create({ data: p });
+    }
   }
 
   for (const [roleCode, keys] of Object.entries(DEFAULT_ROLE_PERMISSIONS)) {
     const role = roleMap[roleCode];
     const existingCount = await tx.rolePermission.count({ where: { roleId: role.id } });
-    // Seed default mappings only if role has zero mappings yet (preserves Owner edits)
-    if (existingCount === 0) {
+    // Seed full defaults on empty roles, or attach only newly introduced permissions (preserving Owner edits)
+    const keysToSeed = existingCount === 0 ? keys : keys.filter((k) => newlyCreatedPermKeys.has(k));
+    if (keysToSeed.length > 0) {
       await tx.rolePermission.createMany({
-        data: keys.map((key) => ({
+        data: keysToSeed.map((key) => ({
           roleId: role.id,
           permissionId: permMap[key].id,
         })),
@@ -160,14 +169,24 @@ async function seedDatabase(options = {}) {
     await seedDefaultSettings(tx);
     const ownerResult = await ensureOwnerFromEnv(tx, roleMap.OW, options);
     const demoUsers = await seedDemoUsers(tx, roleMap, options);
+
+    await seedMasterSeries(tx);
+    const vendorTypes = await seedVendorTypes(tx);
+    const categories = await seedCategoriesAndStarterProducts(tx);
+    const defaultWarehouse = await seedDefaultWarehouse(tx);
+    const sampleMasters = await seedSampleMasters(tx, vendorTypes, options);
+
     return {
       rolesCount: Object.keys(roleMap).length,
       permissionsCount: ALL_PERMISSIONS.length,
       ownerUserCode: ownerResult.owner.userCode,
       ownerStatus: ownerResult.status,
       demoUsersCount: demoUsers.length,
+      categoriesCount: categories.length,
+      defaultWarehouseCode: defaultWarehouse.code,
+      sampleMasters,
     };
-  });
+  }, { timeout: 60000, maxWait: 15000 });
 }
 
 if (require.main === module) {

@@ -30,6 +30,10 @@ function shouldRedactKey(key) {
 
 function redactObject(value) {
   if (value === null || value === undefined) return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object' && typeof value.toJSON === 'function') {
+    return value.toJSON();
+  }
   if (Array.isArray(value)) return value.map(redactObject);
   if (typeof value === 'object') {
     const out = {};

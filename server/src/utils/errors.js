@@ -3,6 +3,7 @@ const ERROR_STATUS_MAP = {
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
+  DUPLICATE_SUSPECTED: 409,
   VALIDATION_ERROR: 422,
   PAYLOAD_TOO_LARGE: 413,
   RATE_LIMITED: 429,
@@ -10,11 +11,12 @@ const ERROR_STATUS_MAP = {
 };
 
 class AppError extends Error {
-  constructor(code, message, fields = null, statusOverride = null) {
+  constructor(code, message, fields = null, statusOverride = null, details = undefined) {
     super(message);
     this.code = ERROR_STATUS_MAP[code] ? code : 'INTERNAL';
     this.statusCode = statusOverride || ERROR_STATUS_MAP[this.code] || 500;
     this.fields = fields;
+    this.details = details;
     this.isOperational = true;
   }
 }

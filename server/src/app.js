@@ -7,7 +7,7 @@ const cookieParser = require('cookie-parser');
 const swaggerUi = require('swagger-ui-express');
 
 const env = require('./configs/env');
-const corsOptions = require('./configs/cors');
+const { corsOptions } = require('./configs/cors');
 const requestId = require('./middlewares/requestId');
 const notFound = require('./middlewares/notFound');
 const errorHandler = require('./middlewares/errorHandler');

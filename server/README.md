@@ -107,3 +107,11 @@ Tests run strictly against `TEST_DATABASE_URL` (defaulting to `mill_erp_test` on
 
 ## Environment Variables
 See `.env.example` for the full list of supported variables and safe defaults. Startup validates required variables via Zod and refuses to boot if any required secret or connection string is missing.
+
+## Milestone M1 Additions
+
+### Additional Environment Variables
+- `DATA_ENCRYPTION_KEY`: 64-char hex string (32 bytes) used for AES-256-GCM encryption of party and company bank account numbers. **Back up securely**—losing it makes encrypted account numbers unrecoverable.
+- `IMPORT_MAX_UPLOAD_MB`: Max bulk party import upload size in MB (default `5` in `.env.example`).
+- `IMPORT_MAX_ROWS`: Max rows permitted in a single party import batch (default `5000`).
+- `SEED_SAMPLE_MASTERS`: Set `true` in development to seed 10 sample vendors, 8 customers, 3 transporters with vehicles, and 2 company bank accounts (ignored in production).

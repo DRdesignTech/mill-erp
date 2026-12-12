@@ -57,6 +57,11 @@ async function nextVoucherNumber(tx, code, date = new Date(), startMonth = 4) {
   return rows[0].voucher_number;
 }
 
+async function nextMasterCode(tx, code) {
+  const rows = await tx.$queryRaw`SELECT next_voucher_number(${code}, ${'ALL'}) AS voucher_number`;
+  return rows[0].voucher_number;
+}
+
 async function disconnectDb() {
   await prisma.$disconnect();
   await pool.end().catch(() => {});
@@ -67,5 +72,6 @@ module.exports = {
   pool,
   testDbConnection,
   nextVoucherNumber,
+  nextMasterCode,
   disconnectDb,
 };

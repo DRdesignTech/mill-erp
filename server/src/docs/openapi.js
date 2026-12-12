@@ -144,6 +144,58 @@ const openApiSpec = {
       get: { tags: ['Settings'], security: [{ bearerAuth: [] }], summary: 'Get company and operational settings', responses: { 200: { description: 'Settings object' } } },
       put: { tags: ['Settings'], security: [{ bearerAuth: [] }], summary: 'Update settings (supports optimistic locking)', responses: { 200: { description: 'Updated settings' }, 409: { description: 'Version conflict' } } },
     },
+    '/parties': {
+      get: { tags: ['Parties'], security: [{ bearerAuth: [] }], summary: 'List vendors, customers, or transporters (filtered by role)', responses: { 200: { description: 'Paginated parties' } } },
+      post: { tags: ['Parties'], security: [{ bearerAuth: [] }], summary: 'Create vendor, customer, or transporter', responses: { 201: { description: 'Created' }, 409: { description: 'GSTIN conflict or DUPLICATE_SUSPECTED' } } },
+    },
+    '/parties/{id}': {
+      get: { tags: ['Parties'], security: [{ bearerAuth: [] }], summary: 'Get party details', responses: { 200: { description: 'Party record' } } },
+      patch: { tags: ['Parties'], security: [{ bearerAuth: [] }], summary: 'Update party (optimistic version)', responses: { 200: { description: 'Updated' } } },
+    },
+    '/parties/{id}/summary': {
+      get: { tags: ['Parties'], security: [{ bearerAuth: [] }], summary: 'Get party profile, opening balance, masked/unmasked banks, and vehicles', responses: { 200: { description: 'Summary' } } },
+    },
+    '/parties/import/template': {
+      get: { tags: ['Party Import'], security: [{ bearerAuth: [] }], summary: 'Download Excel import template (.xlsx)', responses: { 200: { description: 'XLSX file' } } },
+    },
+    '/parties/import': {
+      post: { tags: ['Party Import'], security: [{ bearerAuth: [] }], summary: 'Upload and validate vendor/customer .xlsx or .csv', responses: { 201: { description: 'Validated batch' } } },
+    },
+    '/parties/import/{id}/commit': {
+      post: { tags: ['Party Import'], security: [{ bearerAuth: [] }], summary: 'Commit VALID rows from batch atomically', responses: { 200: { description: 'Committed' }, 409: { description: 'Already committed' } } },
+    },
+    '/vendor-types': {
+      get: { tags: ['Master Data'], security: [{ bearerAuth: [] }], summary: 'List vendor types', responses: { 200: { description: 'Vendor types' } } },
+      post: { tags: ['Master Data'], security: [{ bearerAuth: [] }], summary: 'Create vendor type', responses: { 201: { description: 'Created' } } },
+    },
+    '/product-categories': {
+      get: { tags: ['Products'], security: [{ bearerAuth: [] }], summary: 'List product categories', responses: { 200: { description: 'Categories' } } },
+      post: { tags: ['Products'], security: [{ bearerAuth: [] }], summary: 'Create product category', responses: { 201: { description: 'Created' } } },
+    },
+    '/products': {
+      get: { tags: ['Products'], security: [{ bearerAuth: [] }], summary: 'List products / varieties', responses: { 200: { description: 'Paginated products' } } },
+      post: { tags: ['Products'], security: [{ bearerAuth: [] }], summary: 'Create product', responses: { 201: { description: 'Created' } } },
+    },
+    '/warehouses': {
+      get: { tags: ['Warehouses'], security: [{ bearerAuth: [] }], summary: 'List godowns / warehouses', responses: { 200: { description: 'Paginated warehouses' } } },
+      post: { tags: ['Warehouses'], security: [{ bearerAuth: [] }], summary: 'Create warehouse', responses: { 201: { description: 'Created' } } },
+    },
+    '/company-bank-accounts': {
+      get: { tags: ['Company Banks'], security: [{ bearerAuth: [] }], summary: 'List company bank accounts (decrypted for banks.view)', responses: { 200: { description: 'Bank accounts' } } },
+      post: { tags: ['Company Banks'], security: [{ bearerAuth: [] }], summary: 'Create company bank account', responses: { 201: { description: 'Created' } } },
+    },
+    '/lookups/parties': {
+      get: { tags: ['Lookups'], security: [{ bearerAuth: [] }], summary: 'Active party dropdown lookup', responses: { 200: { description: 'Lookup list' } } },
+    },
+    '/lookups/products': {
+      get: { tags: ['Lookups'], security: [{ bearerAuth: [] }], summary: 'Active product dropdown lookup', responses: { 200: { description: 'Lookup list' } } },
+    },
+    '/lookups/warehouses': {
+      get: { tags: ['Lookups'], security: [{ bearerAuth: [] }], summary: 'Active warehouse dropdown lookup', responses: { 200: { description: 'Lookup list' } } },
+    },
+    '/lookups/vendor-types': {
+      get: { tags: ['Lookups'], security: [{ bearerAuth: [] }], summary: 'Active vendor types lookup', responses: { 200: { description: 'Lookup list' } } },
+    },
   },
 };
 

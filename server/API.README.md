@@ -522,13 +522,70 @@ When wiring `frontend/src/services/apiClient.js`, `authService.js`, and `adminSe
 
 ---
 
-## 4. Not Yet Built in M0 (Reserved for Next Milestones)
+## 4. Milestone M1 — Master Data APIs (Now Available)
 
-The following frontend modules still run against Redux dummy data until M1+ backend milestones are built:
-- Vendors, Customers, Transporters (`/vendors/*`, `/customers/*`, `/transporters`)
-- Excel Import & Mapping (`/purchase-imports/*`)
+### M1 Frontend Integration Notes
+- **Unified Parties API (`/parties`)**: Vendors (`type: "VENDOR"`), Customers (`type: "CUSTOMER"`), and Transporters (`type: "TRANSPORTER"`) share `/api/v1/parties`. Codes are auto-generated (`VND-0001`, `CUS-0001`, `TRN-0001`).
+- **Bank Masking**: Party bank accounts are encrypted at rest and masked as `XXXXXX1234` (with `upiId: null`) unless the signed-in role has `vendors.sensitive`.
+- **Duplicate Handling**: Duplicate GSTIN for the same `type` returns `409 CONFLICT`. Same `(name, mobile)` returns `409 DUPLICATE_SUSPECTED` with `error.details.existingParty`; pass `"allowDuplicate": true` if the user confirms creating it anyway.
+- **No Hard Deletes**: Use `/deactivate` and `/activate`. Inactive records stay in lists with `?isActive=false` and are hidden from `/lookups/*`.
+
+### M1 Endpoint-to-Frontend Mapping
+
+| # | Method & Endpoint | Permission | Used In (Frontend Route / Component / Service) |
+| --- | --- | --- | --- |
+| 29–31 | `GET/POST/PATCH /vendor-types` | `vendors.view/.create/.edit` | `/vendors/new`, `/vendors/:id` (`masterService.js`) |
+| 32–34 | `GET/POST/PATCH /product-categories` | `inventory.view/.create/.edit` | `/inventory/products` (`masterService.js`) |
+| 35–40 | `GET/POST/PATCH /products`, `/:id`, `/:id/activate`, `/:id/deactivate` | `inventory.view/.create/.edit` (`purchases.view` on GET) | `/inventory/products` (`masterService.js`) |
+| 41–46 | `GET/POST/PATCH /warehouses`, `/:id/make-default`, `/:id/activate`, `/:id/deactivate` | `inventory.view/.create/.edit` | `/inventory/warehouses` (`masterService.js`) |
+| 47–51 | `GET/POST/PATCH /company-bank-accounts`, `/:id/make-default`, `/:id/deactivate` | `bank.view`, `bank.create`/`bank.approve` | `/admin/settings` (`CompanySettingsPage.jsx`) |
+| 52–58 | `GET/POST /parties`, `GET/PATCH /parties/:id`, `/:id/summary`, `/:id/activate`, `/:id/deactivate` | `vendors.*` (`VENDOR`/`TRANSPORTER`), `customers.*` (`CUSTOMER`) | `/vendors/*`, `/customers/*`, `/transporters` (`masterService.js`) |
+| 59–63 | `GET/POST /parties/:id/bank-accounts`, `PATCH /:bankId`, `/:bankId/make-primary`, `/:bankId/deactivate` | Party `view`/`edit` (`vendors.sensitive` for unmasked) | `/vendors/:id`, `/customers/:id` Bank tab |
+| 64–67 | `GET/POST /parties/:id/vehicles`, `PATCH /:vehicleId`, `/:vehicleId/deactivate` | `vendors.view/.edit` (`TRANSPORTER` only) | `/transporters` Vehicles modal |
+| 68–71 | `GET /lookups/parties`, `/lookups/products`, `/lookups/warehouses`, `/lookups/vendor-types` | Role view/create permissions | `PartySelect.jsx`, `ProductSelect.jsx`, dropdowns |
+| 72–77 | `GET /parties/import/template`, `POST /parties/import`, `GET /:id`, `/:id/rows`, `/:id/errors.csv`, `POST /:id/commit` | `vendors.import` or `customers.import` | `/vendors/import`, `/customers/import` (`PartyImport.jsx`) |
+
+### M1 Payload Quick Reference
+
+- **`POST /api/v1/parties`** *(Vendor / Customer / Transporter)*:
+  ```json
+  {
+    "type": "VENDOR",
+    "name": "Shree Ganesh Agro Mandi",
+    "contactPerson": "Ramesh Agrawal",
+    "mobile": "9822100001",
+    "state": "Maharashtra",
+    "pincode": "441614",
+    "gstin": "27AABCS1101A1Z1",
+    "pan": "AABCS1101A",
+    "vendorTypeId": "<uuid>",
+    "paymentTermsDays": 7,
+    "openingBalance": 0,
+    "allowDuplicate": false
+  }
+  ```
+  *(For `CUSTOMER`, add `billingAddress`, `shippingAddress`, `creditLimit`; if `openingBalance > 0`, include `"openingBalanceSide": "DR" | "CR"`.)*
+- **`POST /api/v1/parties/:id/bank-accounts`**:
+  `{ "accountHolder": "...", "bankName": "...", "branch": "...", "accountNumber": "30948271001", "ifsc": "SBIN0000376", "upiId": "...", "isPrimary": true }`
+- **`POST /api/v1/parties/:id/vehicles`**:
+  `{ "vehicleNumber": "MH-35-AB-4412", "vehicleType": "12-Wheeler Truck", "driverName": "Raju Yadav", "driverMobile": "9823112211" }`
+- **`POST /api/v1/products`**:
+  `{ "categoryId": "<uuid>", "name": "HMT Paddy (Kharif)", "unit": "QUINTAL", "bagWeightKg": 50, "hsnCode": "100610", "gstRate": 0, "minStock": 5000 }`
+- **`POST /api/v1/warehouses`**:
+  `{ "name": "Godown B - Finished Rice", "address": "MIDC Gondia", "isDefault": false }`
+- **`POST /api/v1/company-bank-accounts`**:
+  `{ "label": "HDFC Main Current", "bankName": "HDFC Bank Ltd.", "accountNumber": "50200084729104", "ifsc": "HDFC0001245", "upiId": "demomill@hdfcbank", "accountType": "CURRENT", "openingBalance": 0, "isDefault": true }`
+- **`POST /api/v1/parties/import`** (`form-data`):
+  `file` (`.xlsx` or `.csv`; `.xls` rejected `422`) + `type` (`VENDOR` | `CUSTOMER`).
+
+---
+
+## 5. Not Yet Built in M0/M1 (Reserved for M2+)
+
+The following modules still run against Redux dummy data until M2+ backend milestones are built:
+- Excel Purchase Import & Mapping (`/purchase-imports/*`)
 - Purchases, Purchase Returns, Approvals Inbox (`/purchases/*`, `/approvals`)
 - Pickups & Transport (`/pickups/*`)
-- Inventory, Warehouses, Production (`/inventory/*`, `/production`)
+- Stock Movements, Transfers, Adjustments, Production (`/inventory/movements`, `/inventory/stock`, `/production`)
 - Sales Invoices, Receipts, Payments, Expenses (`/sales/*`, `/receipts/*`, `/payments`, `/expenses`)
 - Accounting, Bank Reconciliation, Dashboard KPIs, Reports, Notifications (`/accounting/*`, `/bank/*`, `/dashboard`, `/reports`, `/notifications`)

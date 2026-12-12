@@ -206,3 +206,227 @@ model IdempotencyKey {
   @@unique([key, userId], map: "uq_idempotency_key_user")
   @@map("idempotency_keys")
 }
+
+// ==================== M1: MASTER DATA MODELS ====================
+
+model VendorType {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String   @unique @db.VarChar(80)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+
+  parties Party[]
+
+  @@map("vendor_types")
+}
+
+model ProductCategory {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code         String   @unique @db.VarChar(20)
+  name         String   @unique @db.VarChar(80)
+  displayOrder Int      @default(0) @map("display_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById  String?  @map("created_by_id") @db.Uuid
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+
+  products Product[]
+
+  @@map("product_categories")
+}
+
+model Product {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique @db.VarChar(30)
+  categoryId  String   @map("category_id") @db.Uuid
+  name        String   @db.VarChar(120)
+  unit        String   @db.VarChar(20)
+  bagWeightKg Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
+  hsnCode     String?  @map("hsn_code") @db.VarChar(16)
+  gstRate     Decimal? @map("gst_rate") @db.Decimal(5, 2)
+  minStock    Decimal  @default(0) @map("min_stock") @db.Decimal(14, 3)
+  isActive    Boolean  @default(true) @map("is_active")
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+
+  category ProductCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([categoryId, name], map: "uq_products_category_name")
+  @@index([categoryId], map: "idx_products_category_id")
+  @@map("products")
+}
+
+model Warehouse {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique @db.VarChar(30)
+  name        String   @unique @db.VarChar(120)
+  address     String?
+  isDefault   Boolean  @default(false) @map("is_default")
+  isActive    Boolean  @default(true) @map("is_active")
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+
+  @@map("warehouses")
+}
+
+model Party {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code               String    @unique @db.VarChar(30)
+  type               String    @db.VarChar(20)
+  name               String    @db.VarChar(160)
+  contactPerson      String?   @map("contact_person") @db.VarChar(120)
+  mobile             String    @db.VarChar(20)
+  email              String?   @db.VarChar(160)
+  addressLine1       String?   @map("address_line1") @db.VarChar(200)
+  addressLine2       String?   @map("address_line2") @db.VarChar(200)
+  city               String?   @db.VarChar(80)
+  state              String?   @db.VarChar(80)
+  pincode            String?   @db.VarChar(10)
+  gstin              String?   @db.VarChar(15)
+  pan                String?   @db.VarChar(10)
+  vendorTypeId       String?   @map("vendor_type_id") @db.Uuid
+  billingAddress     String?   @map("billing_address")
+  shippingAddress    String?   @map("shipping_address")
+  creditLimit        Decimal?  @map("credit_limit") @db.Decimal(14, 2)
+  paymentTermsDays   Int       @default(0) @map("payment_terms_days")
+  paymentTermsNote   String?   @map("payment_terms_note") @db.VarChar(200)
+  openingBalance     Decimal   @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  openingBalanceSide String?   @map("opening_balance_side") @db.VarChar(4)
+  openingBalanceDate DateTime? @map("opening_balance_date") @db.Timestamptz(6)
+  notes              String?
+  isActive           Boolean   @default(true) @map("is_active")
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById        String?   @map("created_by_id") @db.Uuid
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById        String?   @map("updated_by_id") @db.Uuid
+
+  vendorType   VendorType?        @relation(fields: [vendorTypeId], references: [id], onDelete: Restrict)
+  bankAccounts PartyBankAccount[]
+  vehicles     PartyVehicle[]
+  importRows   PartyImportRow[]
+
+  @@index([type, isActive], map: "idx_parties_type_active")
+  @@index([mobile], map: "idx_parties_mobile")
+  @@index([gstin], map: "idx_parties_gstin")
+  @@index([pan], map: "idx_parties_pan")
+  @@index([vendorTypeId], map: "idx_parties_vendor_type")
+  @@map("parties")
+}
+
+model PartyBankAccount {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partyId          String   @map("party_id") @db.Uuid
+  accountHolder    String   @map("account_holder") @db.VarChar(160)
+  bankName         String   @map("bank_name") @db.VarChar(120)
+  branch           String?  @db.VarChar(120)
+  accountNumberEnc String   @map("account_number_enc")
+  accountLast4     String   @map("account_last4") @db.VarChar(4)
+  ifsc             String   @db.VarChar(11)
+  upiId            String?  @map("upi_id") @db.VarChar(120)
+  isPrimary        Boolean  @default(false) @map("is_primary")
+  isActive         Boolean  @default(true) @map("is_active")
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById      String?  @map("created_by_id") @db.Uuid
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById      String?  @map("updated_by_id") @db.Uuid
+
+  party Party @relation(fields: [partyId], references: [id], onDelete: Cascade)
+
+  @@index([partyId], map: "idx_party_bank_accounts_party_id")
+  @@map("party_bank_accounts")
+}
+
+model PartyVehicle {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partyId       String   @map("party_id") @db.Uuid
+  vehicleNumber String   @map("vehicle_number") @db.VarChar(30)
+  vehicleType   String?  @map("vehicle_type") @db.VarChar(80)
+  driverName    String?  @map("driver_name") @db.VarChar(120)
+  driverMobile  String?  @map("driver_mobile") @db.VarChar(20)
+  isActive      Boolean  @default(true) @map("is_active")
+  version       Int      @default(1)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById   String?  @map("created_by_id") @db.Uuid
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById   String?  @map("updated_by_id") @db.Uuid
+
+  party Party @relation(fields: [partyId], references: [id], onDelete: Cascade)
+
+  @@unique([partyId, vehicleNumber], map: "uq_party_vehicles_party_number")
+  @@map("party_vehicles")
+}
+
+model CompanyBankAccount {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  label              String    @db.VarChar(120)
+  bankName           String    @map("bank_name") @db.VarChar(120)
+  branch             String?   @db.VarChar(120)
+  accountNumberEnc   String    @map("account_number_enc")
+  accountLast4       String    @map("account_last4") @db.VarChar(4)
+  ifsc               String    @db.VarChar(11)
+  upiId              String?   @map("upi_id") @db.VarChar(120)
+  accountType        String    @map("account_type") @db.VarChar(20)
+  openingBalance     Decimal   @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  openingBalanceSide String?   @map("opening_balance_side") @db.VarChar(4)
+  openingBalanceDate DateTime? @map("opening_balance_date") @db.Timestamptz(6)
+  isDefault          Boolean   @default(false) @map("is_default")
+  isActive           Boolean   @default(true) @map("is_active")
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById        String?   @map("created_by_id") @db.Uuid
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById        String?   @map("updated_by_id") @db.Uuid
+
+  @@map("company_bank_accounts")
+}
+
+model PartyImportBatch {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type          String    @db.VarChar(20)
+  fileName      String    @map("file_name") @db.VarChar(255)
+  attachmentId  String?   @map("attachment_id") @db.Uuid
+  status        String    @default("UPLOADED") @db.VarChar(20)
+  totalRows     Int       @default(0) @map("total_rows")
+  validRows     Int       @default(0) @map("valid_rows")
+  errorRows     Int       @default(0) @map("error_rows")
+  duplicateRows Int       @default(0) @map("duplicate_rows")
+  committedRows Int       @default(0) @map("committed_rows")
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  committedAt   DateTime? @map("committed_at") @db.Timestamptz(6)
+
+  rows PartyImportRow[]
+
+  @@index([type, status], map: "idx_party_import_batches_type_status")
+  @@map("party_import_batches")
+}
+
+model PartyImportRow {
+  id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId   String  @map("batch_id") @db.Uuid
+  rowNumber Int     @map("row_number")
+  raw       Json
+  mapped    Json?
+  status    String  @db.VarChar(20)
+  errors    Json?
+  partyId   String? @map("party_id") @db.Uuid
+
+  batch PartyImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  party Party?           @relation(fields: [partyId], references: [id], onDelete: SetNull)
+
+  @@unique([batchId, rowNumber], map: "uq_party_import_rows_batch_row")
+  @@index([batchId, status], map: "idx_party_import_rows_batch_status")
+  @@map("party_import_rows")
+}

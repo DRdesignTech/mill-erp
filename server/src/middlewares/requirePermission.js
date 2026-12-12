@@ -49,8 +49,29 @@ function requirePermission(permissionKey) {
   };
 }
 
+function requireAnyPermission(permissionKeys) {
+  return async (req, _res, next) => {
+    try {
+      if (!req.user) {
+        return next(new AppError('UNAUTHENTICATED', 'Authentication required'));
+      }
+      if (!req.userPermissions) {
+        req.userPermissions = await getPermissionsForRole(req.user.roleId);
+      }
+      const allowed = permissionKeys.some((k) => req.userPermissions.has(k));
+      if (!allowed) {
+        return next(new AppError('FORBIDDEN', `Missing required permission (one of: ${permissionKeys.join(', ')})`));
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
 module.exports = {
   requirePermission,
+  requireAnyPermission,
   getPermissionsForRole,
   invalidateRolePermissionCache,
 };
