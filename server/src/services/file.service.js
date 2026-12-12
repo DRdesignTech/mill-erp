@@ -6,6 +6,14 @@ const { scanFileBuffer } = require('../lib/virusScanner');
 const { getStorageDriver } = require('../lib/storage/storageFactory');
 const { logActivity } = require('./activity.service');
 
+function sanitizeMetaField(value, fallback, maxLen) {
+  const cleaned = String(value || fallback)
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, maxLen);
+  return cleaned || fallback;
+}
+
 async function uploadFile({ file, ownerType = 'general', ownerId = 'unassigned', kind = 'other', actorUserId, ip = null, requestId = null }) {
   if (!file || !Buffer.isBuffer(file.buffer)) {
     throw new AppError('VALIDATION_ERROR', 'File is required', [
@@ -32,7 +40,7 @@ async function uploadFile({ file, ownerType = 'general', ownerId = 'unassigned',
 
   const checksum = sha256Hex(file.buffer);
   const driver = getStorageDriver();
-  const { storedKey } = await driver.save({
+  const { storedKey, url = null } = await driver.save({
     buffer: file.buffer,
     ext: signature.ext,
     mimeType: signature.mimeType,
@@ -42,11 +50,12 @@ async function uploadFile({ file, ownerType = 'general', ownerId = 'unassigned',
     const attachment = await prisma.$transaction(async (tx) => {
       const created = await tx.attachment.create({
         data: {
-          ownerType: String(ownerType || 'general').slice(0, 60),
-          ownerId: String(ownerId || 'unassigned').slice(0, 80),
-          kind: String(kind || 'other').slice(0, 60),
+          ownerType: sanitizeMetaField(ownerType, 'general', 60),
+          ownerId: sanitizeMetaField(ownerId, 'unassigned', 80),
+          kind: sanitizeMetaField(kind, 'other', 60),
           originalName: sanitizeOriginalName(file.originalname),
           storedKey,
+          url,
           mimeType: signature.mimeType,
           sizeBytes: file.buffer.length,
           checksum,
