@@ -231,7 +231,7 @@ export default function LoginPage({ initialView = 'login' }) {
 
   const activeError = formErr || error;
   const inputCls =
-    "w-full pl-10 pr-4 py-1.5 rounded-[12px] bg-white dark:bg-[#1A1C1B] border border-[#C1C8C3] dark:border-[#424844] text-[14px] leading-[20px] text-[#1A1C1B] dark:text-[#E3E2E0] placeholder:text-[#424844] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#07241A] dark:focus:border-[#AECEBE] focus:ring-1 focus:ring-[#07241A] dark:focus:ring-[#AECEBE] transition-colors duration-150 ease-out";
+    "w-full pl-10 pr-4 py-2 rounded-[18px] bg-white/48 dark:bg-[#101A15]/55 border border-white/75 dark:border-white/20 text-[14px] leading-[20px] text-[#1A1C1B] dark:text-[#E3E2E0] placeholder:text-[#424844] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#C88A2B]/80 dark:focus:border-[#AECEBE] focus:ring-2 focus:ring-[#C88A2B]/20 dark:focus:ring-[#AECEBE]/20 transition-colors duration-150 ease-out";
   const btnBaseCls =
     "w-full inline-flex items-center justify-center gap-2 px-6 py-2 rounded-[12px] font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] tracking-[0.1px] font-semibold transition-colors duration-150 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
   const primaryBtnCls = `${btnBaseCls} bg-[#07241A] dark:bg-[#AECEBE] text-white dark:text-[#1A362B] hover:bg-[#1E3A2F] dark:hover:bg-[#BDC9C2] focus-visible:outline-[#07241A] dark:focus-visible:outline-[#AECEBE]`;
@@ -254,16 +254,24 @@ export default function LoginPage({ initialView = 'login' }) {
           : 'Sign in to manage your mill operations';
 
   return (
-    <main className="min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
+    <main className="relative isolate min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
+      <video
+        src="https://res.cloudinary.com/vdxzjkul/video/upload/v1796989304/Generated_Video_December_11_2026_-_5_05PM.mp4"
+        poster={millHarvestHero}
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="metadata"
+        aria-hidden="true"
+        className="fixed inset-0 z-[-1] h-full w-full object-cover object-center"
+      />
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-0 bg-[#061B14]/35 pointer-events-none"
+      />
       {/* Left Editorial Showcase Panel */}
-      <section className="relative lg:col-span-6 min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden flex flex-col justify-between p-6 lg:p-7 bg-[#1E3A2F]">
-        <img
-          src={millHarvestHero}
-          alt="Golden paddy fields, grain silos, and burlap sacks of rice and pulses at Julfkar Mill"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#07241A]/90 via-[#07241A]/25 to-[#07241A]/95 pointer-events-none" />
-
+      <section className="relative z-10 lg:col-span-6 min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden flex flex-col justify-between p-6 lg:p-7 bg-transparent">
         {/* Brand Lockup */}
         <header className="relative z-20 flex items-center gap-4">
           <div className="w-11 h-11 rounded-full bg-[#1E3A2F] border border-[#C88A2B]/50 flex items-center justify-center shrink-0 shadow-sm">
@@ -293,7 +301,7 @@ export default function LoginPage({ initialView = 'login' }) {
       </section>
 
       {/* Right Workspace Form Panel */}
-      <section className="lg:col-span-6 lg:h-full lg:min-h-0 lg:overflow-y-auto scrollbar-transparent flex flex-col justify-between p-5 lg:py-3 lg:px-8 bg-[#FAF9F7] dark:bg-[#121413]">
+      <section className="relative z-10 lg:col-span-6 lg:h-full lg:min-h-0 lg:overflow-y-auto scrollbar-transparent flex flex-col justify-between p-5 lg:py-5 lg:px-8 bg-transparent">
         {/* Top Utility Bar: Theme Switcher */}
         <div className="flex items-center justify-end">
           <div
@@ -335,13 +343,29 @@ export default function LoginPage({ initialView = 'login' }) {
         </div>
 
         {/* Centered Auth Form */}
-        <div className="w-full max-w-md mx-auto my-4 lg:my-auto flex flex-col gap-3">
+        <div
+          className="w-full max-w-xl min-h-[430px] mx-auto my-4 lg:my-auto flex flex-col justify-center gap-4 rounded-[28px] border border-white/55 p-7 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_32px_rgba(0,0,0,0.16),0_24px_64px_rgba(7,36,26,0.18)] sm:p-9 lg:p-10 dark:border-white/20 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_32px_rgba(0,0,0,0.18),0_24px_64px_rgba(0,0,0,0.3)]"
+          style={{
+            background: isDark
+              ? 'rgba(16,35,27,0.42)'
+              : 'rgba(255,255,255,0.32)',
+            backdropFilter: 'blur(24px) saturate(145%)',
+            WebkitBackdropFilter: 'blur(24px) saturate(145%)',
+          }}
+        >
+          <div className="flex items-center gap-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent via-[#C88A2B]/80 to-[#C88A2B]" />
+            <span className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#C88A2B]/80 bg-[#07241A]/75 text-[#E4A83B] shadow-[0_0_24px_rgba(200,138,43,0.22)]">
+              <span className="material-symbols-outlined text-[26px]" aria-hidden="true">grass</span>
+            </span>
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent via-[#C88A2B]/80 to-[#C88A2B]" />
+          </div>
           {/* Heading */}
-          <div className="flex flex-col gap-0.5">
-            <h1 className="font-['Mulish',sans-serif] text-[26px] leading-[32px] tracking-[-0.25px] lg:text-[28px] lg:leading-[34px] lg:tracking-[-0.35px] font-bold text-[#1A1C1B] dark:text-[#E3E2E0]">
+          <div className="flex flex-col items-center gap-1 text-center">
+            <h1 className="font-['Mulish',sans-serif] text-[28px] leading-[34px] tracking-[-0.25px] lg:text-[32px] lg:leading-[38px] lg:tracking-[-0.35px] font-bold text-[#09291E] dark:text-[#E3E2E0]">
               {headingText}
             </h1>
-            <p className="font-['Instrument_Sans',sans-serif] text-[13px] leading-[18px] text-[#424844] dark:text-[#C1C8C3] text-pretty">
+            <p className="font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] text-[#40594D] dark:text-[#C1C8C3] text-pretty">
               {subtitleText}
             </p>
           </div>
@@ -409,7 +433,7 @@ export default function LoginPage({ initialView = 'login' }) {
                     <div className="relative flex items-center">
                       <span
                         aria-hidden="true"
-                        className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                        className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                       >
                         mail
                       </span>
@@ -472,7 +496,7 @@ export default function LoginPage({ initialView = 'login' }) {
                   <div className="relative flex items-center">
                     <span
                       aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                     >
                       mail
                     </span>
@@ -502,7 +526,7 @@ export default function LoginPage({ initialView = 'login' }) {
                   <div className="relative flex items-center">
                     <span
                       aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                     >
                       pin
                     </span>
@@ -572,7 +596,7 @@ export default function LoginPage({ initialView = 'login' }) {
                     <div className="relative flex items-center">
                       <span
                         aria-hidden="true"
-                        className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                        className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                       >
                         verified_user
                       </span>
@@ -604,7 +628,7 @@ export default function LoginPage({ initialView = 'login' }) {
                   <div className="relative flex items-center">
                     <span
                       aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                     >
                       lock
                     </span>
@@ -646,7 +670,7 @@ export default function LoginPage({ initialView = 'login' }) {
                   <div className="relative flex items-center">
                     <span
                       aria-hidden="true"
-                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                     >
                       lock
                     </span>
@@ -712,7 +736,7 @@ export default function LoginPage({ initialView = 'login' }) {
                 <div className="relative flex items-center">
                   <span
                     aria-hidden="true"
-                    className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                   >
                     person
                   </span>
@@ -754,7 +778,7 @@ export default function LoginPage({ initialView = 'login' }) {
                 <div className="relative flex items-center">
                   <span
                     aria-hidden="true"
-                    className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    className="material-symbols-outlined text-[20px] font-semibold text-[#07241A] dark:text-white absolute left-3.5 pointer-events-none"
                   >
                     lock
                   </span>
@@ -790,7 +814,7 @@ export default function LoginPage({ initialView = 'login' }) {
               <button
                 type="submit"
                 disabled={loading}
-                className={`${primaryBtnCls} mt-1`}
+                className={`${btnBaseCls} mt-1 rounded-[14px] bg-[#073B2B] text-white transition-all duration-200 hover:bg-[#0A4936] shadow-[inset_0_-2px_0_rgba(200,138,43,0.9),0_8px_18px_rgba(7,59,43,0.22)] hover:shadow-[inset_0_-2px_0_rgba(226,168,59,0.95),0_10px_22px_rgba(7,59,43,0.28)] focus-visible:outline-[#073B2B]`}
               >
                 {loading ? (
                   <ButtonSpinner />
