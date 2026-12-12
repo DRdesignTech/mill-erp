@@ -333,6 +333,22 @@
   background: linear-gradient(135deg, #1B2632 0%, #2C3B4D 42%, #A35139 78%, #FFB162 100%);
 }
 
+/* Material Symbols alignment helper */
+.material-symbols-outlined,
+.material-symbols-rounded,
+.material-symbols-sharp,
+.material-icons {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
 /* Print stylesheet (A4) */
 @media print {
   @page {

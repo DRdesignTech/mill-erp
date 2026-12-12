@@ -1,32 +1,41 @@
 import { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useNavigate, Link } from 'react-router';
-import { motion, useReducedMotion } from 'framer-motion';
+import { useNavigate, useLocation } from 'react-router';
 import {
-  LuEye,
-  LuEyeOff,
-  LuLogIn,
-  LuCircleAlert,
-  LuUser,
-  LuLock,
-  LuFactory,
-} from 'react-icons/lu';
-import { loginUser, switchDemoRole, clearAuthError, selectTheme } from '@/store/slices/authSlice';
+  loginUser,
+  clearAuthError,
+  toggleTheme,
+  selectTheme,
+} from '@/store/slices/authSlice';
+import { authService } from '@/services/authService';
 import { ROLES } from '@/utils/constants';
 import { pushToast } from '@/store/actions';
-import AuthCardShell from '@/components/auth/AuthCardShell';
+import millHarvestHero from '@/assets/mill-harvest-hero.jpg';
 
-export default function LoginPage() {
+export default function LoginPage({ initialView = 'login' }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const prefersReduced = useReducedMotion();
+  const location = useLocation();
   const { currentUser, loading, error } = useSelector((state) => state.auth);
   const isDark = useSelector(selectTheme) === 'dark';
 
-  const [email, setEmail] = useState('owner@demo.in');
-  const [password, setPassword] = useState('demo123');
+  const [view, setView] = useState(initialView); // 'login' | 'forgot' | 'reset'
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [formErr, setFormErr] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+
+  // Forgot & Reset Password state (inline on LoginPage)
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
 
   useEffect(() => {
     if (currentUser) {
@@ -37,6 +46,35 @@ export default function LoginPage() {
 
   useEffect(() => () => dispatch(clearAuthError()), [dispatch]);
 
+  const setTheme = (mode) => {
+    if ((mode === 'dark') !== isDark) {
+      dispatch(toggleTheme());
+    }
+  };
+
+  const switchView = (nextView, options = {}) => {
+    dispatch(clearAuthError());
+    setFormErr('');
+    if (!options.keepStatus) {
+      setStatusMsg('');
+    }
+    if (nextView === 'forgot') {
+      setForgotEmail(email.trim());
+      setResetSent(false);
+    }
+    if (nextView === 'reset') {
+      setResetToken('');
+      setNewPass('');
+      setConfirmPass('');
+      setShowNewPass(false);
+      setShowConfirmPass(false);
+    }
+    setView(nextView);
+    if (nextView === 'login' && location.pathname !== '/login') {
+      navigate('/login', { replace: true });
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormErr('');
@@ -44,200 +82,505 @@ export default function LoginPage() {
       setFormErr('Please enter both email and password.');
       return;
     }
+    setStatusMsg(`Signing in as ${email.trim()}...`);
     try {
       const res = await dispatch(loginUser({ email, password })).unwrap();
       dispatch(pushToast({ type: 'success', message: `Welcome back, ${res.user.name}` }));
       navigate(res.role.landing, { replace: true });
     } catch {
-      // handled in slice
+      setStatusMsg('');
     }
   };
 
-  const handleQuickLogin = async (role) => {
-    const res = await dispatch(switchDemoRole(role.code)).unwrap();
-    dispatch(pushToast({ type: 'success', message: `Signed in as ${res.role.name}` }));
-    navigate(res.role.landing, { replace: true });
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setFormErr('');
+    if (!forgotEmail.trim()) {
+      setFormErr('Please enter your registered email address.');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      await authService.requestPasswordReset({ email: forgotEmail.trim() });
+      setResetSent(true);
+    } catch (err) {
+      setFormErr(err.message);
+    } finally {
+      setForgotLoading(false);
+    }
   };
 
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    setFormErr('');
+    if (newPass !== confirmPass) {
+      setFormErr('Passwords do not match.');
+      return;
+    }
+    setResetLoading(true);
+    try {
+      await authService.resetPassword({ token: resetToken, newPassword: newPass });
+      const msg = 'Password updated successfully. Please sign in with your new password.';
+      dispatch(pushToast({ type: 'success', message: msg }));
+      if (forgotEmail.trim()) {
+        setEmail(forgotEmail.trim());
+      }
+      setStatusMsg(msg);
+      switchView('login', { keepStatus: true });
+    } catch (err) {
+      setFormErr(err.message);
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const activeError = formErr || error;
+  const inputCls =
+    "w-full pl-10 pr-4 py-1.5 rounded-[12px] bg-white dark:bg-[#1A1C1B] border border-[#C1C8C3] dark:border-[#424844] text-[14px] leading-[20px] text-[#1A1C1B] dark:text-[#E3E2E0] placeholder:text-[#424844] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#07241A] dark:focus:border-[#AECEBE] focus:ring-1 focus:ring-[#07241A] dark:focus:ring-[#AECEBE] transition-colors duration-150 ease-out";
+  const primaryBtnCls =
+    "w-full inline-flex items-center justify-center gap-2 px-6 py-2 rounded-[12px] bg-[#07241A] dark:bg-[#AECEBE] text-white dark:text-[#1A362B] font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] tracking-[0.1px] font-semibold transition-colors duration-150 ease-out hover:bg-[#1E3A2F] dark:hover:bg-[#BDC9C2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#07241A] dark:focus-visible:outline-[#AECEBE] active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
+
+  const headingText =
+    view === 'forgot'
+      ? 'Forgot Password'
+      : view === 'reset'
+        ? 'Reset Password'
+        : 'Welcome Back';
+  const subtitleText =
+    view === 'forgot'
+      ? 'Enter your registered email to receive reset instructions'
+      : view === 'reset'
+        ? 'Enter your reset token and new password'
+        : 'Sign in to manage your mill operations';
+
   return (
-    <AuthCardShell
-      title="Welcome Back"
-      subtitle="Sign in to manage your mill operations"
-      compactHeader
-    >
-      {/* Sign In Form */}
-      <form onSubmit={handleSubmit} className="space-y-2">
-        {(error || formErr) && (
-          <motion.div
-            initial={prefersReduced ? false : { x: -4, opacity: 0 }}
-            animate={prefersReduced ? undefined : { x: [0, -5, 5, -3, 0], opacity: 1 }}
-            transition={{ duration: 0.35 }}
-            className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-2 text-xs text-danger"
-          >
-            <LuCircleAlert className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{formErr || error}</span>
-          </motion.div>
-        )}
+    <main className="min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
+      {/* Left Editorial Showcase Panel */}
+      <section className="relative lg:col-span-6 min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden flex flex-col justify-between p-6 lg:p-7 bg-[#1E3A2F]">
+        <img
+          src={millHarvestHero}
+          alt="Golden paddy fields, grain silos, and burlap sacks of rice and pulses at Julfkar Mill"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+        />
+        {/* Top and bottom gradient scrims for crisp text legibility */}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#07241A]/90 via-[#07241A]/25 to-[#07241A]/95 pointer-events-none" />
 
-        {/* Work Email */}
-        <div>
-          <label htmlFor="login-email" className="sr-only">
-            Work Email
-          </label>
-          <div className="relative">
-            <LuUser
-              className={`pointer-events-none z-10 absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${
-                isDark ? 'text-[#A2ACA0]' : 'text-[#202B27]/70'
-              }`}
-            />
-            <input
-              id="login-email"
-              aria-label="Work Email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Work Email"
-              autoComplete="email"
-              className={`w-full h-9 rounded-lg border pl-9 pr-3 text-[13px] outline-none transition-all ${
-                isDark
-                  ? 'bg-[#141B14] border-[#3A483A] text-[#F3F0E6] placeholder:text-[#7E897C] focus:border-[#FFAD5E] focus:ring-2 focus:ring-[#FFAD5E]/20'
-                  : 'bg-[#F8F7F1] border-[#D4CEBD] text-[#202B27] placeholder:text-[#69716A]/85 focus:border-[#303D30] focus:ring-2 focus:ring-[#303D30]/12'
-              }`}
-            />
+        {/* Brand Lockup */}
+        <header className="relative z-20 flex items-center gap-4">
+          <div className="w-11 h-11 rounded-full bg-[#1E3A2F] border border-[#C88A2B]/50 flex items-center justify-center shrink-0 shadow-sm">
+            <span className="material-symbols-outlined text-[22px] text-[#C88A2B]" aria-hidden="true">
+              grass
+            </span>
           </div>
-        </div>
+          <div className="flex flex-col">
+            <span className="font-['Mulish',sans-serif] text-[16px] leading-[22px] font-semibold text-white">
+              Julfkar Rice &amp; Pulses Mill ERP
+            </span>
+            <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.1px] text-[#E2F1E9]">
+              Procurement, Milling, Inventory, Sales &amp; Accounting
+            </span>
+          </div>
+        </header>
 
-        {/* Password */}
-        <div>
-          <label htmlFor="login-password" className="sr-only">
-            Password
-          </label>
-          <div className="relative">
-            <LuLock
-              className={`pointer-events-none z-10 absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${
-                isDark ? 'text-[#A2ACA0]' : 'text-[#202B27]/70'
-              }`}
-            />
-            <input
-              id="login-password"
-              aria-label="Password"
-              type={showPass ? 'text' : 'password'}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              autoComplete="current-password"
-              className={`w-full h-9 rounded-lg border pl-9 pr-9 text-[13px] outline-none transition-all ${
-                isDark
-                  ? 'bg-[#141B14] border-[#3A483A] text-[#F3F0E6] placeholder:text-[#7E897C] focus:border-[#FFAD5E] focus:ring-2 focus:ring-[#FFAD5E]/20'
-                  : 'bg-[#F8F7F1] border-[#D4CEBD] text-[#202B27] placeholder:text-[#69716A]/85 focus:border-[#303D30] focus:ring-2 focus:ring-[#303D30]/12'
-              }`}
-            />
+        {/* Bottom Editorial Context & Copyright */}
+        <footer className="relative z-20 hidden lg:flex flex-col gap-3 max-w-lg">
+          <p className="font-['Mulish',sans-serif] text-[18px] leading-[24px] tracking-[-0.15px] font-bold text-white text-balance">
+            Unified grain operations from paddy procurement to final dispatch.
+          </p>
+          <p className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.1px] text-[#E2F1E9]">
+            © 2026 Julfkar Rice &amp; Pulses Mill ERP. All rights reserved.
+          </p>
+        </footer>
+      </section>
+
+      {/* Right Workspace Form Panel */}
+      <section className="lg:col-span-6 lg:h-full lg:min-h-0 lg:overflow-y-auto scrollbar-transparent flex flex-col justify-between p-5 lg:py-3 lg:px-8 bg-[#FAF9F7] dark:bg-[#121413]">
+        {/* Top Utility Bar: Theme Switcher */}
+        <div className="flex items-center justify-end">
+
+          <div
+            className="inline-flex items-center p-1 rounded-full bg-[#EEEEEB] dark:bg-[#1E201F] border border-[#C1C8C3] dark:border-[#424844]"
+            role="group"
+            aria-label="Color theme"
+          >
             <button
               type="button"
-              onClick={() => setShowPass((s) => !s)}
-              aria-label={showPass ? 'Hide password' : 'Show password'}
-              className={`z-10 absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors cursor-pointer ${
-                isDark
-                  ? 'text-[#A2ACA0] hover:text-[#F3F0E6]'
-                  : 'text-[#69716A] hover:text-[#202B27]'
+              aria-label="Light mode"
+              aria-pressed={!isDark}
+              onClick={() => setTheme('light')}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors duration-150 ease-out cursor-pointer ${
+                !isDark
+                  ? 'bg-[#07241A] text-white'
+                  : 'text-[#424844] dark:text-[#C1C8C3] hover:text-[#1A1C1B] dark:hover:text-[#E3E2E0]'
               }`}
             >
-              {showPass ? <LuEyeOff className="h-4 w-4" /> : <LuEye className="h-4 w-4" />}
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                light_mode
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Dark mode"
+              aria-pressed={isDark}
+              onClick={() => setTheme('dark')}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors duration-150 ease-out cursor-pointer ${
+                isDark
+                  ? 'bg-[#AECEBE] text-[#1A362B]'
+                  : 'text-[#424844] dark:text-[#C1C8C3] hover:text-[#1A1C1B] dark:hover:text-[#E3E2E0]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                dark_mode
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Mill Meta + Forgot Password */}
-        <div className="flex items-center justify-between text-[11.5px]">
-          <span className={`inline-flex items-center gap-1.5 font-medium ${isDark ? 'text-[#B5BEB2]' : 'text-[#202B27]'}`}>
-            <LuFactory className={`h-3.5 w-3.5 ${isDark ? 'text-[#FFAD5E]' : 'text-[#303D30]'}`} />
-            <span>FY 2026-27 • Gondia Mill</span>
-          </span>
-          <Link
-            to="/forgot-password"
-            className={`font-medium hover:underline transition-colors ${
-              isDark ? 'text-[#FFAD5E]' : 'text-[#202B27] hover:text-[#46563D]'
-            }`}
-          >
-            Forgot password?
-          </Link>
+        {/* Centered Auth Form */}
+        <div className="w-full max-w-md mx-auto my-4 lg:my-auto flex flex-col gap-3">
+          {/* Heading */}
+          <div className="flex flex-col gap-0.5">
+            <h1 className="font-['Mulish',sans-serif] text-[26px] leading-[32px] tracking-[-0.25px] lg:text-[28px] lg:leading-[34px] lg:tracking-[-0.35px] font-bold text-[#1A1C1B] dark:text-[#E3E2E0]">
+              {headingText}
+            </h1>
+            <p className="font-['Instrument_Sans',sans-serif] text-[13px] leading-[18px] text-[#424844] dark:text-[#C1C8C3] text-pretty">
+              {subtitleText}
+            </p>
+          </div>
+
+          {/* Inline Error or Status Banner */}
+          {activeError ? (
+            <div
+              className="flex items-center gap-2 px-3.5 py-2 rounded-[12px] bg-[#FFDAD6] dark:bg-[#93000A] text-[#93000A] dark:text-[#FFDAD6] border border-[#BA1A1A]/30 dark:border-[#FFB4AB]/30"
+              role="alert"
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                error
+              </span>
+              <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.1px]">
+                {activeError}
+              </span>
+            </div>
+          ) : statusMsg ? (
+            <div
+              className="flex items-center gap-2 px-3.5 py-2 rounded-[12px] bg-[#D6E3DB] dark:bg-[#434E48] text-[#1E2B24] dark:text-[#D9E5DE] border border-[#C1C8C3] dark:border-[#424844]"
+              role="status"
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                check_circle
+              </span>
+              <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.1px]">
+                {statusMsg}
+              </span>
+            </div>
+          ) : null}
+
+          {view === 'forgot' ? (
+            <div className="flex flex-col gap-3">
+              {resetSent ? (
+                <div className="flex flex-col gap-3">
+                  <div
+                    className="flex items-start gap-2 px-3.5 py-2.5 rounded-[12px] bg-[#D6E3DB] dark:bg-[#434E48] text-[#1E2B24] dark:text-[#D9E5DE] border border-[#C1C8C3] dark:border-[#424844]"
+                    role="status"
+                  >
+                    <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
+                      check_circle
+                    </span>
+                    <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[17px] tracking-[0.1px]">
+                      Reset instructions have been sent to <strong>{forgotEmail}</strong>. Proceed to the next step to enter your reset token and set a new password.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => switchView('reset')}
+                    className={primaryBtnCls}
+                  >
+                    <span>Continue to Reset Password</span>
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      arrow_forward
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleForgotSubmit} className="flex flex-col gap-3">
+                  <label htmlFor="forgot-email-input" className="flex flex-col gap-1 w-full">
+                    <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                      Registered Email <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                    </span>
+                    <div className="relative flex items-center">
+                      <span
+                        aria-hidden="true"
+                        className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                      >
+                        mail
+                      </span>
+                      <input
+                        id="forgot-email-input"
+                        type="email"
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        placeholder="Enter your registered email"
+                        inputMode="email"
+                        autoComplete="email"
+                        required
+                        className={inputCls}
+                      />
+                    </div>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={forgotLoading}
+                    className={primaryBtnCls}
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      mail
+                    </span>
+                    <span>{forgotLoading ? 'Sending...' : 'Send Reset Instructions'}</span>
+                  </button>
+                </form>
+              )}
+
+              <div className="pt-3 border-t border-[#C1C8C3] dark:border-[#424844] flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="inline-flex items-center gap-1.5 font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    arrow_back
+                  </span>
+                  <span>Back to Login</span>
+                </button>
+              </div>
+            </div>
+          ) : view === 'reset' ? (
+            <div className="flex flex-col gap-3">
+              <form onSubmit={handleResetSubmit} className="flex flex-col gap-2.5">
+                <label htmlFor="reset-token-input" className="flex flex-col gap-1 w-full">
+                  <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                    Reset Token <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      verified_user
+                    </span>
+                    <input
+                      id="reset-token-input"
+                      type="text"
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Enter reset token"
+                      required
+                      className={inputCls}
+                    />
+                  </div>
+                </label>
+
+                <div className="flex flex-col gap-1 w-full">
+                  <label
+                    htmlFor="new-password-input"
+                    className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]"
+                  >
+                    New Password <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                  </label>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      lock
+                    </span>
+                    <input
+                      id="new-password-input"
+                      type={showNewPass ? 'text' : 'password'}
+                      value={newPass}
+                      onChange={(e) => setNewPass(e.target.value)}
+                      placeholder="Enter new password"
+                      autoComplete="new-password"
+                      required
+                      className={`${inputCls} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={showNewPass ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowNewPass((prev) => !prev)}
+                      className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-full text-[#424844] dark:text-[#C1C8C3] hover:bg-[#EEEEEB] dark:hover:bg-[#1E201F] transition-colors duration-150 ease-out cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        {showNewPass ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1 w-full">
+                  <label
+                    htmlFor="confirm-password-input"
+                    className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]"
+                  >
+                    Confirm Password <span className="text-[#BA1A1A] dark:text-[#FFB4AB]">*</span>
+                  </label>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      lock
+                    </span>
+                    <input
+                      id="confirm-password-input"
+                      type={showConfirmPass ? 'text' : 'password'}
+                      value={confirmPass}
+                      onChange={(e) => setConfirmPass(e.target.value)}
+                      placeholder="Confirm new password"
+                      autoComplete="new-password"
+                      required
+                      className={`${inputCls} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={showConfirmPass ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowConfirmPass((prev) => !prev)}
+                      className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-full text-[#424844] dark:text-[#C1C8C3] hover:bg-[#EEEEEB] dark:hover:bg-[#1E201F] transition-colors duration-150 ease-out cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        {showConfirmPass ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={resetLoading}
+                  className={`${primaryBtnCls} mt-1`}
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    key
+                  </span>
+                  <span>{resetLoading ? 'Updating...' : 'Update Password'}</span>
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-[#C1C8C3] dark:border-[#424844] flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="inline-flex items-center gap-1.5 font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    arrow_back
+                  </span>
+                  <span>Back to Login</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Credentials Form */}
+              <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
+                {/* Email Field */}
+                <label htmlFor="email-input" className="flex flex-col gap-1 w-full">
+                  <span className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]">
+                    Email Address
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      person
+                    </span>
+                    <input
+                      id="email-input"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Enter your email address"
+                      inputMode="email"
+                      autoComplete="email"
+                      required
+                      className={inputCls}
+                    />
+                  </div>
+                </label>
+
+                {/* Password Field */}
+                <div className="flex flex-col gap-1 w-full">
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="password-input"
+                      className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#1A1C1B] dark:text-[#E3E2E0]"
+                    >
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => switchView('forgot')}
+                      className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.2px] font-semibold text-[#07241A] dark:text-[#AECEBE] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="relative flex items-center">
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[18px] text-[#424844] dark:text-[#C1C8C3] absolute left-3.5 pointer-events-none"
+                    >
+                      lock
+                    </span>
+                    <input
+                      id="password-input"
+                      type={showPass ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      autoComplete="current-password"
+                      required
+                      className={`${inputCls} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPass((prev) => !prev)}
+                      className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-full text-[#424844] dark:text-[#C1C8C3] hover:bg-[#EEEEEB] dark:hover:bg-[#1E201F] transition-colors duration-150 ease-out cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        {showPass ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Primary Sign In CTA */}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className={`${primaryBtnCls} mt-1`}
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    login
+                  </span>
+                  <span>{loading ? 'Signing In...' : 'Sign In'}</span>
+                </button>
+              </form>
+            </>
+          )}
         </div>
 
-        {/* Primary Sign In Button */}
-        <button
-          type="submit"
-          disabled={loading}
-          className={`w-full h-9 flex items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-semibold shadow-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-            isDark
-              ? 'bg-[#FFAD5E] hover:bg-[#f49f4c] text-[#202B27]'
-              : 'bg-[#303D30] hover:bg-[#46563D] active:bg-[#242F24] text-[#FAF9F5]'
-          }`}
-        >
-          <LuLogIn className="h-4 w-4" />
-          <span>{loading ? 'Signing In...' : 'Sign In'}</span>
-        </button>
-      </form>
-
-      {/* One-Click Demo Role Access Divider */}
-      <div className="relative flex items-center my-2">
-        <div className={`flex-1 h-px ${isDark ? 'bg-[#3A483A]' : 'bg-[#D4CEBD]'}`} />
-        <span
-          className={`px-2.5 text-[9.5px] font-bold uppercase tracking-[0.09em] ${
-            isDark ? 'text-[#A2ACA0]' : 'text-[#202B27]/80'
-          }`}
-        >
-          One-Click Demo Role Access
-        </span>
-        <div className={`flex-1 h-px ${isDark ? 'bg-[#3A483A]' : 'bg-[#D4CEBD]'}`} />
-      </div>
-
-      {/* 2-Column Demo Role Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        {ROLES.map((role, index) => (
-          <motion.button
-            key={role.code}
-            type="button"
-            disabled={loading}
-            onClick={() => handleQuickLogin(role)}
-            initial={prefersReduced ? false : { opacity: 0, x: 14 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{
-              duration: prefersReduced ? 0.1 : 0.35,
-              delay: prefersReduced ? 0 : 0.12 + index * 0.035,
-              ease: [0.16, 1, 0.3, 1],
-            }}
-            className={`group flex items-center gap-2 text-left rounded-lg border px-2.5 py-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
-              isDark
-                ? 'bg-[#242E25] border-[#3A483A] hover:border-[#FFAD5E]/65 hover:bg-[#2C382D]'
-                : 'bg-[#ECE9DC]/75 border-[#D4CEBD]/65 hover:border-[#46563D] hover:bg-[#E4E0CE]'
-            }`}
-          >
-            <span
-              className={`h-7 w-7 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0 transition-colors ${
-                isDark
-                  ? 'bg-[#303D30] text-[#FFAD5E] border border-[#46563D]'
-                  : 'bg-[#303D30] text-[#FAF9F5] group-hover:bg-[#46563D]'
-              }`}
-            >
-              {role.code}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11.5px] font-semibold leading-tight truncate">
-                {role.name}
-              </p>
-              <p
-                className={`text-[10px] leading-tight mt-0.5 truncate ${
-                  isDark ? 'text-[#A2ACA0]' : 'text-[#69716A]'
-                }`}
-              >
-                {role.email}
-              </p>
-            </div>
-          </motion.button>
-        ))}
-      </div>
-    </AuthCardShell>
+        {/* Mobile Footer Copyright */}
+        <footer className="lg:hidden text-center pt-4">
+          <p className="font-['Instrument_Sans',sans-serif] text-[12px] leading-[16px] tracking-[0.1px] text-[#424844] dark:text-[#C1C8C3]">
+            © 2026 Julfkar Rice &amp; Pulses Mill ERP. All rights reserved.
+          </p>
+        </footer>
+        <div className="hidden lg:block" />
+      </section>
+    </main>
   );
 }
