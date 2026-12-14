@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
+import LoginPage from '@/pages/common/LoginPage';
 import AuthLayout from '@/components/layout/AuthLayout';
 import AppLayout from '@/components/layout/AppLayout';
 import ProtectedRoute from '@/routes/ProtectedRoute';
@@ -11,7 +12,6 @@ import { storeManagerRouteConfigs } from '@/routes/storeManagerRoutes';
 import { salesExecutiveRouteConfigs } from '@/routes/salesExecutiveRoutes';
 import { accountantRouteConfigs } from '@/routes/accountantRoutes';
 
-const LoginPage = lazy(() => import('@/pages/common/LoginPage'));
 const SessionExpiredPage = lazy(() => import('@/pages/common/SessionExpiredPage'));
 const Error403Page = lazy(() => import('@/pages/common/Error403Page'));
 const Error404Page = lazy(() => import('@/pages/common/Error404Page'));

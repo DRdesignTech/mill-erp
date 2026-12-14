@@ -254,7 +254,7 @@ export default function LoginPage({ initialView = 'login' }) {
           : 'Sign in to manage your mill operations';
 
   return (
-    <main className="relative isolate min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
+    <main className="relative isolate min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[#FAF9F7] dark:bg-[#121413] text-[#1A1C1B] dark:text-[#E3E2E0] font-['Instrument_Sans',sans-serif] antialiased transition-colors duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)]">
       <video
         src="https://res.cloudinary.com/vdxzjkul/video/upload/v1796989304/Generated_Video_December_11_2026_-_5_05PM.mp4"
         poster={millHarvestHero}
@@ -264,11 +264,11 @@ export default function LoginPage({ initialView = 'login' }) {
         playsInline
         preload="metadata"
         aria-hidden="true"
-        className="fixed inset-0 z-[-1] h-full w-full object-cover object-center"
+        className="absolute inset-0 z-0 h-full w-full scale-[1.05] object-cover object-center"
       />
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-0 bg-[#061B14]/35 pointer-events-none"
+        className="absolute inset-0 z-[1] bg-[#061B14]/35 pointer-events-none"
       />
       {/* Left Editorial Showcase Panel */}
       <section className="relative z-10 lg:col-span-6 min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden flex flex-col justify-between p-6 lg:p-7 bg-transparent">
