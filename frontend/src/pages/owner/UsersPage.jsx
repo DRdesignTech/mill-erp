@@ -1,8 +1,13 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuBan, LuCircleCheck } from 'react-icons/lu';
-import { saveUserThunk, toggleUserStatusThunk } from '@/store/slices/adminSlice';
-import { addActivityLog, pushToast } from '@/store/actions';
+import { LuPlus, LuPencil, LuBan, LuCircleCheck, LuKeyRound, LuRefreshCw, LuCircleAlert } from 'react-icons/lu';
+import {
+  fetchUsersThunk,
+  saveUserThunk,
+  toggleUserStatusThunk,
+  resetUserPasswordThunk,
+} from '@/store/slices/adminSlice';
+import { pushToast } from '@/store/actions';
 import { ROLES } from '@/utils/constants';
 import { isValidMobile } from '@/utils/validators';
 import { formatDateTime } from '@/utils/formatters';
@@ -17,36 +22,105 @@ import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 
+function getUserStatus(u) {
+  if (typeof u?.isActive === 'boolean') {
+    return u.isActive ? 'Active' : 'Inactive';
+  }
+  return u?.status || 'Inactive';
+}
+
 export default function UsersPage() {
   const dispatch = useDispatch();
   const users = useSelector((state) => state.admin.users);
+  const usersLoading = useSelector((state) => state.admin.usersLoading);
+  const usersError = useSelector((state) => state.admin.usersError);
   const currentUser = useSelector((state) => state.auth.currentUser);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ role: 'ALL', status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({
+    role: 'ALL',
+    status: 'ALL',
+    sortBy: 'name',
+    sortDir: 'asc',
+    pageSize: 12,
+  });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: '', email: '', mobile: '', roleCode: 'PE', designation: '', status: 'Active' });
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    mobile: '',
+    roleCode: 'PE',
+    designation: '',
+    password: '',
+  });
   const [err, setErr] = useState('');
+  const [fieldErrors, setFieldErrors] = useState([]);
   const [saving, setSaving] = useState(false);
+
+  // Admin Reset Password modal state
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPassValue, setResetPassValue] = useState('');
+  const [resetErr, setResetErr] = useState('');
+  const [resetSaving, setResetSaving] = useState(false);
+
+  useEffect(() => {
+    dispatch(fetchUsersThunk());
+  }, [dispatch]);
+
+  const normalizedUsers = useMemo(
+    () =>
+      users.map((u) => ({
+        ...u,
+        status: getUserStatus(u),
+        lastLogin: u.lastLoginAt || u.lastLogin || null,
+      })),
+    [users],
+  );
 
   const filtered = useMemo(() => {
     const q = filters.q.toLowerCase();
-    return users.filter((u) => {
+    return normalizedUsers.filter((u) => {
       if (filters.role !== 'ALL' && u.roleCode !== filters.role) return false;
       if (filters.status !== 'ALL' && u.status !== filters.status) return false;
-      if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !u.name?.toLowerCase().includes(q) &&
+        !u.email?.toLowerCase().includes(q) &&
+        !u.userCode?.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [users, filters]);
+  }, [normalizedUsers, filters]);
+
+  const getFieldErr = (name) => fieldErrors.find((f) => f.field === name)?.message || '';
 
   const openModal = (user = null) => {
     setErr('');
+    setFieldErrors([]);
     if (user) {
       setEditing(user);
-      setForm({ ...user });
+      setForm({
+        id: user.id,
+        version: user.version,
+        name: user.name || '',
+        email: user.email || '',
+        mobile: user.mobile || '',
+        roleCode: user.roleCode || 'PE',
+        designation: user.designation || '',
+        password: '',
+      });
     } else {
       setEditing(null);
-      setForm({ name: '', email: '', mobile: '', roleCode: 'PE', designation: '', status: 'Active' });
+      setForm({
+        name: '',
+        email: '',
+        mobile: '',
+        roleCode: 'PE',
+        designation: '',
+        password: '',
+      });
     }
     setModalOpen(true);
   };
@@ -54,42 +128,88 @@ export default function UsersPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     setErr('');
-    if (!form.name.trim() || !form.email.trim()) return setErr('Name and email are required.');
-    if (!isValidMobile(form.mobile)) return setErr('Enter a valid 10-digit Indian mobile number.');
+    setFieldErrors([]);
+    if (!form.name.trim() || !form.email.trim()) {
+      return setErr('Name and email are required.');
+    }
+    if (!isValidMobile(form.mobile)) {
+      return setErr('Enter a valid 10-digit Indian mobile number.');
+    }
+    if (!editing && form.password && form.password.length < 8) {
+      return setErr('Initial password must be at least 8 characters.');
+    }
+
     setSaving(true);
     try {
-      const saved = await dispatch(saveUserThunk(form)).unwrap();
+      const res = await dispatch(saveUserThunk(form)).unwrap();
+      const saved = res?.user || res;
       dispatch(
-        addActivityLog({
-          userId: currentUser?.id,
-          userName: currentUser?.name,
-          roleCode: currentUser?.roleCode,
-          module: 'Users',
-          action: editing ? 'Updated' : 'Created',
-          details: `${editing ? 'Updated' : 'Created'} user ${saved.name} (${saved.roleCode})`,
-        })
+        pushToast({
+          type: 'success',
+          message: `User ${saved?.name || form.name} ${editing ? 'updated' : 'created'}.`,
+        }),
       );
-      dispatch(pushToast({ type: 'success', message: `User ${saved.name} saved.` }));
       setModalOpen(false);
+    } catch (apiErr) {
+      setErr(apiErr?.message || 'Failed to save user.');
+      setFieldErrors(apiErr?.fields || []);
     } finally {
       setSaving(false);
     }
   };
 
   const toggleStatus = async (user) => {
-    const next = user.status === 'Active' ? 'Inactive' : 'Active';
-    await dispatch(toggleUserStatusThunk({ id: user.id, status: next })).unwrap();
-    dispatch(
-      addActivityLog({
-        userId: currentUser?.id,
-        userName: currentUser?.name,
-        roleCode: currentUser?.roleCode,
-        module: 'Users',
-        action: next === 'Active' ? 'Activated' : 'Deactivated',
-        details: `${next === 'Active' ? 'Activated' : 'Deactivated'} user ${user.name}`,
-      })
-    );
-    dispatch(pushToast({ type: 'info', message: `${user.name} marked ${next}.` }));
+    const nextActive = user.status !== 'Active';
+    try {
+      await dispatch(toggleUserStatusThunk({ id: user.id, isActive: nextActive })).unwrap();
+      dispatch(
+        pushToast({
+          type: 'info',
+          message: `${user.name} marked ${nextActive ? 'Active' : 'Inactive'}.`,
+        }),
+      );
+    } catch (apiErr) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          message: apiErr?.message || 'Failed to update user status.',
+        }),
+      );
+    }
+  };
+
+  const openResetModal = (user) => {
+    setResetTarget(user);
+    setResetPassValue('');
+    setResetErr('');
+  };
+
+  const handleAdminResetPassword = async (e) => {
+    e.preventDefault();
+    setResetErr('');
+    if (resetPassValue && resetPassValue.length < 8) {
+      return setResetErr('Password must be at least 8 characters.');
+    }
+    setResetSaving(true);
+    try {
+      const res = await dispatch(
+        resetUserPasswordThunk({
+          id: resetTarget.id,
+          password: resetPassValue || undefined,
+        }),
+      ).unwrap();
+      dispatch(
+        pushToast({
+          type: 'success',
+          message: res?.message || `Password reset for ${resetTarget.name}.`,
+        }),
+      );
+      setResetTarget(null);
+    } catch (apiErr) {
+      setResetErr(apiErr?.message || 'Failed to reset password.');
+    } finally {
+      setResetSaving(false);
+    }
   };
 
   const usrCol = (col) => alignCol(col, COMPACT_COL_OPTS);
@@ -99,7 +219,11 @@ export default function UsersPage() {
       key: 'name',
       label: 'Name',
       sortable: true,
-      render: (r) => <span className="font-bold text-main">{renderTruncated(r.name, 'max-w-[115px] xl:max-w-[175px] 2xl:max-w-[210px]')}</span>,
+      render: (r) => (
+        <span className="font-bold text-main">
+          {renderTruncated(r.name, 'max-w-[115px] xl:max-w-[175px] 2xl:max-w-[210px]')}
+        </span>
+      ),
     }),
     usrCol({
       key: 'email',
@@ -112,8 +236,12 @@ export default function UsersPage() {
       key: 'roleCode',
       label: 'Role',
       sortable: true,
-      exportValue: (r) => ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode,
-      render: (r) => renderTruncated(ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode, 'max-w-[100px] xl:max-w-[145px]'),
+      exportValue: (r) => r.roleName || ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode,
+      render: (r) =>
+        renderTruncated(
+          r.roleName || ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode,
+          'max-w-[100px] xl:max-w-[145px]',
+        ),
     }),
     usrCol({
       key: 'lastLogin',
@@ -121,7 +249,11 @@ export default function UsersPage() {
       cellClassName: 'tabular-nums-slashed',
       render: (r) => formatDateTime(r.lastLogin),
     }),
-    usrCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
+    usrCol({
+      key: 'status',
+      label: 'Status',
+      render: (r) => <Badge status={r.status} className={COMPACT_BADGE} />,
+    }),
     usrCol({
       key: 'actions',
       label: 'Actions',
@@ -137,6 +269,15 @@ export default function UsersPage() {
             aria-label="Edit user"
             title="Edit"
             onClick={() => openModal(r)}
+          />
+          <Button
+            size="xs"
+            variant="ghost"
+            className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+            icon={LuKeyRound}
+            aria-label="Reset password"
+            title="Reset Password"
+            onClick={() => openResetModal(r)}
           />
           {r.id !== currentUser?.id && (
             <Button
@@ -158,18 +299,43 @@ export default function UsersPage() {
     <div>
       <PageHeader
         title="User Management"
-        subtitle="Create, edit, and manage ERP employee access (default demo password: demo123)"
+        subtitle="Create, edit, and manage ERP employee access"
         actions={
-          <Button icon={LuPlus} onClick={() => openModal(null)}>
-            Add User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchUsersThunk())}
+              disabled={usersLoading}
+            >
+              Refresh
+            </Button>
+            <Button icon={LuPlus} onClick={() => openModal(null)}>
+              Add User
+            </Button>
+          </div>
         }
       />
+
+      {usersError && (
+        <div
+          className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          role="alert"
+        >
+          <div className="flex items-center gap-2">
+            <LuCircleAlert className="h-4 w-4 shrink-0" />
+            <span>{usersError}</span>
+          </div>
+          <Button size="xs" variant="outline" onClick={() => dispatch(fetchUsersThunk())}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <FilterBar
         searchValue={filters.q}
         onSearchChange={(v) => setFilter('q', v)}
-        searchPlaceholder="Search name or email..."
+        searchPlaceholder="Search name, email, or user code..."
         onReset={resetFilters}
       >
         <Select
@@ -191,6 +357,7 @@ export default function UsersPage() {
       <DataTable
         columns={columns}
         data={filtered}
+        loading={usersLoading}
         sortBy={filters.sortBy}
         sortDir={filters.sortDir}
         onSort={setSort}
@@ -207,26 +374,97 @@ export default function UsersPage() {
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit User' : 'Add New User'} size="md">
         <form onSubmit={handleSave} className="space-y-3">
-          {err && <p className="text-xs text-danger">{err}</p>}
-          <Input label="Full Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <Input label="Email" required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          {err && (
+            <div className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-2.5 text-xs text-danger" role="alert">
+              <LuCircleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{err}</span>
+            </div>
+          )}
+          <Input
+            label="Full Name"
+            required
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            error={getFieldErr('name')}
+          />
+          <Input
+            label="Email"
+            required
+            type="email"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            error={getFieldErr('email')}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Mobile" required value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+            <Input
+              label="Mobile"
+              required
+              value={form.mobile}
+              onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+              error={getFieldErr('mobile')}
+            />
             <Select
               label="Role"
               required
               value={form.roleCode}
               onChange={(e) => setForm({ ...form, roleCode: e.target.value })}
               options={ROLES.map((r) => ({ value: r.code, label: `${r.name} (${r.code})` }))}
+              error={getFieldErr('roleCode')}
             />
           </div>
-          <Input label="Designation" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />
+          <Input
+            label="Designation"
+            value={form.designation}
+            onChange={(e) => setForm({ ...form, designation: e.target.value })}
+            error={getFieldErr('designation')}
+          />
+          {!editing && (
+            <Input
+              label="Initial Password (Optional)"
+              type="password"
+              placeholder="Minimum 8 characters"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              error={getFieldErr('password')}
+            />
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" loading={saving}>
               Save User
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        title={`Reset Password — ${resetTarget?.name || ''}`}
+        size="sm"
+      >
+        <form onSubmit={handleAdminResetPassword} className="space-y-3">
+          {resetErr && (
+            <div className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-2.5 text-xs text-danger" role="alert">
+              <LuCircleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{resetErr}</span>
+            </div>
+          )}
+          <Input
+            label="New Password (Optional)"
+            type="password"
+            placeholder="Minimum 8 characters (leave blank to auto-generate)"
+            value={resetPassValue}
+            onChange={(e) => setResetPassValue(e.target.value)}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={resetSaving}>
+              Reset Password
             </Button>
           </div>
         </form>

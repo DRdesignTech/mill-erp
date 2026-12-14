@@ -26,7 +26,7 @@ export const approveImportRowsThunk = createAsyncThunk(
 
     const vendors = Object.values(state.masters.vendors.entities);
     const products = Object.values(state.masters.products.entities);
-    const bagWeightKg = state.admin.companySettings.bagWeightKg || 50;
+    const bagWeightKg = state.admin?.companySettings?.bagWeightKg || 50;
     const actor = actorMeta(getState);
     const nowIso = new Date().toISOString();
 

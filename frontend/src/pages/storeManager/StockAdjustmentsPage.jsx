@@ -36,7 +36,7 @@ export default function StockAdjustmentsPage() {
   const warehousesMap = useSelector(warehousesSelectors.selectEntities);
   const movements = useSelector((state) => state.inventory.stockMovements);
   const openingStock = useSelector((state) => state.inventory.openingStock);
-  const bagWeightKg = useSelector((state) => state.admin.companySettings.bagWeightKg || 50);
+  const bagWeightKg = useSelector((state) => state.admin?.companySettings?.bagWeightKg || 50);
   const currentUser = useSelector((state) => state.auth.currentUser);
   const { filters, setFilter } = useTableFilters({ pageSize: 8 });
 

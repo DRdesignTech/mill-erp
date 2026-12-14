@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { LuSave, LuKeyRound } from 'react-icons/lu';
-import { updateOwnProfile, selectCurrentRoleObj } from '@/store/slices/authSlice';
+import { updateOwnProfile, selectCurrentRoleObj, changePasswordThunk } from '@/store/slices/authSlice';
 import { updateUserProfile } from '@/store/slices/adminSlice';
 import { pushToast } from '@/store/actions';
 import { isValidMobile } from '@/utils/validators';
@@ -14,6 +14,7 @@ import Badge from '@/components/ui/Badge';
 export default function ProfilePage() {
   const dispatch = useDispatch();
   const user = useSelector((state) => state.auth.currentUser);
+  const changePasswordLoading = useSelector((state) => state.auth.changePasswordLoading);
   const roleObj = useSelector(selectCurrentRoleObj);
 
   const [name, setName] = useState(user?.name || '');
@@ -34,18 +35,23 @@ export default function ProfilePage() {
     dispatch(pushToast({ type: 'success', message: 'Profile updated.' }));
   };
 
-  const handleChangePassword = (e) => {
+  const handleChangePassword = async (e) => {
     e.preventDefault();
     setPassErr('');
-    if (!curPass) return setPassErr('Enter current password (demo123).');
-    if (newPass.length < 6) return setPassErr('New password must be at least 6 characters.');
+    if (!curPass) return setPassErr('Enter your current password.');
+    if (newPass.length < 8) return setPassErr('New password must be at least 8 characters.');
     if (newPass !== confirmPass) return setPassErr('Passwords do not match.');
-    dispatch(updateOwnProfile({ customPassword: newPass }));
-    dispatch(updateUserProfile({ id: user.id, customPassword: newPass }));
-    setCurPass('');
-    setNewPass('');
-    setConfirmPass('');
-    dispatch(pushToast({ type: 'success', message: 'Password changed for this session.' }));
+    try {
+      await dispatch(
+        changePasswordThunk({ currentPassword: curPass, newPassword: newPass }),
+      ).unwrap();
+      setCurPass('');
+      setNewPass('');
+      setConfirmPass('');
+      dispatch(pushToast({ type: 'success', message: 'Password updated successfully.' }));
+    } catch (err) {
+      setPassErr(err?.message || 'Failed to update password.');
+    }
   };
 
   return (
@@ -69,8 +75,8 @@ export default function ProfilePage() {
             <Input label="Current Password" required type="password" value={curPass} onChange={(e) => setCurPass(e.target.value)} />
             <Input label="New Password" required type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
             <Input label="Confirm New Password" required type="password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} error={passErr} />
-            <Button type="submit" variant="secondary" icon={LuKeyRound} size="sm">
-              Update Password
+            <Button type="submit" variant="secondary" icon={LuKeyRound} size="sm" disabled={changePasswordLoading}>
+              {changePasswordLoading ? 'Updating...' : 'Update Password'}
             </Button>
           </form>
         </Card>
