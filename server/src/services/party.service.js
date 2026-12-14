@@ -2,6 +2,8 @@ const { prisma, nextMasterCode } = require('../lib/prisma');
 const { AppError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
 const { encryptSecret } = require('../utils/encryption');
+const { toDecimal, formatMoney } = require('../utils/money');
+const { formatCalendarDate } = require('../utils/dates');
 const { assertGstinMatchesState, serializeBankRecord } = require('../utils/partyValidators');
 const { logActivity } = require('./activity.service');
 
@@ -238,15 +240,32 @@ async function updateParty(id, data, { actorUserId, ip = null, requestId = null 
     }
   }
 
-  const nextOpeningBal = data.openingBalance !== undefined ? Number(data.openingBalance) : Number(existing.openingBalance);
-  const nextOpeningSide = nextOpeningBal > 0 ? (data.openingBalanceSide ?? existing.openingBalanceSide) : null;
-  if (nextOpeningBal > 0 && !nextOpeningSide) {
+  const nextOpeningBal = data.openingBalance !== undefined ? toDecimal(data.openingBalance) : toDecimal(existing.openingBalance);
+  const nextOpeningSide = !nextOpeningBal.isZero() ? (data.openingBalanceSide ?? existing.openingBalanceSide) : null;
+  if (!nextOpeningBal.isZero() && !nextOpeningSide) {
     throw new AppError('VALIDATION_ERROR', 'openingBalanceSide (DR or CR) is required when openingBalance is non-zero', [
       { field: 'openingBalanceSide', message: 'Required when openingBalance > 0' },
     ]);
   }
 
+  const openingChanged =
+    (data.openingBalance !== undefined && !nextOpeningBal.equals(toDecimal(existing.openingBalance))) ||
+    (data.openingBalanceSide !== undefined && nextOpeningSide !== existing.openingBalanceSide) ||
+    (data.openingBalanceDate !== undefined &&
+      (data.openingBalanceDate ? formatCalendarDate(data.openingBalanceDate) : null) !==
+        (existing.openingBalanceDate ? formatCalendarDate(existing.openingBalanceDate) : null));
+
   return prisma.$transaction(async (tx) => {
+    if (openingChanged) {
+      const accSettings = await tx.accountingSetting.findUnique({ where: { singletonKey: 'DEFAULT' } });
+      if (accSettings?.openingBalancesPostedAt) {
+        throw new AppError(
+          'OPENING_BALANCE_LOCKED',
+          'Opening balances have already been posted; post an adjusting journal entry to modify party balances'
+        );
+      }
+    }
+
     const updated = await tx.party.update({
       where: { id },
       data: {
@@ -267,7 +286,7 @@ async function updateParty(id, data, { actorUserId, ip = null, requestId = null 
         creditLimit: data.creditLimit !== undefined ? data.creditLimit : existing.creditLimit,
         paymentTermsDays: data.paymentTermsDays !== undefined ? data.paymentTermsDays : existing.paymentTermsDays,
         paymentTermsNote: data.paymentTermsNote !== undefined ? data.paymentTermsNote : existing.paymentTermsNote,
-        openingBalance: nextOpeningBal,
+        openingBalance: formatMoney(nextOpeningBal),
         openingBalanceSide: nextOpeningSide,
         openingBalanceDate: data.openingBalanceDate !== undefined
           ? (data.openingBalanceDate ? new Date(data.openingBalanceDate) : null)

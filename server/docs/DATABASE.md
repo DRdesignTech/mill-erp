@@ -137,3 +137,72 @@ DROP TABLE IF EXISTS "product_categories";
 DROP TABLE IF EXISTS "vendor_types";
 DELETE FROM "_prisma_migrations" WHERE migration_name = '202612120001_m1_products_warehouses_vendor_types';
 ```
+
+---
+
+## 7. Milestone M2 — Accounting Core Tables, Triggers & Design Decisions
+
+### M2 Tables
+| Table | Purpose | Key Constraints / Indexes |
+| --- | --- | --- |
+| `account_groups` | Chart of accounts groups (`ASSET`, `LIABILITY`, `EQUITY`, `INCOME`, `EXPENSE`) | Unique `code`, unique `name`, nature CHECK constraint |
+| `accounts` | General & control ledger accounts (`1001`, `1100`, `2001`, `1500+`, etc.) | Unique `code`, unique nullable `company_bank_account_id`, GIN trigram on `name`, `control_type IN ('NONE','DEBTORS','CREDITORS')`, `normal_side IN ('DEBIT','CREDIT')` |
+| `financial_years` | Accounting periods (April–March, e.g. `2026-27`) | Unique `label`, `CHECK (start_date < end_date)` |
+| `accounting_settings` | Singleton (`DEFAULT`) period lock & system account pointers | Unique `singleton_key`, `lock_date` (`DATE`), FK to `opening_balance_account_id` (`3999`) and `round_off_account_id` (`6100`), `opening_balances_posted_at` |
+| `journal_entries` | Immutable accounting headers (`JRN/26-27/0001`) | Unique `entry_number`, unique `posting_key`, unique nullable `reverses_entry_id`, `total_amount > 0`, indexes on `(entry_date, id)`, `(source_type, source_id)`, `(financial_year_id)` |
+| `journal_lines` | Immutable debit/credit lines (`Decimal(14,2)`) | Unique `(entry_id, line_no)`, `CHECK (debit >= 0 AND credit >= 0 AND (debit = 0) <> (credit = 0))`, indexes on `(account_id, entry_id, id)`, `(party_id, account_id, entry_id)` |
+
+### Database Integrity Triggers (`202612140002_m2_accounting_triggers_and_series`)
+- **Immutability**: `trg_journal_entries_immutable` & `trg_journal_lines_immutable` (`BEFORE UPDATE OR DELETE`) and `trg_journal_entries_no_truncate` & `trg_journal_lines_no_truncate` (`BEFORE TRUNCATE`) raise PostgreSQL exception `P0001`. Corrections require posting a `REVERSAL` entry.
+- **Deferred Balance Check**: `trg_journal_entries_balanced_commit` & `trg_journal_lines_balanced_commit` (`CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`) verify at commit that every entry has `>= 2` lines and `SUM(debit) = SUM(credit) = total_amount > 0`.
+- **Control Account <-> Party Enforcement**: `trg_journal_lines_control_party` (`BEFORE INSERT`) raises `PARTY_REQUIRED` if `party_id IS NULL` on `DEBTORS`/`CREDITORS`, and `PARTY_NOT_ALLOWED` if `party_id IS NOT NULL` on normal (`NONE`) accounts.
+- **Period & Reversal Guards**: `trg_journal_entries_rules` (`BEFORE INSERT`) enforces `entry_date` inside an open `financial_years` range, `entry_date > lock_date`, and prevents reversing a reversal entry (`reverses_entry_id` target must have `reverses_entry_id IS NULL`).
+- **Voucher Series Extension**: `next_voucher_number` now supports `'JRN'` and `'CV'` (and continues `'JV'`, `'PUR'`, `'INV'`, `'RCT'`, `'PAY'`, `'EXP'`, `'PKP'`, `'CN'`, `'DN'`).
+
+### Party-as-Line Control Account Architecture
+Vendors/Transporters (`2001 Sundry Creditors`) and Customers (`1100 Sundry Debtors`) do **not** get individual chart accounts; instead, `journal_lines.party_id` tags every control-account line. This keeps the chart concise, scales to thousands of parties, and preserves separate balances for firms registered as both vendor and customer (two `parties` rows per M1).
+
+### Inventory Accounting Method
+M2 uses **periodic inventory accounting** (purchases in `5001`, sales in `4001`, closing stock valued at period end). Perpetual stock ledger automation (`1200 Stock in Hand`) is deferred to a later inventory/costing milestone decision.
+
+### Opening Balance Lock
+Once `POST /api/v1/accounting/opening-balances/post` sets `accounting_settings.opening_balances_posted_at`, both M1 `PATCH /parties/:id` and `PATCH /company-bank-accounts/:id` reject edits to `openingBalance`, `openingBalanceSide`, and `openingBalanceDate` with `409 OPENING_BALANCE_LOCKED`. Post an adjusting manual journal to modify opening figures afterward.
+
+### Manual Rollbacks (M2)
+
+#### Rollback `202612140003_m2_backfill_bank_ledger_accounts`
+```sql
+DELETE FROM "accounts" WHERE "company_bank_account_id" IS NOT NULL;
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612140003_m2_backfill_bank_ledger_accounts';
+```
+
+#### Rollback `202612140002_m2_accounting_triggers_and_series`
+```sql
+DROP CONSTRAINT TRIGGER IF EXISTS "trg_journal_lines_balanced_commit" ON "journal_lines";
+DROP CONSTRAINT TRIGGER IF EXISTS "trg_journal_entries_balanced_commit" ON "journal_entries";
+DROP TRIGGER IF EXISTS "trg_journal_lines_control_party" ON "journal_lines";
+DROP TRIGGER IF EXISTS "trg_journal_entries_rules" ON "journal_entries";
+DROP TRIGGER IF EXISTS "trg_journal_lines_no_truncate" ON "journal_lines";
+DROP TRIGGER IF EXISTS "trg_journal_entries_no_truncate" ON "journal_entries";
+DROP TRIGGER IF EXISTS "trg_journal_lines_immutable" ON "journal_lines";
+DROP TRIGGER IF EXISTS "trg_journal_entries_immutable" ON "journal_entries";
+DROP FUNCTION IF EXISTS trg_fn_check_entry_balanced_on_line();
+DROP FUNCTION IF EXISTS trg_fn_check_entry_balanced_on_entry();
+DROP FUNCTION IF EXISTS verify_journal_entry_balanced(UUID);
+DROP FUNCTION IF EXISTS enforce_journal_line_control_party();
+DROP FUNCTION IF EXISTS enforce_journal_entry_rules();
+DROP FUNCTION IF EXISTS prevent_journal_truncate();
+DROP FUNCTION IF EXISTS prevent_journal_mutation();
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612140002_m2_accounting_triggers_and_series';
+```
+
+#### Rollback `202612140001_m2_accounting_core_schema`
+```sql
+DROP TABLE IF EXISTS "journal_lines";
+DROP TABLE IF EXISTS "journal_entries";
+DROP TABLE IF EXISTS "accounting_settings";
+DROP TABLE IF EXISTS "financial_years";
+DROP TABLE IF EXISTS "accounts";
+DROP TABLE IF EXISTS "account_groups";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '202612140001_m2_accounting_core_schema';
+```

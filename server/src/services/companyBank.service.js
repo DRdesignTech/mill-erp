@@ -2,7 +2,15 @@ const { prisma } = require('../lib/prisma');
 const { AppError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
 const { encryptSecret, decryptSecret } = require('../utils/encryption');
+const { toDecimal, formatMoney } = require('../utils/money');
+const { formatCalendarDate } = require('../utils/dates');
 const { logActivity } = require('./activity.service');
+const { invalidateAccountCache } = require('./accounting/accountResolver');
+const {
+  createLedgerAccountForCompanyBank,
+  syncLedgerAccountForCompanyBankUpdate,
+  setLedgerAccountActiveForCompanyBank,
+} = require('./accounting/accountService');
 
 function serializeCompanyBank(bank) {
   const { accountNumberEnc, ...safe } = bank;
@@ -59,7 +67,7 @@ async function createCompanyBankAccount(data, { actorUserId, ip = null, requestI
         upiId: data.upiId ?? null,
         accountType: data.accountType,
         openingBalance: data.openingBalance ?? 0,
-        openingBalanceSide: Number(data.openingBalance || 0) > 0 ? data.openingBalanceSide : null,
+        openingBalanceSide: !toDecimal(data.openingBalance || 0).isZero() ? data.openingBalanceSide : null,
         openingBalanceDate: data.openingBalanceDate ? new Date(data.openingBalanceDate) : null,
         isDefault: Boolean(data.isDefault),
         isActive: true,
@@ -67,6 +75,8 @@ async function createCompanyBankAccount(data, { actorUserId, ip = null, requestI
         updatedById: actorUserId,
       },
     });
+
+    await createLedgerAccountForCompanyBank(tx, bank, { actorUserId });
 
     await logActivity(tx, {
       userId: actorUserId,
@@ -81,6 +91,7 @@ async function createCompanyBankAccount(data, { actorUserId, ip = null, requestI
     return bank;
   });
 
+  invalidateAccountCache();
   return serializeCompanyBank(created);
 }
 
@@ -95,16 +106,33 @@ async function updateCompanyBankAccount(id, data, { actorUserId, ip = null, requ
 
   const nextEnc = data.accountNumber ? encryptSecret(data.accountNumber) : existing.accountNumberEnc;
   const nextLast4 = data.accountNumber ? String(data.accountNumber).trim().slice(-4) : existing.accountLast4;
-  const nextBal = data.openingBalance !== undefined ? data.openingBalance : Number(existing.openingBalance);
-  const nextSide = Number(nextBal) > 0 ? (data.openingBalanceSide ?? existing.openingBalanceSide) : null;
+  const nextBal = data.openingBalance !== undefined ? toDecimal(data.openingBalance) : toDecimal(existing.openingBalance);
+  const nextSide = !nextBal.isZero() ? (data.openingBalanceSide ?? existing.openingBalanceSide) : null;
 
-  if (Number(nextBal) > 0 && !nextSide) {
+  if (!nextBal.isZero() && !nextSide) {
     throw new AppError('VALIDATION_ERROR', 'openingBalanceSide (DR or CR) is required when openingBalance is non-zero', [
       { field: 'openingBalanceSide', message: 'Required when openingBalance > 0' },
     ]);
   }
 
+  const openingChanged =
+    (data.openingBalance !== undefined && !nextBal.equals(toDecimal(existing.openingBalance))) ||
+    (data.openingBalanceSide !== undefined && nextSide !== existing.openingBalanceSide) ||
+    (data.openingBalanceDate !== undefined &&
+      (data.openingBalanceDate ? formatCalendarDate(data.openingBalanceDate) : null) !==
+        (existing.openingBalanceDate ? formatCalendarDate(existing.openingBalanceDate) : null));
+
   const updated = await prisma.$transaction(async (tx) => {
+    if (openingChanged) {
+      const accSettings = await tx.accountingSetting.findUnique({ where: { singletonKey: 'DEFAULT' } });
+      if (accSettings?.openingBalancesPostedAt) {
+        throw new AppError(
+          'OPENING_BALANCE_LOCKED',
+          'Opening balances have already been posted; post an adjusting journal entry instead'
+        );
+      }
+    }
+
     const bank = await tx.companyBankAccount.update({
       where: { id },
       data: {
@@ -116,7 +144,7 @@ async function updateCompanyBankAccount(id, data, { actorUserId, ip = null, requ
         ifsc: data.ifsc ?? existing.ifsc,
         upiId: data.upiId !== undefined ? data.upiId : existing.upiId,
         accountType: data.accountType ?? existing.accountType,
-        openingBalance: nextBal,
+        openingBalance: formatMoney(nextBal),
         openingBalanceSide: nextSide,
         openingBalanceDate: data.openingBalanceDate !== undefined
           ? (data.openingBalanceDate ? new Date(data.openingBalanceDate) : null)
@@ -125,6 +153,8 @@ async function updateCompanyBankAccount(id, data, { actorUserId, ip = null, requ
         updatedById: actorUserId,
       },
     });
+
+    await syncLedgerAccountForCompanyBankUpdate(tx, bank, { actorUserId });
 
     await logActivity(tx, {
       userId: actorUserId,
@@ -139,6 +169,7 @@ async function updateCompanyBankAccount(id, data, { actorUserId, ip = null, requ
     return bank;
   });
 
+  invalidateAccountCache();
   return serializeCompanyBank(updated);
 }
 
@@ -182,6 +213,8 @@ async function setCompanyBankActive(id, isActive, { actorUserId, ip = null, requ
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    await setLedgerAccountActiveForCompanyBank(tx, id, isActive, { actorUserId });
+
     const bank = await tx.companyBankAccount.update({
       where: { id },
       data: { isActive, version: { increment: 1 }, updatedById: actorUserId },
@@ -199,6 +232,7 @@ async function setCompanyBankActive(id, isActive, { actorUserId, ip = null, requ
     return bank;
   });
 
+  invalidateAccountCache();
   return serializeCompanyBank(updated);
 }
 

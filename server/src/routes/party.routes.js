@@ -120,6 +120,7 @@ function guardPartyById(action, { transporterOnly = false } = {}) {
 router.use(authenticate);
 
 router.get('/', validate({ query: listQuerySchema }), guardListParties, partyController.listParties);
+router.post('/', idempotency, validate({ body: createPartySchema }), guardCreateParty, partyController.createParty);
 router.post('/vendor', idempotency, validate({ body: createPartySchema }), guardCreateParty, partyController.createParty);
 router.post('/customer', idempotency, validate({ body: createPartySchema }), guardCreateParty, partyController.createParty);
 router.post('/transporter', idempotency, validate({ body: createPartySchema }), guardCreateParty, partyController.createParty);

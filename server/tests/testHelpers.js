@@ -39,32 +39,47 @@ const app = require('../src/app');
 const UPLOAD_TEST_DIR = path.resolve(__dirname, '..', 'storage_uploads_test');
 
 async function resetAndSeedTestDb(options = {}) {
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE
-      "party_import_rows",
-      "party_import_batches",
-      "party_vehicles",
-      "party_bank_accounts",
-      "parties",
-      "company_bank_accounts",
-      "warehouses",
-      "products",
-      "product_categories",
-      "vendor_types",
-      "idempotency_keys",
-      "activity_log",
-      "attachments",
-      "password_reset_tokens",
-      "refresh_tokens",
-      "users",
-      "role_permissions",
-      "permissions",
-      "roles",
-      "number_series",
-      "app_settings",
-      "user_code_counters"
-    RESTART IDENTITY CASCADE;
-  `);
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" DISABLE TRIGGER trg_journal_lines_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" DISABLE TRIGGER trg_journal_entries_no_truncate;');
+    try {
+      await tx.$executeRawUnsafe(`
+        TRUNCATE TABLE
+          "journal_lines",
+          "journal_entries",
+          "accounting_settings",
+          "financial_years",
+          "accounts",
+          "account_groups",
+          "party_import_rows",
+          "party_import_batches",
+          "party_vehicles",
+          "party_bank_accounts",
+          "parties",
+          "company_bank_accounts",
+          "warehouses",
+          "products",
+          "product_categories",
+          "vendor_types",
+          "idempotency_keys",
+          "activity_log",
+          "attachments",
+          "password_reset_tokens",
+          "refresh_tokens",
+          "users",
+          "role_permissions",
+          "permissions",
+          "roles",
+          "number_series",
+          "app_settings",
+          "user_code_counters"
+        RESTART IDENTITY CASCADE;
+      `);
+    } finally {
+      await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');
+      await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" ENABLE TRIGGER trg_journal_entries_no_truncate;');
+    }
+  });
 
   invalidateRolePermissionCache();
 
@@ -75,6 +90,7 @@ async function resetAndSeedTestDb(options = {}) {
     seedDemoUsers: Boolean(options.seedDemoUsers),
     demoPassword: options.demoPassword || 'DemoPass#123',
     seedSampleMasters: Boolean(options.seedSampleMasters),
+    seedDemoJournals: Boolean(options.seedDemoJournals),
   });
 }
 

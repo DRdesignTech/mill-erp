@@ -18,6 +18,7 @@ const {
   seedDefaultWarehouse,
   seedSampleMasters,
 } = require('./seedMasters');
+const { seedAccounting } = require('./seedAccounting');
 
 const DEMO_USERS_META = [
   { roleCode: 'AC', name: 'Priya Nair', email: 'accounts@demo.in', mobile: '9822000002', designation: 'Senior Accountant' },
@@ -175,6 +176,12 @@ async function seedDatabase(options = {}) {
     const categories = await seedCategoriesAndStarterProducts(tx);
     const defaultWarehouse = await seedDefaultWarehouse(tx);
     const sampleMasters = await seedSampleMasters(tx, vendorTypes, options);
+    const accounting = await seedAccounting(tx, {
+      ownerId: ownerResult.owner.id,
+      fyStartMonth: DEFAULT_SETTINGS.operations.financialYearStartMonth,
+      seedDemoUsers: options.seedDemoUsers,
+      seedDemoJournals: options.seedDemoJournals,
+    });
 
     return {
       rolesCount: Object.keys(roleMap).length,
@@ -185,6 +192,7 @@ async function seedDatabase(options = {}) {
       categoriesCount: categories.length,
       defaultWarehouseCode: defaultWarehouse.code,
       sampleMasters,
+      accounting,
     };
   }, { timeout: 60000, maxWait: 15000 });
 }
