@@ -4,7 +4,7 @@ import { useParams, useNavigate } from 'react-router';
 import { LuCircleCheck, LuCircleX, LuTrash2, LuArrowRight, LuTriangleAlert } from 'react-icons/lu';
 import { vendorsSelectors, productsSelectors } from '@/store/slices/mastersSlice';
 import { updateExcelImport } from '@/store/slices/purchasesSlice';
-import { approveImportRowsThunk } from '@/store/thunks/appThunks';
+import { approveImportRowsThunk } from '@/store/thunks/purchaseThunks';
 import { validateImportRow } from '@/utils/validators';
 import { usePermission } from '@/hooks/usePermission';
 import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';

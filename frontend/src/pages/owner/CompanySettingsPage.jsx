@@ -7,13 +7,16 @@ import {
 } from '@/store/slices/adminSlice';
 import { pushToast } from '@/store/actions';
 import { isValidGSTIN, isValidPAN, isValidMobile } from '@/utils/validators';
+import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
+import CompanyBankAccountsCard from '@/components/shared/CompanyBankAccountsCard';
 
 export default function CompanySettingsPage() {
   const dispatch = useDispatch();
+  const { can } = usePermission();
   const settings = useSelector((state) => state.admin.companySettings);
   const settingsLoading = useSelector((state) => state.admin.settingsLoading);
   const settingsError = useSelector((state) => state.admin.settingsError);
@@ -78,7 +81,8 @@ export default function CompanySettingsPage() {
   };
 
   return (
-    <form onSubmit={handleSave}>
+    <div>
+      <form onSubmit={handleSave}>
       <PageHeader
         title="Company & Mill Settings"
         subtitle="Manage company identity, tax registration, and mill operations configuration"
@@ -250,6 +254,11 @@ export default function CompanySettingsPage() {
           </Card>
         </div>
       )}
-    </form>
+      </form>
+
+      {can('bank.view') && (
+        <CompanyBankAccountsCard canEdit={can('bank.create')} />
+      )}
+    </div>
   );
 }

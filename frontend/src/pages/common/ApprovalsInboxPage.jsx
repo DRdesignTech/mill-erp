@@ -3,13 +3,12 @@ import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
 import { LuCircleCheck, LuCircleX, LuEye } from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
+import { approvePurchaseThunk, rejectPurchaseThunk } from '@/store/thunks/purchaseThunks';
 import {
-  approvePurchaseThunk,
-  rejectPurchaseThunk,
   approveReceiptThunk,
   approvePaymentThunk,
   approveExpenseThunk,
-} from '@/store/thunks/appThunks';
+} from '@/store/thunks/salesFinanceThunks';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';

@@ -5,6 +5,12 @@ import { purchaseService } from '@/services/purchaseService';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { VOUCHER_PREFIXES } from '@/utils/constants';
 import { resetDemoAction } from '@/store/actions';
+import {
+  approveImportRowsThunk,
+  approvePurchaseThunk,
+  rejectPurchaseThunk,
+  cancelPurchaseThunk,
+} from '@/store/thunks/purchaseThunks';
 
 const getInitialState = () => ({
   purchases: SEED_PURCHASES,
@@ -126,6 +132,47 @@ const purchasesSlice = createSlice({
         const idx = state.mappingTemplates.findIndex((t) => t.id === action.payload.id);
         if (idx >= 0) state.mappingTemplates[idx] = action.payload;
         else state.mappingTemplates.unshift(action.payload);
+      })
+      .addCase(approveImportRowsThunk.fulfilled, (state, action) => {
+        const { importId, updatedRows, importStatus, approvedPurchases } = action.payload;
+        const impIdx = state.excelImports.findIndex((imp) => imp.id === importId);
+        if (impIdx >= 0) {
+          state.excelImports[impIdx] = {
+            ...state.excelImports[impIdx],
+            rows: updatedRows,
+            approvalStatus: importStatus,
+          };
+        }
+        approvedPurchases.forEach((p) => {
+          const voucherNumber = p.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.purchase, state.nextPurchaseSeq);
+          state.nextPurchaseSeq += 1;
+          state.purchases.unshift({ ...p, voucherNumber });
+        });
+      })
+      .addCase(approvePurchaseThunk.fulfilled, (state, action) => {
+        const { id, status, approvedBy, approvedAt } = action.payload;
+        const p = state.purchases.find((item) => item.id === id);
+        if (p) {
+          p.status = status;
+          p.approvedBy = approvedBy;
+          p.approvedAt = approvedAt;
+        }
+      })
+      .addCase(rejectPurchaseThunk.fulfilled, (state, action) => {
+        const { id, status, rejectReason } = action.payload;
+        const p = state.purchases.find((item) => item.id === id);
+        if (p) {
+          p.status = status;
+          p.rejectReason = rejectReason;
+        }
+      })
+      .addCase(cancelPurchaseThunk.fulfilled, (state, action) => {
+        const { id, status, cancelReason } = action.payload;
+        const p = state.purchases.find((item) => item.id === id);
+        if (p) {
+          p.status = status;
+          p.cancelReason = cancelReason;
+        }
       })
       .addCase(resetDemoAction, () => getInitialState());
   },

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate, useParams } from 'react-router';
-import { LuSave, LuArrowLeft } from 'react-icons/lu';
+import { LuSave, LuArrowLeft, LuCircleAlert } from 'react-icons/lu';
 import { customersSelectors, saveCustomerThunk } from '@/store/slices/mastersSlice';
 import { selectCustomerBalances } from '@/store/selectors/erpSelectors';
 import { addActivityLog, pushToast } from '@/store/actions';
@@ -45,6 +45,8 @@ export default function CustomerFormPage() {
         }
   );
   const [errors, setErrors] = useState({});
+  const [apiError, setApiError] = useState('');
+  const [duplicateMatch, setDuplicateMatch] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -56,24 +58,17 @@ export default function CustomerFormPage() {
     if (errors[k]) setErrors((prev) => ({ ...prev, [k]: '' }));
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const errs = {};
-    if (!form.name.trim()) errs.name = 'Customer name is required';
-    if (!isValidMobile(form.mobile)) errs.mobile = 'Enter valid 10-digit mobile';
-    if (!isValidGSTIN(form.gstin)) errs.gstin = 'Invalid 15-character GSTIN';
-    if (Object.keys(errs).length) {
-      setErrors(errs);
-      return;
-    }
-
+  const submitCustomer = async (allowDuplicate = false) => {
     setSaving(true);
+    setApiError('');
+    setDuplicateMatch(null);
     try {
       const payload = {
         ...form,
-        gstin: form.gstin.toUpperCase(),
+        gstin: form.gstin ? form.gstin.toUpperCase() : '',
         stateCode: form.gstin ? form.gstin.slice(0, 2) : '27',
         shippingAddress: form.shippingAddress || form.billingAddress,
+        allowDuplicate,
       };
       const saved = await dispatch(saveCustomerThunk(payload)).unwrap();
       dispatch(
@@ -89,9 +84,32 @@ export default function CustomerFormPage() {
       setDirty(false);
       dispatch(pushToast({ type: 'success', message: `Customer ${saved.name} saved.` }));
       navigate(`/customers/${saved.id}`);
+    } catch (err) {
+      if (err?.code === 'DUPLICATE_SUSPECTED' && err?.details?.existingParty) {
+        setDuplicateMatch(err.details.existingParty);
+      }
+      const fieldErrs = {};
+      (err?.fields || []).forEach((f) => {
+        fieldErrs[f.field] = f.message;
+      });
+      if (Object.keys(fieldErrs).length) setErrors((prev) => ({ ...prev, ...fieldErrs }));
+      setApiError(err?.message || 'Failed to save customer.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const errs = {};
+    if (!form.name.trim()) errs.name = 'Customer name is required';
+    if (!isValidMobile(form.mobile)) errs.mobile = 'Enter valid 10-digit mobile';
+    if (!isValidGSTIN(form.gstin)) errs.gstin = 'Invalid 15-character GSTIN';
+    if (Object.keys(errs).length) {
+      setErrors(errs);
+      return;
+    }
+    await submitCustomer(false);
   };
 
   const outstanding = isEdit ? balances[id]?.balancePaise || 0 : 0;
@@ -108,11 +126,28 @@ export default function CustomerFormPage() {
         }
       />
 
+      {apiError && (
+        <div className="mb-4 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <LuCircleAlert className="h-4 w-4 shrink-0" />
+            <span>
+              {apiError}
+              {duplicateMatch && ` (Existing: ${duplicateMatch.code} — ${duplicateMatch.name}, ${duplicateMatch.mobile})`}
+            </span>
+          </div>
+          {duplicateMatch && (
+            <Button type="button" size="xs" variant="outline" onClick={() => submitCustomer(true)} loading={saving}>
+              Create Anyway
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card title="Customer & GSTIN Information">
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Customer Code" value={form.code} onChange={(e) => setField('code', e.target.value)} />
+              <Input label="Customer Code" value={form.code} disabled />
               <Input label="GSTIN" value={form.gstin} onChange={(e) => setField('gstin', e.target.value.toUpperCase())} error={errors.gstin} className="tabular-nums-slashed" />
             </div>
             <Input label="Customer Name" required value={form.name} onChange={(e) => setField('name', e.target.value)} error={errors.name} />

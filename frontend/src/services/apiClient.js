@@ -3,12 +3,13 @@ import { API_BASE_URL, API_ENDPOINTS } from '@/services/apiEndpoints';
 export const SESSION_AUTH_KEY = 'mill_erp_session_v1';
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, code = 'UNKNOWN_ERROR', fields = [], requestId = null } = {}) {
+  constructor(message, { status = 0, code = 'UNKNOWN_ERROR', fields = [], details = null, requestId = null } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.fields = Array.isArray(fields) ? fields : [];
+    this.details = details;
     this.requestId = requestId;
   }
 }
@@ -80,6 +81,7 @@ function toApiError(response, payload) {
     status: response.status,
     code: errObj?.code || 'HTTP_ERROR',
     fields: errObj?.fields || [],
+    details: errObj?.details || null,
     requestId: errObj?.requestId || null,
   });
 }
@@ -123,6 +125,7 @@ export async function apiRequest(endpoint, options = {}) {
     headers = {},
     auth = true,
     skipRefresh = false,
+    returnMeta = false,
   } = options;
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -169,6 +172,12 @@ export async function apiRequest(endpoint, options = {}) {
         if (!retryResponse.ok) {
           throw toApiError(retryResponse, retryPayload);
         }
+        if (returnMeta) {
+          return {
+            data: retryPayload?.data !== undefined ? retryPayload.data : retryPayload,
+            meta: retryPayload?.meta || null,
+          };
+        }
         return retryPayload?.data !== undefined ? retryPayload.data : retryPayload;
       }
     } catch (err) {
@@ -185,7 +194,85 @@ export async function apiRequest(endpoint, options = {}) {
     throw toApiError(response, payload);
   }
 
+  if (returnMeta) {
+    return {
+      data: payload?.data !== undefined ? payload.data : payload,
+      meta: payload?.meta || null,
+    };
+  }
   return payload?.data !== undefined ? payload.data : payload;
+}
+
+export function buildQueryString(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      sp.set(k, String(v));
+    }
+  });
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export function resolveApiHostUrl(pathOrUrl) {
+  if (!pathOrUrl) return '';
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  const origin = API_BASE_URL.replace(/\/api\/v\d+\/?$/i, '');
+  const normalized = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+  return `${origin}${normalized}`;
+}
+
+export async function apiDownload(endpoint, fallbackFilename = 'download') {
+  const reqHeaders = {};
+  const token = getAccessToken();
+  if (token) reqHeaders.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    response = await fetch(buildUrl(endpoint), {
+      method: 'GET',
+      credentials: 'include',
+      headers: reqHeaders,
+    });
+  } catch {
+    throw new ApiError('Unable to connect to the server. Please check that the backend is running.', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  }
+
+  if (response.status === 401) {
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      response = await fetch(buildUrl(endpoint), {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${nextToken}` },
+      });
+    }
+  }
+
+  if (!response.ok) {
+    const errPayload = await parseJsonSafe(response);
+    throw toApiError(response, errPayload);
+  }
+
+  const blob = await response.blob();
+  const disp = response.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  return { blob, filename };
+}
+
+export function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function extractErrorInfo(err, fallbackMessage = 'Something went wrong') {

@@ -15,7 +15,7 @@ import {
   LuClock,
 } from 'react-icons/lu';
 import { toggleTheme, logoutUser, expireSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
-import { resetAllDemoData } from '@/store/thunks/appThunks';
+import { resetAllDemoData } from '@/store/thunks/demoThunks';
 import { usePermission } from '@/hooks/usePermission';
 import { EASE_OUT } from '@/utils/motionConfig';
 

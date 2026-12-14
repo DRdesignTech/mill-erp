@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
 import { LuArrowLeft, LuCircleCheck, LuLink, LuDownload } from 'react-icons/lu';
-import { approveBankMatchThunk } from '@/store/thunks/appThunks';
+import { approveBankMatchThunk } from '@/store/thunks/bankReconciliationThunks';
 import { customersSelectors, vendorsSelectors } from '@/store/slices/mastersSlice';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { exportToCsv } from '@/utils/exportUtils';

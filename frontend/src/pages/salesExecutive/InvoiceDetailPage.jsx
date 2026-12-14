@@ -4,7 +4,7 @@ import { useParams, useNavigate } from 'react-router';
 import { LuArrowLeft, LuShare2, LuMail, LuReceipt, LuBan, LuPencil } from 'react-icons/lu';
 import { customersSelectors } from '@/store/slices/mastersSlice';
 import { selectInvoiceBalances } from '@/store/selectors/erpSelectors';
-import { cancelInvoiceThunk } from '@/store/thunks/appThunks';
+import { cancelInvoiceThunk } from '@/store/thunks/salesFinanceThunks';
 import { buildInvoiceJournal } from '@/utils/accounting';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';

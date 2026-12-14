@@ -5,6 +5,7 @@ import { accountingService } from '@/services/accountingService';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { VOUCHER_PREFIXES } from '@/utils/constants';
 import { resetDemoAction } from '@/store/actions';
+import { approveBankMatchThunk } from '@/store/thunks/bankReconciliationThunks';
 
 const getInitialState = () => ({
   accounts: SEED_ACCOUNTS,
@@ -66,6 +67,23 @@ const accountingSlice = createSlice({
       .addCase(uploadBankStatementThunk.fulfilled, (state, action) => {
         state.loading = false;
         state.bankStatements.unshift(action.payload);
+      })
+      .addCase(approveBankMatchThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(approveBankMatchThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        const { statementId, rowId, patch } = action.payload;
+        const stmt = state.bankStatements.find((s) => s.id === statementId);
+        if (stmt) {
+          const row = stmt.rows.find((r) => r.id === rowId);
+          if (row) Object.assign(row, patch);
+        }
+      })
+      .addCase(approveBankMatchThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
       })
       .addCase(resetDemoAction, () => getInitialState());
   },

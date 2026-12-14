@@ -4,7 +4,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router';
 import { LuSave, LuArrowLeft, LuPackageCheck } from 'react-icons/lu';
 import { vendorsSelectors, transportersSelectors, warehousesSelectors, productsSelectors } from '@/store/slices/mastersSlice';
 import { savePickupThunk } from '@/store/slices/pickupsSlice';
-import { markPickupDeliveredThunk } from '@/store/thunks/appThunks';
+import { markPickupDeliveredThunk } from '@/store/thunks/pickupThunks';
 import { addActivityLog, pushToast } from '@/store/actions';
 import { PICKUP_STATUSES, TODAY_ISO } from '@/utils/constants';
 import { isValidMobile } from '@/utils/validators';

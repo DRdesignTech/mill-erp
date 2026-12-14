@@ -60,6 +60,10 @@ function loadPersistedState() {
         parsed.admin.companySettings = null;
       }
     }
+    if (parsed.masters) {
+      parsed.masters.vendorTypes = Array.isArray(parsed.masters.vendorTypes) ? parsed.masters.vendorTypes : [];
+      parsed.masters.categoryItems = Array.isArray(parsed.masters.categoryItems) ? parsed.masters.categoryItems : [];
+    }
     // Restore active login session only from sessionStorage
     parsed.auth = {
       currentUser: sessionAuth?.currentUser || null,

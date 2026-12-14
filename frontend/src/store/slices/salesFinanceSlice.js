@@ -6,6 +6,15 @@ import { salesFinanceService } from '@/services/salesFinanceService';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { VOUCHER_PREFIXES } from '@/utils/constants';
 import { resetDemoAction } from '@/store/actions';
+import {
+  cancelInvoiceThunk,
+  approveReceiptThunk,
+  cancelReceiptThunk,
+  approvePaymentThunk,
+  cancelPaymentThunk,
+  approveExpenseThunk,
+} from '@/store/thunks/salesFinanceThunks';
+import { approveBankMatchThunk } from '@/store/thunks/bankReconciliationThunks';
 
 const getInitialState = () => ({
   invoices: SEED_INVOICES,
@@ -187,6 +196,68 @@ const salesFinanceSlice = createSlice({
         } else {
           state.expenses.unshift(action.payload);
           state.nextExpenseSeq += 1;
+        }
+      })
+      .addCase(cancelInvoiceThunk.fulfilled, (state, action) => {
+        const { id, status, cancelReason } = action.payload;
+        const inv = state.invoices.find((i) => i.id === id);
+        if (inv) {
+          inv.status = status;
+          inv.cancelReason = cancelReason;
+        }
+      })
+      .addCase(approveReceiptThunk.fulfilled, (state, action) => {
+        const { id, status, approvedBy, approvedAt } = action.payload;
+        const rct = state.receipts.find((r) => r.id === id);
+        if (rct) {
+          rct.status = status;
+          rct.approvedBy = approvedBy;
+          rct.approvedAt = approvedAt;
+          recomputeInvoiceStatus(state, rct.invoiceId);
+        }
+      })
+      .addCase(cancelReceiptThunk.fulfilled, (state, action) => {
+        const { id, status, cancelReason } = action.payload;
+        const rct = state.receipts.find((r) => r.id === id);
+        if (rct) {
+          rct.status = status;
+          rct.cancelReason = cancelReason;
+          recomputeInvoiceStatus(state, rct.invoiceId);
+        }
+      })
+      .addCase(approvePaymentThunk.fulfilled, (state, action) => {
+        const { id, status, approvedBy, approvedAt } = action.payload;
+        const pay = state.payments.find((p) => p.id === id);
+        if (pay) {
+          pay.status = status;
+          pay.approvedBy = approvedBy;
+          pay.approvedAt = approvedAt;
+        }
+      })
+      .addCase(cancelPaymentThunk.fulfilled, (state, action) => {
+        const { id, status, cancelReason } = action.payload;
+        const pay = state.payments.find((p) => p.id === id);
+        if (pay) {
+          pay.status = status;
+          pay.cancelReason = cancelReason;
+        }
+      })
+      .addCase(approveExpenseThunk.fulfilled, (state, action) => {
+        const { id, status, approvedBy } = action.payload;
+        const exp = state.expenses.find((e) => e.id === id);
+        if (exp) {
+          exp.status = status;
+          exp.approvedBy = approvedBy;
+        }
+      })
+      .addCase(approveBankMatchThunk.fulfilled, (state, action) => {
+        const { matchedType, matchedId } = action.payload;
+        if (matchedType === 'Receipt') {
+          const rct = state.receipts.find((r) => r.id === matchedId);
+          if (rct) rct.reconciled = true;
+        } else if (matchedType === 'Payment') {
+          const pay = state.payments.find((p) => p.id === matchedId);
+          if (pay) pay.reconciled = true;
         }
       })
       .addCase(resetDemoAction, () => getInitialState());

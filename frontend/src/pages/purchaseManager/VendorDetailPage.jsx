@@ -1,11 +1,13 @@
-import { useState, useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useMemo, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPencil, LuArrowLeft } from 'react-icons/lu';
-import { vendorsSelectors } from '@/store/slices/mastersSlice';
+import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
+import { vendorsSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
 import { selectVendorBalances, selectLedgerPostings, selectAllDocuments } from '@/store/selectors/erpSelectors';
 import { formatINR, formatDate, maskSensitive } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Tabs from '@/components/ui/Tabs';
@@ -13,12 +15,21 @@ import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import DataTable from '@/components/shared/DataTable';
 import StatCard from '@/components/shared/StatCard';
+import PartyBankAccountsCard from '@/components/shared/PartyBankAccountsCard';
 
 export default function VendorDetailPage() {
   const { id } = useParams();
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
-  const vendor = useSelector((state) => vendorsSelectors.selectById(state, id));
+  const storeVendor = useSelector((state) => vendorsSelectors.selectById(state, id));
+  const [summary, setSummary] = useState(null);
+  const vendor = summary?.party || storeVendor;
+
+  useEffect(() => {
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    masterService.getPartySummary(id).then(setSummary).catch(() => {});
+  }, [id]);
   const balances = useSelector(selectVendorBalances);
   const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.vendorId === id));
   const postings = useSelector(selectLedgerPostings);
@@ -57,7 +68,26 @@ export default function VendorDetailPage() {
           <div className="flex gap-2">
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/vendors')}>Back</Button>
             {can('vendors.edit') && (
-              <Button size="sm" icon={LuPencil} onClick={() => navigate(`/vendors/${vendor.id}/edit`)}>Edit Vendor</Button>
+              <>
+                <Button size="sm" icon={LuPencil} onClick={() => navigate(`/vendors/${vendor.id}/edit`)}>Edit Vendor</Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={vendor.status === 'Active' ? LuPowerOff : LuPower}
+                  onClick={async () => {
+                    const activate = vendor.status !== 'Active';
+                    try {
+                      const updated = await dispatch(togglePartyActiveThunk({ id: vendor.id, activate })).unwrap();
+                      setSummary((prev) => (prev ? { ...prev, party: updated } : prev));
+                      dispatch(pushToast({ type: 'success', message: `${vendor.name} ${activate ? 'activated' : 'deactivated'}.` }));
+                    } catch (err) {
+                      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
+                    }
+                  }}
+                >
+                  {vendor.status === 'Active' ? 'Deactivate' : 'Activate'}
+                </Button>
+              </>
             )}
           </div>
         }
@@ -95,13 +125,13 @@ export default function VendorDetailPage() {
               <dt className="text-muted">Address</dt><dd>{vendor.address}</dd>
             </dl>
           </Card>
-          <Card title="Bank Settlement Details" subtitle={!showSensitive ? 'Masked for your role' : undefined}>
-            <dl className="grid grid-cols-2 gap-y-2 text-xs">
-              <dt className="text-muted">Bank Name</dt><dd className="font-medium">{vendor.bankName || '—'}</dd>
-              <dt className="text-muted">Account Number</dt><dd className="tabular-nums-slashed">{showSensitive ? vendor.bankAccount : maskSensitive(vendor.bankAccount)}</dd>
-              <dt className="text-muted">IFSC</dt><dd className="tabular-nums-slashed">{vendor.ifsc || '—'}</dd>
-            </dl>
-          </Card>
+          <PartyBankAccountsCard
+            partyId={vendor.id}
+            partyName={vendor.name}
+            canEdit={can('vendors.edit')}
+            canViewSensitive={showSensitive}
+            initialAccounts={summary?.bankAccounts || vendor.bankAccounts || []}
+          />
         </div>
       )}
 

@@ -308,7 +308,35 @@ const adminSlice = createSlice({
       .addCase(dismissToast, (state, action) => {
         state.toasts = state.toasts.filter((t) => t.id !== action.payload);
       })
-      .addCase(resetDemoAction, () => getInitialState());
+      .addCase(resetDemoAction, () => getInitialState())
+      .addMatcher(
+        (action) => action.type.endsWith('/fulfilled') && Boolean(action.payload?.metaFeedback),
+        (state, action) => {
+          const { activityLog, notification, toast } = action.payload.metaFeedback;
+          if (activityLog) {
+            state.activityLogs.unshift({
+              id: generateId('act'),
+              createdAt: new Date().toISOString(),
+              ...activityLog,
+            });
+          }
+          if (notification) {
+            state.notifications.unshift({
+              id: generateId('ntf'),
+              read: false,
+              createdAt: new Date().toISOString(),
+              ...notification,
+            });
+          }
+          if (toast) {
+            state.toasts.push({
+              id: generateId('toast'),
+              type: 'success',
+              ...toast,
+            });
+          }
+        }
+      );
   },
 });
 

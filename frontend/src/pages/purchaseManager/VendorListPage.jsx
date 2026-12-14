@@ -1,14 +1,20 @@
-import { useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useMemo, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil } from 'react-icons/lu';
-import { vendorsSelectors } from '@/store/slices/mastersSlice';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import {
+  vendorsSelectors,
+  fetchPartiesThunk,
+  fetchVendorTypesThunk,
+  togglePartyActiveThunk,
+} from '@/store/slices/mastersSlice';
 import { selectVendorBalances } from '@/store/selectors/erpSelectors';
 import { VENDOR_TYPES } from '@/utils/constants';
 import { formatINR } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
 import { useTableFilters } from '@/hooks/useTableFilters';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
@@ -17,11 +23,20 @@ import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 
 export default function VendorListPage() {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
   const vendors = useSelector(vendorsSelectors.selectAll);
+  const vendorTypes = useSelector((state) => state.masters.vendorTypes) || [];
   const balances = useSelector(selectVendorBalances);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+
+  useEffect(() => {
+    dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
+    dispatch(fetchVendorTypesThunk());
+  }, [dispatch]);
+
+  const typeOptions = vendorTypes.length ? vendorTypes.map((t) => t.name) : VENDOR_TYPES;
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
@@ -29,10 +44,21 @@ export default function VendorListPage() {
       .map((v) => ({ ...v, outstandingPaise: balances[v.id]?.balancePaise || 0 }))
       .filter((v) => {
         if (filters.type !== 'ALL' && v.vendorType !== filters.type) return false;
-        if (q && !v.name.toLowerCase().includes(q) && !v.mobile.includes(q) && !(v.gstin || '').toLowerCase().includes(q)) return false;
+        if (filters.status !== 'ALL' && v.status !== filters.status) return false;
+        if (q && !v.name.toLowerCase().includes(q) && !(v.mobile || '').includes(q) && !(v.gstin || '').toLowerCase().includes(q)) return false;
         return true;
       });
   }, [vendors, balances, filters]);
+
+  const handleToggleStatus = async (r) => {
+    const activate = r.status !== 'Active';
+    try {
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
+    }
+  };
 
   const vndCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
@@ -95,15 +121,26 @@ export default function VendorListPage() {
             onClick={() => navigate(`/vendors/${r.id}`)}
           />
           {can('vendors.edit') && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={LuPencil}
-              aria-label="Edit vendor"
-              title="Edit"
-              onClick={() => navigate(`/vendors/${r.id}/edit`)}
-            />
+            <>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={LuPencil}
+                aria-label="Edit vendor"
+                title="Edit"
+                onClick={() => navigate(`/vendors/${r.id}/edit`)}
+              />
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={r.status === 'Active' ? LuPowerOff : LuPower}
+                aria-label={r.status === 'Active' ? 'Deactivate vendor' : 'Activate vendor'}
+                title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
+                onClick={() => handleToggleStatus(r)}
+              />
+            </>
           )}
         </div>
       ),
@@ -135,7 +172,16 @@ export default function VendorListPage() {
         <Select
           value={filters.type}
           onChange={(e) => setFilter('type', e.target.value)}
-          options={[{ value: 'ALL', label: 'All Vendor Types' }, ...VENDOR_TYPES.map((t) => ({ value: t, label: t }))]}
+          options={[{ value: 'ALL', label: 'All Vendor Types' }, ...typeOptions.map((t) => ({ value: t, label: t }))]}
+        />
+        <Select
+          value={filters.status}
+          onChange={(e) => setFilter('status', e.target.value)}
+          options={[
+            { value: 'ALL', label: 'All Status' },
+            { value: 'Active', label: 'Active' },
+            { value: 'Inactive', label: 'Inactive' },
+          ]}
         />
       </FilterBar>
 

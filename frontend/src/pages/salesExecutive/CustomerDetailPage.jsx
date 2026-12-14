@@ -1,11 +1,13 @@
-import { useState, useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useMemo, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPencil, LuArrowLeft } from 'react-icons/lu';
-import { customersSelectors } from '@/store/slices/mastersSlice';
+import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
+import { customersSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
 import { selectCustomerBalances, selectInvoiceBalances, selectLedgerPostings } from '@/store/selectors/erpSelectors';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Tabs from '@/components/ui/Tabs';
@@ -14,12 +16,21 @@ import Button from '@/components/ui/Button';
 import DataTable from '@/components/shared/DataTable';
 import StatCard from '@/components/shared/StatCard';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
+import PartyBankAccountsCard from '@/components/shared/PartyBankAccountsCard';
 
 export default function CustomerDetailPage() {
   const { id } = useParams();
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
-  const customer = useSelector((state) => customersSelectors.selectById(state, id));
+  const storeCustomer = useSelector((state) => customersSelectors.selectById(state, id));
+  const [summary, setSummary] = useState(null);
+  const customer = summary?.party || storeCustomer;
+
+  useEffect(() => {
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    masterService.getPartySummary(id).then(setSummary).catch(() => {});
+  }, [id]);
   const balances = useSelector(selectCustomerBalances);
   const invBalances = useSelector(selectInvoiceBalances);
   const invoices = useSelector((state) => state.salesFinance.invoices.filter((i) => i.customerId === id));
@@ -58,7 +69,26 @@ export default function CustomerDetailPage() {
           <div className="flex gap-2">
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/customers')}>Back</Button>
             {can('customers.edit') && (
-              <Button size="sm" icon={LuPencil} onClick={() => navigate(`/customers/${customer.id}/edit`)}>Edit Customer</Button>
+              <>
+                <Button size="sm" icon={LuPencil} onClick={() => navigate(`/customers/${customer.id}/edit`)}>Edit Customer</Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={customer.status === 'Active' ? LuPowerOff : LuPower}
+                  onClick={async () => {
+                    const activate = customer.status !== 'Active';
+                    try {
+                      const updated = await dispatch(togglePartyActiveThunk({ id: customer.id, activate })).unwrap();
+                      setSummary((prev) => (prev ? { ...prev, party: updated } : prev));
+                      dispatch(pushToast({ type: 'success', message: `${customer.name} ${activate ? 'activated' : 'deactivated'}.` }));
+                    } catch (err) {
+                      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
+                    }
+                  }}
+                >
+                  {customer.status === 'Active' ? 'Deactivate' : 'Activate'}
+                </Button>
+              </>
             )}
           </div>
         }
@@ -112,6 +142,13 @@ export default function CustomerDetailPage() {
               </div>
             </dl>
           </Card>
+          <PartyBankAccountsCard
+            partyId={customer.id}
+            partyName={customer.name}
+            canEdit={can('customers.edit')}
+            canViewSensitive={can('vendors.sensitive')}
+            initialAccounts={summary?.bankAccounts || customer.bankAccounts || []}
+          />
         </div>
       )}
 
