@@ -143,3 +143,119 @@ Permission depends on `type`: `parties.vendors.*` for `VENDOR` and `TRANSPORTER`
 - `POST /api/v1/parties/import` — Multipart `file` (`.xlsx` / `.csv`; `.xls` rejected `422`) + `type`. Validates rows and flags duplicates (`VALID`, `ERROR`, `DUPLICATE`).
 - `GET /api/v1/parties/import/:id`, `GET /api/v1/parties/import/:id/rows?status=`, `GET /api/v1/parties/import/:id/errors.csv` (formula-neutralized CSV).
 - `POST /api/v1/parties/import/:id/commit` — Atomically creates parties for `VALID` rows (`409` on second commit).
+
+---
+
+## 4. Milestone M2 — Accounting Core
+
+### Additional M2 Error Codes
+| Code | HTTP Status | Meaning |
+| --- | --- | --- |
+| `PERIOD_LOCKED` | 422 | `entryDate` / `reversalDate` is on or before `lockDate`, or financial year is closed |
+| `NO_FINANCIAL_YEAR` | 422 | No configured financial year covers the date |
+| `POSTING_KEY_CONFLICT` | 409 | Duplicate `postingKey` submitted with differing lines, date, or voucher type |
+| `UNBALANCED_ENTRY` | 422 | Entry has `< 2` lines or `SUM(debit) != SUM(credit)` |
+| `ALREADY_POSTED` | 409 | Opening balances have already been posted |
+| `OPENING_BALANCE_LOCKED` | 409 | Opening balance fields on parties/banks cannot be edited after opening balances are posted |
+| `ALREADY_REVERSED` | 409 | Entry is already reversed or is itself a reversal entry |
+| `ACCOUNT_NOT_POSTABLE` | 422 | Account is inactive, disallowed for manual posting, or invalid for Contra |
+| `PARTY_REQUIRED` | 422 | Line hits a control account (`1100`/`2001`) without `partyId` |
+| `PARTY_NOT_ALLOWED` | 422 | Line passes `partyId` on a non-control account |
+
+### Chart of Accounts & Financial Periods
+- `GET /api/v1/accounting/groups` (`accounting.accounts.view`) — List groups (`CUR_ASSET`, `BANK`, `CUR_LIAB`, `EQUITY`, `INCOME`, `DIR_EXP`, `IND_EXP`).
+- `GET /api/v1/accounting/accounts?q=&groupId=&groupCode=&nature=&controlType=&isActive=&allowManualPosting=&page=1&pageSize=25` (`accounting.accounts.view`)
+- `GET /api/v1/accounting/accounts/:id` (`accounting.accounts.view`) — Returns account metadata plus live `currentBalance: { amount, side, signed }`.
+- `POST /api/v1/accounting/accounts` (`accounting.accounts.manage`) — Create custom ledger account. `Idempotency-Key` supported.
+- `PATCH /api/v1/accounting/accounts/:id` (`accounting.accounts.manage`) — Edit `name`, `groupId`, `isActive`, `allowManualPosting` (`code` immutable once lines exist or for system accounts; bank ledger accounts cannot be deactivated while balance is non-zero).
+- `GET /api/v1/accounting/financial-years` (`accounting.periods.view`)
+- `POST /api/v1/accounting/financial-years` (`accounting.periods.manage`) — Supply `{ label, startDate, endDate }` or `{}` to auto-create the next sequential FY.
+- `GET /api/v1/accounting/settings` (`accounting.periods.view`)
+- `PUT /api/v1/accounting/settings/lock-date` (`accounting.periods.manage`) — Body: `{ "lockDate": "2026-04-30" }` or `{ "lockDate": null }`. Cannot exceed today's IST date.
+
+### Manual Journal, Contra & Reversal
+- `POST /api/v1/accounting/journal-entries` (`accounting.journal.create`; `accounting.journal.control` required if touching `1100`/`2001`)
+  - Body example (`MANUAL_JOURNAL`):
+    ```json
+    {
+      "voucherType": "MANUAL_JOURNAL",
+      "entryDate": "2026-04-15",
+      "narration": "Electricity bill accrual for April mill shift",
+      "lines": [
+        { "accountCode": "6001", "debit": "4250.00", "credit": "0.00", "narration": "MSEDCL invoice" },
+        { "accountCode": "2200", "debit": "0.00", "credit": "4250.00", "narration": "Payable" }
+      ]
+    }
+    ```
+  - `CONTRA`: strictly 2 lines touching only Cash (`1001`) or Bank (`BANK` group) accounts; allocates `CV/26-27/0001` as `sourceNumber`.
+- `GET /api/v1/accounting/journal-entries?from=&to=&voucherType=&sourceType=&sourceId=&accountId=&partyId=&minAmount=&maxAmount=&q=&page=1&pageSize=25` (`accounting.journal.view`)
+- `GET /api/v1/accounting/journal-entries/:id` (`accounting.journal.view`)
+- `POST /api/v1/accounting/journal-entries/:id/reverse` (`accounting.journal.reverse`) — Body: `{ "reversalDate": "2026-04-16", "reason": "Entered under wrong head" }`.
+
+### Opening Balances (`accounting.openingbalances.post`)
+- `POST /api/v1/accounting/opening-balances/preview` — Optional body: `{ "openingDate": "2026-04-01", "extraLines": [{ "accountCode": "1001", "debit": "15000.00", "credit": "0.00" }] }`. Returns planned entries, totals, any validation problems, and the residual in `3999 Opening Balance Equity`.
+- `POST /api/v1/accounting/opening-balances/post` — Posts planned entries once (`409 ALREADY_POSTED` on repeat) and sets `openingBalancesPostedAt` (locking party/bank opening balance edits in M1).
+
+### Accounting Reports (`accounting.reports.view`)
+- `GET /api/v1/accounting/reports/ledger?accountId=&from=2026-04-01&to=2026-04-30&partyId=&page=1&pageSize=50`
+  - Returns `openingBalance`, paged `lines` with SQL window `runningBalance` (`{ amount, side, signed }`), `periodTotals`, `closingBalance`, and full `meta` over the entire date range.
+- `GET /api/v1/accounting/reports/party-statement?partyId=&from=2026-04-01&to=2026-04-30&page=1&pageSize=50`
+  - Requires `accounting.reports.view` plus `vendors.view` / `customers.view`. Computes statement on `1100 Sundry Debtors` or `2001 Sundry Creditors`.
+- `GET /api/v1/accounting/reports/trial-balance?asOn=2026-04-30` (or `?from=...&to=...`)
+  - Grouped by `account_groups` with opening, period debit/credit, closing debit/credit, and `"difference": "0.00"`.
+
+### Default Chart of Accounts
+See `src/utils/defaultChartOfAccounts.js`:
+- `1001` Cash in Hand, `1100` Sundry Debtors (`DEBTORS`), `1150` Advances to Vendors, `1200` Stock in Hand, `1300..1303` GST Input (CGST/SGST/IGST), `1500+` Company Bank Accounts (auto-created per `company_bank_accounts`), `2001` Sundry Creditors (`CREDITORS`), `2050` Advances from Customers, `2100..2103` GST Output (CGST/SGST/IGST), `2200` Other Payables, `3001` Capital Account, `3002` Retained Earnings, `3999` Opening Balance Equity, `4001` Sales, `4002` Sales Returns, `4100` Other Income, `4200` Round Off Gain, `5001` Purchase, `5002` Purchase Returns, `5100` Transportation, `5110` Loading and Unloading, `5120` Labour, `5130` Commission, `6001..6006` Indirect Expenses, `6100` Round Off Loss.
+
+### SOW Posting Rules (`src/services/accounting/postingRules/`)
+| Rule | Debit | Credit |
+| --- | --- | --- |
+| Purchase (`purchasePostingRule.js`) | `5001` Purchase, `5100/5110/5120/5130/6006` separate charges, `1301..1303` GST Input | `2001` Sundry Creditors (`partyId: vendorId`) |
+| Purchase Return (`purchaseReturnPostingRule.js`) | `2001` Sundry Creditors (`partyId: vendorId`) | `5002` Purchase Returns, `1301..1303` GST Input reversed |
+| Sales Invoice (`salesInvoicePostingRule.js`) | `1100` Sundry Debtors (`partyId: customerId`) | `4001` Sales, `2101..2103` GST Output, `4100` Freight/Loading billed |
+| Sales Return (`salesReturnPostingRule.js`) | `4002` Sales Returns, `2101..2103` GST Output reversed | `1100` Sundry Debtors (`partyId: customerId`) |
+| Customer Receipt (`customerReceiptPostingRule.js`) | Bank/Cash account | `1100` Sundry Debtors (allocated), `2050` Advances from Customers (unallocated) |
+| Vendor Payment (`vendorPaymentPostingRule.js`) | `2001` Sundry Creditors (allocated), `1150` Advances to Vendors (unallocated) | Bank/Cash account |
+| Expense (`expensePostingRule.js`) | Selected expense head + GST Input (`1301..1303`) | Bank/Cash (`isPaid: true`) or `2200` Other Payables (`isPaid: false`) |
+| Credit / Debit Notes (`creditDebitNotePostingRule.js`) | Mirror of Sales Return / Purchase Return rules | Mirror |
+
+*(Every rule rounds lines half-up to 2 decimal places and routes fractional paisa rounding diffs to `4200 Round Off Gain` / `6100 Round Off Loss`.)*
+
+### How M3 & M6 Post (Developer Example)
+Future transaction modules (**M3 Purchases, M6 Sales/Receipts/Payments/Expenses**) must **never** insert into `journal_entries` or `journal_lines` directly. Inside their own `prisma.$transaction(async (tx) => { ... })`:
+```js
+const { postEntry } = require('../services/accounting/postingService');
+const { buildPurchasePostingLines } = require('../services/accounting/postingRules/purchasePostingRule');
+
+// Inside purchase approval transaction:
+const lines = buildPurchasePostingLines({
+  vendorId: purchase.vendorId,
+  goodsAmount: purchase.goodsAmount,
+  transportCharges: purchase.transportCharges,
+  cgstAmount: purchase.cgstAmount,
+  sgstAmount: purchase.sgstAmount,
+  netPayable: purchase.netPayable,
+});
+
+const journal = await postEntry(tx, {
+  postingKey: `PURCHASE:${purchase.id}:APPROVED`,
+  entryDate: purchase.voucherDate, // YYYY-MM-DD calendar date
+  voucherType: 'PURCHASE',
+  sourceType: 'PURCHASE',
+  sourceId: purchase.id,
+  sourceNumber: purchase.voucherNumber, // e.g. PUR/26-27/0001
+  narration: `Purchase approved — ${purchase.voucherNumber}`,
+  lines,
+  postedBy: actorUserId,
+});
+```
+
+### Questions for the Client's Accountant (Section 14)
+1. Is the default Chart of Accounts acceptable, and which extra accounts are needed before go-live?
+2. Do manual journals (`JV`) or contra vouchers (`CV`) need multi-level approval, and above what amount?
+3. Should GST use separate CGST, SGST, and IGST ledgers (`1301..1303`, `2101..2103`) or a single consolidated GST ledger?
+4. Round-off handling: should invoices round to the nearest rupee, and use split `4200 Round Off Gain` / `6100 Round Off Loss` vs one single `6100` Round Off account?
+5. Are goods, freight, and loading charges billed to customers recorded under `4001 Sales` or separately under `4100 Other Income`?
+6. Confirm periodic inventory accounting vs future perpetual stock-in-hand (`1200`) automation.
+7. Provide the official opening date and signed-off list of opening balances (parties, bank, cash, stock, capital, fixed assets).

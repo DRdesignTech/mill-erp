@@ -6,10 +6,19 @@ const { seedOwnerScript } = require('../prisma/seedOwner');
 const { getIstYearTwoDigits } = require('../src/utils/dates');
 
 async function clearUsersOnly() {
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE "activity_log", "refresh_tokens", "password_reset_tokens", "users", "user_code_counters"
-    RESTART IDENTITY CASCADE;
-  `);
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" DISABLE TRIGGER trg_journal_lines_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" DISABLE TRIGGER trg_journal_entries_no_truncate;');
+    try {
+      await tx.$executeRawUnsafe(`
+        TRUNCATE TABLE "journal_lines", "journal_entries", "activity_log", "refresh_tokens", "password_reset_tokens", "users", "user_code_counters"
+        RESTART IDENTITY CASCADE;
+      `);
+    } finally {
+      await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');
+      await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" ENABLE TRIGGER trg_journal_entries_no_truncate;');
+    }
+  });
 }
 
 test.before(async () => {

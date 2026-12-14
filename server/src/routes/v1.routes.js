@@ -18,6 +18,7 @@ const companyBankRoutes = require('./companyBank.routes');
 const partyImportRoutes = require('./partyImport.routes');
 const partyRoutes = require('./party.routes');
 const lookupRoutes = require('./lookup.routes');
+const accountingRoutes = require('./accounting.routes');
 
 const router = express.Router();
 
@@ -41,5 +42,8 @@ router.use('/company-bank-accounts', companyBankRoutes);
 router.use('/parties/import', partyImportRoutes);
 router.use('/parties', partyRoutes);
 router.use('/lookups', lookupRoutes);
+
+// M2 Accounting Core routes
+router.use('/accounting', accountingRoutes);
 
 module.exports = router;

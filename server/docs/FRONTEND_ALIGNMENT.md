@@ -68,3 +68,20 @@ Inspected `frontend/src/dummyData/` (`vendors.js`, `customers.js`, `transporters
 3. **Status Representation**: Frontend uses `'Active' | 'Inactive'`; backend uses `isActive: boolean`.
 4. **Permissions**: M1 adds `parties.vendors.view/create/edit`, `parties.customers.view/create/edit`, `parties.bank.view`, `products.view`, `products.edit`, `warehouses.view`, `warehouses.edit`, `banks.view`, `banks.edit`, `imports.parties` alongside M0 keys (`vendors.*`, `customers.*`) without breaking M0.
 5. **Bank Account Security**: Backend encrypts account numbers (`accountNumberEnc` via AES-256-GCM), stores `accountLast4`, and masks numbers (`XXXXXX1234`) + hides `upiId` when the caller lacks `parties.bank.view`.
+
+---
+
+## M2 — Accounting Core Alignment (Read-Only Inspection)
+
+Inspected `frontend/src/pages/accountant/accounting/` (`ChartOfAccountsPage.jsx`, `LedgersPage.jsx`, `JournalVouchersPage.jsx`, `FinancialStatementsPage.jsx`).
+
+### M2 Matches
+- **Voucher Types & Prefixes**: Manual journal uses `JV/26-27/...` and contra uses `CV/26-27/...`, while system entries get sequential `JRN/26-27/...`.
+- **Financial Year Convention**: Indian April–March FY (`2026-27` / short `26-27`), matching frontend reporting subtitles.
+- **Control Accounts**: Frontend `LedgersPage.jsx` already separates Vendor Ledger (`2001 Sundry Creditors`) and Customer Ledger (`1100 Sundry Debtors`) using `partyId` + control account.
+
+### M2 Differences & Notes for Frontend Integration
+1. **Money Representation in JSON**: Backend M2 returns all money amounts strictly as 2-decimal strings (`"12500.00"`), plus structured balances `{ "amount": "12500.00", "side": "DR" | "CR", "signed": "12500.00" }`. Frontend currently formats `paise` integers (`formatINR(paise)`). When wiring M2 pages (`ChartOfAccountsPage`, `JournalVouchersPage`, `LedgersPage`, `FinancialStatementsPage`), convert string rupees to `paise` cleanly at the service normalizer boundary (`Math.round(Number(str) * 100)` in UI display only).
+2. **Account Identifiers**: Backend uses UUIDs for `accountId` / `groupId` / `partyId` rather than `acc-cash` / `vnd-1`. Lookups from `/api/v1/accounting/accounts` include `code` (`"1001"`, `"1100"`, `"2001"`, `"1500"`+) and `controlType`.
+3. **Granular Accounting Permissions**: Added the 10 M2 permissions (`accounting.accounts.view/manage`, `accounting.journal.view/create/control/reverse`, `accounting.periods.view/manage`, `accounting.openingbalances.post`, `accounting.reports.view`) alongside existing `accounting.view/create/edit`. Wait until frontend RBAC matrix UI adds M2 columns or maps them smoothly.
+4. **No Deletion of Posted Entries**: Use `POST /api/v1/accounting/journal-entries/:id/reverse` with `{ reversalDate, reason }`. Ledger and party statements display both the original entry (`isReversed: true`) and its reversal (`isReversal: true`).

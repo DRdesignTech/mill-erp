@@ -73,6 +73,7 @@ model User {
   attachments         Attachment[]         @relation("UploadedAttachments")
   updatedSettings     AppSetting[]         @relation("UpdatedSettings")
   idempotencyKeys     IdempotencyKey[]
+  postedJournalEntries JournalEntry[]      @relation("PostedJournalEntries")
 
   @@index([roleId], map: "idx_users_role_id")
   @@map("users")
@@ -315,6 +316,7 @@ model Party {
   bankAccounts PartyBankAccount[]
   vehicles     PartyVehicle[]
   importRows   PartyImportRow[]
+  journalLines JournalLine[]
 
   @@index([type, isActive], map: "idx_parties_type_active")
   @@index([mobile], map: "idx_parties_mobile")
@@ -389,6 +391,8 @@ model CompanyBankAccount {
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById        String?   @map("updated_by_id") @db.Uuid
 
+  ledgerAccount Account?
+
   @@map("company_bank_accounts")
 }
 
@@ -429,4 +433,135 @@ model PartyImportRow {
   @@unique([batchId, rowNumber], map: "uq_party_import_rows_batch_row")
   @@index([batchId, status], map: "idx_party_import_rows_batch_status")
   @@map("party_import_rows")
+}
+
+// ==================== M2: ACCOUNTING CORE MODELS ====================
+
+model AccountGroup {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code          String   @unique @db.VarChar(20)
+  name          String   @unique @db.VarChar(120)
+  nature        String   @db.VarChar(20)
+  parentGroupId String?  @map("parent_group_id") @db.Uuid
+  sortOrder     Int      @default(0) @map("sort_order")
+  isSystem      Boolean  @default(true) @map("is_system")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parentGroup AccountGroup?  @relation("AccountGroupHierarchy", fields: [parentGroupId], references: [id], onDelete: Restrict)
+  childGroups AccountGroup[] @relation("AccountGroupHierarchy")
+  accounts    Account[]
+
+  @@index([nature], map: "idx_account_groups_nature")
+  @@map("account_groups")
+}
+
+model Account {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                 String   @unique @db.VarChar(20)
+  name                 String   @db.VarChar(160)
+  groupId              String   @map("group_id") @db.Uuid
+  parentId             String?  @map("parent_id") @db.Uuid
+  controlType          String   @default("NONE") @map("control_type") @db.VarChar(20)
+  isSystem             Boolean  @default(false) @map("is_system")
+  isActive             Boolean  @default(true) @map("is_active")
+  allowManualPosting   Boolean  @default(false) @map("allow_manual_posting")
+  companyBankAccountId String?  @unique @map("company_bank_account_id") @db.Uuid
+  normalSide           String   @map("normal_side") @db.VarChar(10)
+  version              Int      @default(1)
+  createdById          String?  @map("created_by_id") @db.Uuid
+  updatedById          String?  @map("updated_by_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  group                  AccountGroup        @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  parent                 Account?            @relation("AccountHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children               Account[]           @relation("AccountHierarchy")
+  companyBankAccount     CompanyBankAccount? @relation(fields: [companyBankAccountId], references: [id], onDelete: Restrict)
+  journalLines           JournalLine[]
+  openingBalanceSettings AccountingSetting[] @relation("OpeningBalanceAccount")
+  roundOffSettings       AccountingSetting[] @relation("RoundOffAccount")
+
+  @@index([groupId], map: "idx_accounts_group_id")
+  @@index([controlType], map: "idx_accounts_control_type")
+  @@map("accounts")
+}
+
+model FinancialYear {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  label     String   @unique @db.VarChar(16)
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  isClosed  Boolean  @default(false) @map("is_closed")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  journalEntries JournalEntry[]
+
+  @@map("financial_years")
+}
+
+model AccountingSetting {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  singletonKey            String    @unique @default("DEFAULT") @map("singleton_key") @db.VarChar(20)
+  lockDate                DateTime? @map("lock_date") @db.Date
+  openingBalanceAccountId String?   @map("opening_balance_account_id") @db.Uuid
+  roundOffAccountId       String?   @map("round_off_account_id") @db.Uuid
+  openingBalancesPostedAt DateTime? @map("opening_balances_posted_at") @db.Timestamptz(6)
+  updatedById             String?   @map("updated_by_id") @db.Uuid
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                 Int       @default(1)
+
+  openingBalanceAccount Account? @relation("OpeningBalanceAccount", fields: [openingBalanceAccountId], references: [id], onDelete: Restrict)
+  roundOffAccount       Account? @relation("RoundOffAccount", fields: [roundOffAccountId], references: [id], onDelete: Restrict)
+
+  @@map("accounting_settings")
+}
+
+model JournalEntry {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entryNumber     String   @unique @map("entry_number") @db.VarChar(40)
+  entryDate       DateTime @map("entry_date") @db.Date
+  financialYearId String   @map("financial_year_id") @db.Uuid
+  voucherType     String   @map("voucher_type") @db.VarChar(30)
+  sourceType      String?  @map("source_type") @db.VarChar(40)
+  sourceId        String?  @map("source_id") @db.VarChar(80)
+  sourceNumber    String?  @map("source_number") @db.VarChar(40)
+  narration       String
+  postingKey      String   @unique @map("posting_key") @db.VarChar(160)
+  reversesEntryId String?  @unique @map("reverses_entry_id") @db.Uuid
+  postedById      String?  @map("posted_by_id") @db.Uuid
+  postedAt        DateTime @default(now()) @map("posted_at") @db.Timestamptz(6)
+  totalAmount     Decimal  @map("total_amount") @db.Decimal(14, 2)
+
+  financialYear FinancialYear @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
+  reversesEntry JournalEntry? @relation("JournalReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict)
+  reversedBy    JournalEntry? @relation("JournalReversal")
+  postedBy      User?         @relation("PostedJournalEntries", fields: [postedById], references: [id], onDelete: Restrict)
+  lines         JournalLine[]
+
+  @@index([entryDate], map: "idx_journal_entries_entry_date")
+  @@index([sourceType, sourceId], map: "idx_journal_entries_source")
+  @@index([financialYearId], map: "idx_journal_entries_fy_id")
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entryId   String  @map("entry_id") @db.Uuid
+  lineNo    Int     @map("line_no")
+  accountId String  @map("account_id") @db.Uuid
+  partyId   String? @map("party_id") @db.Uuid
+  debit     Decimal @default(0) @db.Decimal(14, 2)
+  credit    Decimal @default(0) @db.Decimal(14, 2)
+  narration String?
+
+  entry   JournalEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  account Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  party   Party?       @relation(fields: [partyId], references: [id], onDelete: Restrict)
+
+  @@unique([entryId, lineNo], map: "uq_journal_lines_entry_line_no")
+  @@index([accountId, entryId, id], map: "idx_journal_lines_account_entry")
+  @@index([partyId, accountId, entryId], map: "idx_journal_lines_party_account_entry")
+  @@map("journal_lines")
 }
