@@ -27,7 +27,7 @@ export default function ReceiptFormPage() {
   const invoices = useSelector((state) => state.salesFinance.invoices);
   const receipts = useSelector((state) => state.salesFinance.receipts);
   const invBalances = useSelector(selectInvoiceBalances);
-  const banks = useSelector((state) => state.admin.companySettings.banks);
+  const banks = useSelector((state) => state.admin?.companySettings?.banks || []);
   const currentUser = useSelector((state) => state.auth.currentUser);
 
   const preCust = searchParams.get('customerId') || '';

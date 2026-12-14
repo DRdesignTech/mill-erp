@@ -3,7 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { LuPlus, LuCircleCheck, LuBan, LuPrinter } from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
 import { savePaymentThunk } from '@/store/slices/salesFinanceSlice';
-import { approvePaymentThunk, cancelPaymentThunk } from '@/store/thunks/appThunks';
+import { approvePaymentThunk, cancelPaymentThunk } from '@/store/thunks/salesFinanceThunks';
 import { TODAY_ISO } from '@/utils/constants';
 import { isNotFutureDate } from '@/utils/validators';
 import { formatINR, formatDate } from '@/utils/formatters';

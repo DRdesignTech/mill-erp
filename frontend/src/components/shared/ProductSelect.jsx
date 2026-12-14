@@ -2,6 +2,8 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { LuSearch, LuChevronDown, LuPlus } from 'react-icons/lu';
 import { productsSelectors, saveProductThunk } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
+import { getAccessToken } from '@/services/apiClient';
 import { pushToast } from '@/store/actions';
 import { PRODUCT_CATEGORIES } from '@/utils/constants';
 import Modal from '@/components/ui/Modal';
@@ -24,6 +26,7 @@ export default function ProductSelect({
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [lookupItems, setLookupItems] = useState([]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [name, setName] = useState('');
   const [category, setCategory] = useState(categories[0]);
@@ -31,18 +34,37 @@ export default function ProductSelect({
   const [saving, setSaving] = useState(false);
   const ref = useRef(null);
 
-  const selected = products.find((p) => p.id === value);
+  useEffect(() => {
+    if (!open || !getAccessToken()) return;
+    masterService
+      .lookupProducts({ q: query.trim() })
+      .then((res) => {
+        if (Array.isArray(res)) setLookupItems(res);
+      })
+      .catch(() => {});
+  }, [open, query]);
+
+  const mergedProducts = useMemo(() => {
+    if (!lookupItems.length) return products;
+    const byId = new Map(products.map((p) => [p.id, p]));
+    lookupItems.forEach((l) => {
+      if (!byId.has(l.id)) byId.set(l.id, l);
+    });
+    return Array.from(byId.values());
+  }, [products, lookupItems]);
+
+  const selected = mergedProducts.find((p) => p.id === value);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
+    if (!q) return mergedProducts;
+    return mergedProducts.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q) ||
         (p.sku && p.sku.toLowerCase().includes(q))
     );
-  }, [products, query]);
+  }, [mergedProducts, query]);
 
   useEffect(() => {
     const onDown = (e) => {

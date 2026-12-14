@@ -2,6 +2,8 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { LuSearch, LuChevronDown, LuPlus } from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors, saveVendorThunk, saveCustomerThunk } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
+import { getAccessToken } from '@/services/apiClient';
 import { pushToast } from '@/store/actions';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
@@ -24,6 +26,7 @@ export default function PartySelect({
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [lookupItems, setLookupItems] = useState([]);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newMobile, setNewMobile] = useState('');
@@ -31,18 +34,38 @@ export default function PartySelect({
   const [saving, setSaving] = useState(false);
   const containerRef = useRef(null);
 
-  const selected = items.find((i) => i.id === value);
+  useEffect(() => {
+    if (!open || !getAccessToken()) return;
+    const apiType = partyType === 'customer' ? 'CUSTOMER' : 'VENDOR';
+    masterService
+      .lookupParties({ type: apiType, q: query.trim() })
+      .then((res) => {
+        if (Array.isArray(res)) setLookupItems(res);
+      })
+      .catch(() => {});
+  }, [open, query, partyType]);
+
+  const mergedItems = useMemo(() => {
+    if (!lookupItems.length) return items;
+    const byId = new Map(items.map((i) => [i.id, i]));
+    lookupItems.forEach((l) => {
+      if (!byId.has(l.id)) byId.set(l.id, l);
+    });
+    return Array.from(byId.values());
+  }, [items, lookupItems]);
+
+  const selected = mergedItems.find((i) => i.id === value);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
+    if (!q) return mergedItems;
+    return mergedItems.filter(
       (i) =>
         i.name.toLowerCase().includes(q) ||
         (i.mobile && i.mobile.includes(q)) ||
         (i.gstin && i.gstin.toLowerCase().includes(q))
     );
-  }, [items, query]);
+  }, [mergedItems, query]);
 
   useEffect(() => {
     const handleOutside = (e) => {

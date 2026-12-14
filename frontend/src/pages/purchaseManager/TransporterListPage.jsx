@@ -1,7 +1,13 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTruck } from 'react-icons/lu';
-import { transportersSelectors, saveTransporterThunk } from '@/store/slices/mastersSlice';
+import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff } from 'react-icons/lu';
+import {
+  transportersSelectors,
+  fetchPartiesThunk,
+  saveTransporterThunk,
+  togglePartyActiveThunk,
+} from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
 import { addActivityLog, pushToast } from '@/store/actions';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
@@ -24,6 +30,33 @@ export default function TransporterListPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', contactPerson: '', mobile: '', gstin: '', address: '', vehicleNumber: '', driverName: '' });
   const [saving, setSaving] = useState(false);
+
+  // Vehicles management modal
+  const [vehiclesModalParty, setVehiclesModalParty] = useState(null);
+  const [vehiclesList, setVehiclesList] = useState([]);
+  const [vehiclesLoading, setVehiclesLoading] = useState(false);
+  const [vehForm, setVehForm] = useState({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
+  const [vehSaving, setVehSaving] = useState(false);
+
+  useEffect(() => {
+    dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
+  }, [dispatch]);
+
+  const loadVehicles = useCallback(async (party) => {
+    if (!party?.id || !/^[0-9a-f-]{36}$/i.test(party.id)) {
+      setVehiclesList(party?.vehicles || []);
+      return;
+    }
+    setVehiclesLoading(true);
+    try {
+      const list = await masterService.listPartyVehicles(party.id);
+      setVehiclesList(Array.isArray(list) ? list : []);
+    } catch {
+      setVehiclesList(party?.vehicles || []);
+    } finally {
+      setVehiclesLoading(false);
+    }
+  }, []);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
@@ -53,15 +86,83 @@ export default function TransporterListPage() {
     if (!form.name.trim()) return;
     setSaving(true);
     try {
-      const vehicles = form.vehicles?.length
-        ? form.vehicles
-        : [{ vehicleNumber: (form.vehicleNumber || 'MH-35-XX-0001').toUpperCase(), type: 'Truck', capacityKg: 15000, driverName: form.driverName || 'Driver', driverMobile: form.mobile }];
-      const saved = await dispatch(saveTransporterThunk({ ...form, vehicles })).unwrap();
+      const saved = await dispatch(saveTransporterThunk(form)).unwrap();
+      if (!form.id && form.vehicleNumber.trim()) {
+        try {
+          await masterService.createPartyVehicle(saved.id, {
+            vehicleNumber: form.vehicleNumber.trim().toUpperCase(),
+            vehicleType: 'Truck',
+            driverName: form.driverName?.trim() || undefined,
+            driverMobile: form.mobile?.trim() || undefined,
+          });
+          dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
+        } catch {
+          // Vehicle can be added via Vehicles modal
+        }
+      }
       dispatch(addActivityLog({ userId: currentUser?.id, userName: currentUser?.name, roleCode: currentUser?.roleCode, module: 'Transporters', action: 'Saved', details: `Saved transporter ${saved.name}` }));
       dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
       setOpen(false);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save transporter.' }));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openVehiclesModal = (party) => {
+    setVehiclesModalParty(party);
+    setVehForm({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
+    loadVehicles(party);
+  };
+
+  const handleSaveVehicle = async (e) => {
+    e.preventDefault();
+    if (!vehiclesModalParty?.id || !vehForm.vehicleNumber.trim()) return;
+    setVehSaving(true);
+    try {
+      const payload = {
+        vehicleNumber: vehForm.vehicleNumber.trim().toUpperCase(),
+        vehicleType: vehForm.vehicleType.trim() || 'Truck',
+        driverName: vehForm.driverName.trim() || undefined,
+        driverMobile: vehForm.driverMobile.trim() || undefined,
+      };
+      if (vehForm.id) {
+        await masterService.updatePartyVehicle(vehiclesModalParty.id, vehForm.id, payload);
+        dispatch(pushToast({ type: 'success', message: 'Vehicle updated.' }));
+      } else {
+        await masterService.createPartyVehicle(vehiclesModalParty.id, payload);
+        dispatch(pushToast({ type: 'success', message: 'Vehicle added.' }));
+      }
+      setVehForm({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
+      await loadVehicles(vehiclesModalParty);
+      dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save vehicle.' }));
+    } finally {
+      setVehSaving(false);
+    }
+  };
+
+  const handleDeactivateVehicle = async (vehicleId) => {
+    if (!vehiclesModalParty?.id) return;
+    try {
+      await masterService.deactivatePartyVehicle(vehiclesModalParty.id, vehicleId);
+      dispatch(pushToast({ type: 'success', message: 'Vehicle deactivated.' }));
+      await loadVehicles(vehiclesModalParty);
+      dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to deactivate vehicle.' }));
+    }
+  };
+
+  const handleToggleStatus = async (r) => {
+    const activate = r.status !== 'Active';
+    try {
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
   };
 
@@ -102,15 +203,34 @@ export default function TransporterListPage() {
       noExport: true,
       render: (r) =>
         can('vendors.edit') ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
-            icon={LuPencil}
-            onClick={() => openModal(r)}
-          >
-            Edit
-          </Button>
+          <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+            <Button
+              size="xs"
+              variant="outline"
+              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              icon={LuTruck}
+              onClick={() => openVehiclesModal(r)}
+            >
+              Vehicles
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              icon={LuPencil}
+              onClick={() => openModal(r)}
+            >
+              Edit
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              icon={r.status === 'Active' ? LuPowerOff : LuPower}
+              title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
+              onClick={() => handleToggleStatus(r)}
+            />
+          </div>
         ) : null,
     }),
   ];
@@ -162,10 +282,109 @@ export default function TransporterListPage() {
           )}
           <Input label="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Save</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(vehiclesModalParty)}
+        onClose={() => setVehiclesModalParty(null)}
+        title={`Manage Vehicles — ${vehiclesModalParty?.name || ''}`}
+        size="md"
+      >
+        <div className="space-y-4">
+          {vehiclesLoading ? (
+            <p className="text-xs text-muted">Loading vehicles...</p>
+          ) : vehiclesList.length === 0 ? (
+            <p className="text-xs text-muted">No vehicles registered yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {vehiclesList.map((v) => (
+                <div key={v.id || v.vehicleNumber} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-alt/40 px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-bold text-main tabular-nums-slashed">{v.vehicleNumber}</span>
+                    <span className="text-muted ml-2">{v.vehicleType || v.type || 'Truck'}</span>
+                    {v.driverName && <span className="text-muted ml-2">• {v.driverName} ({v.driverMobile || '—'})</span>}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Badge status={v.isActive === false ? 'Inactive' : 'Active'} />
+                    {v.id && v.isActive !== false && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          icon={LuPencil}
+                          onClick={() =>
+                            setVehForm({
+                              id: v.id,
+                              vehicleNumber: v.vehicleNumber || '',
+                              vehicleType: v.vehicleType || '12-Wheeler Truck',
+                              driverName: v.driverName || '',
+                              driverMobile: v.driverMobile || '',
+                            })
+                          }
+                        />
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          icon={LuPowerOff}
+                          onClick={() => handleDeactivateVehicle(v.id)}
+                        />
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveVehicle} className="border-t border-border pt-3 space-y-3">
+            <p className="text-xs font-semibold text-main">{vehForm.id ? 'Edit Vehicle' : 'Add New Vehicle'}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Vehicle Number"
+                required
+                value={vehForm.vehicleNumber}
+                onChange={(e) => setVehForm({ ...vehForm, vehicleNumber: e.target.value.toUpperCase() })}
+                placeholder="MH-35-AB-4412"
+              />
+              <Input
+                label="Vehicle Type"
+                value={vehForm.vehicleType}
+                onChange={(e) => setVehForm({ ...vehForm, vehicleType: e.target.value })}
+                placeholder="12-Wheeler Truck"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Driver Name"
+                value={vehForm.driverName}
+                onChange={(e) => setVehForm({ ...vehForm, driverName: e.target.value })}
+              />
+              <Input
+                label="Driver Mobile"
+                value={vehForm.driverMobile}
+                onChange={(e) => setVehForm({ ...vehForm, driverMobile: e.target.value })}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              {vehForm.id && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setVehForm({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' })}
+                >
+                  Cancel Edit
+                </Button>
+              )}
+              <Button type="submit" loading={vehSaving}>
+                {vehForm.id ? 'Update Vehicle' : 'Add Vehicle'}
+              </Button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );

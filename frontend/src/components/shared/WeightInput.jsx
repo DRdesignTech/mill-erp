@@ -13,7 +13,7 @@ export default function WeightInput({
   error,
   showKgPreview = true,
 }) {
-  const bagWeightKg = useSelector((state) => state.admin.companySettings.bagWeightKg || 50);
+  const bagWeightKg = useSelector((state) => state.admin?.companySettings?.bagWeightKg || 50);
   const eqKg = convertToKg(quantity || 0, unit, bagWeightKg);
 
   return (

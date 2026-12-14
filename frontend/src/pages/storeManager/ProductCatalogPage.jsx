@@ -1,7 +1,16 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil } from 'react-icons/lu';
-import { productsSelectors, saveProductThunk, addCategory } from '@/store/slices/mastersSlice';
+import { LuPlus, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import {
+  productsSelectors,
+  fetchProductsThunk,
+  fetchProductCategoriesThunk,
+  createProductCategoryThunk,
+  saveProductThunk,
+  toggleProductActiveThunk,
+} from '@/store/slices/mastersSlice';
+import { usePermission } from '@/hooks/usePermission';
+import Badge from '@/components/ui/Badge';
 import { UNITS, GST_RATES } from '@/utils/constants';
 import { formatINR, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
@@ -17,10 +26,17 @@ import Button from '@/components/ui/Button';
 
 export default function ProductCatalogPage() {
   const dispatch = useDispatch();
+  const { can } = usePermission();
   const products = useSelector(productsSelectors.selectAll);
-  const categories = useSelector((state) => state.masters.categories);
+  const categories = useSelector((state) => state.masters.categories) || [];
+  const categoryItems = useSelector((state) => state.masters.categoryItems) || [];
   const currentUser = useSelector((state) => state.auth.currentUser);
-  const { filters, setFilter, resetFilters } = useTableFilters({ category: 'ALL', pageSize: 8 });
+  const { filters, setFilter, resetFilters } = useTableFilters({ category: 'ALL', status: 'ALL', pageSize: 8 });
+
+  useEffect(() => {
+    dispatch(fetchProductCategoriesThunk());
+    dispatch(fetchProductsThunk());
+  }, [dispatch]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [catName, setCatName] = useState('');
@@ -31,14 +47,15 @@ export default function ProductCatalogPage() {
     const q = filters.q.toLowerCase();
     return products.filter((p) => {
       if (filters.category !== 'ALL' && p.category !== filters.category) return false;
-      if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
+      if (filters.status !== 'ALL' && p.status !== filters.status) return false;
+      if (q && !p.name.toLowerCase().includes(q) && !(p.sku || '').toLowerCase().includes(q)) return false;
       return true;
     });
   }, [products, filters]);
 
   const openModal = (p = null) => {
     if (p) {
-      setForm({ ...p, rateRupees: (p.defaultRatePerQuintalPaise / 100).toFixed(2) });
+      setForm({ ...p, rateRupees: ((p.defaultRatePerQuintalPaise || 0) / 100).toFixed(2) });
     } else {
       setForm({ sku: `PRD-${products.length + 1}`, name: '', category: categories[0], hsn: '100630', defaultUnit: 'Quintal', gstRate: 5, rateRupees: '4500', minStockKg: 2000 });
     }
@@ -50,9 +67,11 @@ export default function ProductCatalogPage() {
     if (!form.name.trim()) return;
     setSaving(true);
     try {
+      const catObj = categoryItems.find((c) => c.name === form.category || c.id === form.categoryId);
       const saved = await dispatch(
         saveProductThunk({
           ...form,
+          categoryId: catObj?.id || form.categoryId,
           defaultRatePerQuintalPaise: toPaise(form.rateRupees),
           minStockKg: Number(form.minStockKg) || 1000,
           gstRate: Number(form.gstRate) || 0,
@@ -61,8 +80,20 @@ export default function ProductCatalogPage() {
       dispatch(addActivityLog({ userId: currentUser?.id, userName: currentUser?.name, roleCode: currentUser?.roleCode, module: 'Products', action: 'Saved', details: `Saved variety ${saved.name}` }));
       dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
       setModalOpen(false);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save product.' }));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (r) => {
+    const activate = r.status !== 'Active';
+    try {
+      await dispatch(toggleProductActiveThunk({ id: r.id, activate })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
   };
 
@@ -74,16 +105,28 @@ export default function ProductCatalogPage() {
     alignCol({ key: 'gstRate', label: 'GST %', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.gstRate}%` }),
     alignCol({ key: 'defaultRatePerQuintalPaise', label: 'Std Rate / Qtl', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => formatINR(r.defaultRatePerQuintalPaise) }),
     alignCol({ key: 'minStockKg', label: 'Min Alert', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${Number(r.minStockKg).toFixed(0)} KG` }),
+    alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'Active'} /> }),
     alignCol({
       key: 'actions',
-      label: 'Edit',
+      label: 'Actions',
       align: 'right',
       noExport: true,
-      render: (r) => (
-        <Button size="xs" variant="ghost" className="!px-1.5 !h-6 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} onClick={() => openModal(r)}>
-          Edit
-        </Button>
-      ),
+      render: (r) =>
+        can('inventory.edit') ? (
+          <div className="inline-flex items-center justify-end gap-1">
+            <Button size="xs" variant="ghost" className="!px-1.5 !h-6 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} onClick={() => openModal(r)}>
+              Edit
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              icon={r.status === 'Inactive' ? LuPower : LuPowerOff}
+              title={r.status === 'Inactive' ? 'Activate' : 'Deactivate'}
+              onClick={() => handleToggleStatus(r)}
+            />
+          </div>
+        ) : null,
     }),
   ];
 
@@ -111,11 +154,17 @@ export default function ProductCatalogPage() {
           <Button
             size="xs"
             variant="outline"
-            onClick={() => {
-              if (!catName.trim()) return;
-              dispatch(addCategory(catName.trim()));
-              setCatName('');
-              dispatch(pushToast({ type: 'success', message: 'Category added.' }));
+            onClick={async () => {
+              const name = catName.trim();
+              if (!name) return;
+              const code = name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAT';
+              try {
+                await dispatch(createProductCategoryThunk({ name, code })).unwrap();
+                setCatName('');
+                dispatch(pushToast({ type: 'success', message: 'Category added.' }));
+              } catch (err) {
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to add category.' }));
+              }
             }}
           >
             Add Category
@@ -128,6 +177,15 @@ export default function ProductCatalogPage() {
           value={filters.category}
           onChange={(e) => setFilter('category', e.target.value)}
           options={[{ value: 'ALL', label: 'All Categories' }, ...categories.map((c) => ({ value: c, label: c }))]}
+        />
+        <Select
+          value={filters.status}
+          onChange={(e) => setFilter('status', e.target.value)}
+          options={[
+            { value: 'ALL', label: 'All Status' },
+            { value: 'Active', label: 'Active' },
+            { value: 'Inactive', label: 'Inactive' },
+          ]}
         />
       </FilterBar>
 

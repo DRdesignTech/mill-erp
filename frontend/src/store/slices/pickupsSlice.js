@@ -4,6 +4,7 @@ import { pickupService } from '@/services/pickupService';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { VOUCHER_PREFIXES } from '@/utils/constants';
 import { resetDemoAction } from '@/store/actions';
+import { markPickupDeliveredThunk } from '@/store/thunks/pickupThunks';
 
 const getInitialState = () => ({
   pickups: SEED_PICKUPS,
@@ -49,6 +50,29 @@ const pickupsSlice = createSlice({
       .addCase(savePickupThunk.rejected, (state, action) => {
         state.loading = false;
         state.error = action.error.message;
+      })
+      .addCase(markPickupDeliveredThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(markPickupDeliveredThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        const { id, status, actualWeightKg, deliveredAt, weighbridgeSlip, remarks } = action.payload;
+        const idx = state.pickups.findIndex((p) => p.id === id);
+        if (idx >= 0) {
+          state.pickups[idx] = {
+            ...state.pickups[idx],
+            status,
+            actualWeightKg,
+            deliveredAt,
+            weighbridgeSlip,
+            remarks,
+          };
+        }
+      })
+      .addCase(markPickupDeliveredThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
       })
       .addCase(resetDemoAction, () => getInitialState());
   },

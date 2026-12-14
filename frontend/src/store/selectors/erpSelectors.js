@@ -31,7 +31,7 @@ const selectExpenses = (state) => state.salesFinance.expenses;
 const selectAccounts = (state) => state.accounting.accounts;
 const selectJournalVouchers = (state) => state.accounting.journalVouchers;
 const selectBankStatements = (state) => state.accounting.bankStatements;
-const selectBagWeight = (state) => state.admin.companySettings.bagWeightKg || 50;
+const selectBagWeight = (state) => state.admin?.companySettings?.bagWeightKg || 50;
 
 export const selectStockData = createSelector(
   [

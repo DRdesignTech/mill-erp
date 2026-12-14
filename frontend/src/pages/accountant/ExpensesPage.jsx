@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { LuPlus, LuCircleCheck, LuPrinter } from 'react-icons/lu';
 import { saveExpenseThunk } from '@/store/slices/salesFinanceSlice';
-import { approveExpenseThunk } from '@/store/thunks/appThunks';
+import { approveExpenseThunk } from '@/store/thunks/salesFinanceThunks';
 import { EXPENSE_CATEGORIES, TODAY_ISO } from '@/utils/constants';
 import { isNotFutureDate } from '@/utils/validators';
 import { formatINR, formatDate } from '@/utils/formatters';

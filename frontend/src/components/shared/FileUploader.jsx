@@ -1,6 +1,8 @@
 import { useState, useRef } from 'react';
-import { LuUpload, LuCamera, LuFileText, LuTrash2, LuCircleAlert, LuCircleCheck } from 'react-icons/lu';
+import { LuUpload, LuCamera, LuFileText, LuTrash2, LuCircleAlert, LuCircleCheck, LuLoader } from 'react-icons/lu';
 import { formatBytes } from '@/utils/formatters';
+import { getAccessToken } from '@/services/apiClient';
+import { fileService } from '@/services/fileService';
 import Button from '@/components/ui/Button';
 
 export default function FileUploader({
@@ -11,11 +13,16 @@ export default function FileUploader({
   multiple = true,
   maxSizeMb = 10,
   allowCamera = false,
+  ownerType = 'general',
+  ownerId = 'unassigned',
+  kind = 'other',
+  uploadToServer = true,
   label = 'Upload Files',
   helperText = 'Accepted formats: JPG, JPEG, PNG, PDF (max 10 MB each)',
 }) {
   const [dragOver, setDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploading, setUploading] = useState(false);
   const inputRef = useRef(null);
   const cameraRef = useRef(null);
 
@@ -36,32 +43,64 @@ export default function FileUploader({
     const incoming = Array.from(fileList || []);
     if (!incoming.length) return;
 
-    const accepted = [];
-    for (const file of incoming) {
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      if (!allowedExtensions.includes(ext)) {
-        setErrorMsg(`Rejected "${file.name}": only ${allowedExtensions.map((e) => '.' + e).join(', ')} files are allowed.`);
-        continue;
-      }
-      if (file.size > maxSizeMb * 1024 * 1024) {
-        setErrorMsg(`Rejected "${file.name}": exceeds ${maxSizeMb} MB size limit.`);
-        continue;
-      }
-      const dataUrl = await readFileAsDataUrl(file);
-      accepted.push({
-        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: file.name,
-        size: file.size,
-        type: file.type || `application/${ext}`,
-        uploadedAt: new Date().toISOString(),
-        dataUrl,
-        progress: 100,
-      });
-    }
+    const shouldUpload = uploadToServer && Boolean(getAccessToken());
+    if (shouldUpload) setUploading(true);
 
-    if (accepted.length) {
-      onChange?.(multiple ? [...files, ...accepted] : [accepted[0]]);
+    const accepted = [];
+    try {
+      for (const file of incoming) {
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        if (!allowedExtensions.includes(ext)) {
+          setErrorMsg(`Rejected "${file.name}": only ${allowedExtensions.map((e) => '.' + e).join(', ')} files are allowed.`);
+          continue;
+        }
+        if (file.size > maxSizeMb * 1024 * 1024) {
+          setErrorMsg(`Rejected "${file.name}": exceeds ${maxSizeMb} MB size limit.`);
+          continue;
+        }
+        const dataUrl = await readFileAsDataUrl(file);
+
+        if (shouldUpload) {
+          try {
+            const uploaded = await fileService.uploadFile({ file, ownerType, ownerId, kind });
+            accepted.push({
+              ...uploaded,
+              dataUrl,
+              progress: 100,
+            });
+          } catch (err) {
+            setErrorMsg(err?.message || `Failed to upload "${file.name}".`);
+          }
+        } else {
+          accepted.push({
+            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            size: file.size,
+            type: file.type || `application/${ext}`,
+            uploadedAt: new Date().toISOString(),
+            dataUrl,
+            progress: 100,
+          });
+        }
+      }
+
+      if (accepted.length) {
+        onChange?.(multiple ? [...files, ...accepted] : [accepted[0]]);
+      }
+    } finally {
+      setUploading(false);
     }
+  };
+
+  const handleRemove = async (fileItem) => {
+    if (fileItem.isServerFile && fileItem.id) {
+      try {
+        await fileService.deleteFile(fileItem.id);
+      } catch {
+        // Ignore if user lacks documents.financial or file already removed; detach from form list
+      }
+    }
+    onChange?.(files.filter((x) => (x.id || x.name) !== (fileItem.id || fileItem.name)));
   };
 
   return (
@@ -89,8 +128,8 @@ export default function FileUploader({
         </p>
         <p className="text-[11px] text-muted mt-0.5">{helperText}</p>
         <div className="mt-3 flex flex-wrap justify-center gap-2">
-          <Button type="button" variant="outline" size="sm" icon={LuUpload} onClick={() => inputRef.current?.click()}>
-            Choose File{multiple ? 's' : ''}
+          <Button type="button" variant="outline" size="sm" icon={uploading ? LuLoader : LuUpload} loading={uploading} onClick={() => inputRef.current?.click()}>
+            {uploading ? 'Uploading...' : `Choose File${multiple ? 's' : ''}`}
           </Button>
           {allowCamera && (
             <Button type="button" variant="outline" size="sm" icon={LuCamera} onClick={() => cameraRef.current?.click()}>
@@ -156,7 +195,7 @@ export default function FileUploader({
               </div>
               <button
                 type="button"
-                onClick={() => onChange?.(files.filter((x) => (x.id || x.name) !== (f.id || f.name)))}
+                onClick={() => handleRemove(f)}
                 aria-label={`Remove ${f.name}`}
                 className="text-muted hover:text-danger p-1 cursor-pointer"
               >

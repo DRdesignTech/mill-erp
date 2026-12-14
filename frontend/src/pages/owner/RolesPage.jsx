@@ -1,56 +1,115 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuSave, LuRotateCcw } from 'react-icons/lu';
-import { ROLES } from '@/utils/constants';
-import { PERMISSION_MODULES, DEFAULT_ROLE_PERMISSIONS } from '@/utils/permissions';
-import { saveRolePermissionsThunk } from '@/store/slices/adminSlice';
-import { addActivityLog, pushToast } from '@/store/actions';
+import { LuSave, LuRefreshCw, LuCircleAlert, LuShieldAlert } from 'react-icons/lu';
+import {
+  fetchRolesAndPermissionsThunk,
+  saveRolePermissionsThunk,
+} from '@/store/slices/adminSlice';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
 
 export default function RolesPage() {
   const dispatch = useDispatch();
-  const rolePermissions = useSelector((state) => state.admin.rolePermissions);
-  const currentUser = useSelector((state) => state.auth.currentUser);
-  const [selectedRole, setSelectedRole] = useState('PM');
-  const [draft, setDraft] = useState(() => ({ ...rolePermissions }));
-  const [saving, setSaving] = useState(false);
+  const roles = useSelector((state) => state.admin.roles) || [];
+  const permissionsList = useSelector((state) => state.admin.permissionsList) || [];
+  const rolesLoading = useSelector((state) => state.admin.rolesLoading);
+  const rolesError = useSelector((state) => state.admin.rolesError);
+  const rolesSaving = useSelector((state) => state.admin.rolesSaving);
 
-  const permsForRole = draft[selectedRole] || [];
+  const [selectedRoleId, setSelectedRoleId] = useState(null);
+  const [draftPerms, setDraftPerms] = useState(null);
+  const [saveError, setSaveError] = useState('');
+  const [pendingGrantPerm, setPendingGrantPerm] = useState(null);
 
-  const togglePerm = (perm) => {
-    if (selectedRole === 'OW') return; // Owner retains full access
-    const exists = permsForRole.includes(perm);
-    const next = exists ? permsForRole.filter((p) => p !== perm) : [...permsForRole, perm];
-    setDraft({ ...draft, [selectedRole]: next });
+  useEffect(() => {
+    dispatch(fetchRolesAndPermissionsThunk());
+  }, [dispatch]);
+
+  const activeRole = useMemo(() => {
+    if (!roles.length) return null;
+    if (selectedRoleId) {
+      const found = roles.find((r) => r.id === selectedRoleId);
+      if (found) return found;
+    }
+    return roles.find((r) => r.code !== 'OW') || roles[0];
+  }, [roles, selectedRoleId]);
+
+  const permsForRole = useMemo(() => {
+    if (Array.isArray(draftPerms)) return draftPerms;
+    return activeRole?.permissions || [];
+  }, [draftPerms, activeRole]);
+
+  const permissionModules = useMemo(() => {
+    const grouped = new Map();
+    permissionsList.forEach((p) => {
+      const mod = p.module || 'general';
+      if (!grouped.has(mod)) {
+        grouped.set(mod, {
+          key: mod,
+          label: mod.charAt(0).toUpperCase() + mod.slice(1),
+          permissions: [],
+        });
+      }
+      grouped.get(mod).permissions.push(p);
+    });
+    return Array.from(grouped.values());
+  }, [permissionsList]);
+
+  const isOwnerRole = activeRole?.code === 'OW';
+
+  const handleSelectRole = (role) => {
+    setSelectedRoleId(role.id);
+    setDraftPerms(null);
+    setSaveError('');
+  };
+
+  const togglePerm = (permObj) => {
+    if (!activeRole || isOwnerRole) return;
+    const current = permsForRole;
+    const exists = current.includes(permObj.key);
+    if (!exists) {
+      setPendingGrantPerm(permObj);
+      return;
+    }
+    setDraftPerms(current.filter((p) => p !== permObj.key));
+    setSaveError('');
+  };
+
+  const handleConfirmGrant = () => {
+    if (!pendingGrantPerm || !activeRole || isOwnerRole) return;
+    const current = permsForRole;
+    if (!current.includes(pendingGrantPerm.key)) {
+      setDraftPerms([...current, pendingGrantPerm.key]);
+    }
+    setSaveError('');
+    setPendingGrantPerm(null);
   };
 
   const handleSave = async () => {
-    setSaving(true);
+    if (!activeRole || isOwnerRole) return;
+    setSaveError('');
     try {
-      await dispatch(saveRolePermissionsThunk({ roleCode: selectedRole, permissions: permsForRole })).unwrap();
+      await dispatch(
+        saveRolePermissionsThunk({
+          roleId: activeRole.id,
+          permissions: permsForRole,
+        }),
+      ).unwrap();
+      setDraftPerms(null);
       dispatch(
-        addActivityLog({
-          userId: currentUser?.id,
-          userName: currentUser?.name,
-          roleCode: currentUser?.roleCode,
-          module: 'Roles',
-          action: 'Updated',
-          details: `Updated permissions for role ${selectedRole} (${permsForRole.length} keys enabled)`,
-        })
+        pushToast({
+          type: 'success',
+          message: `Permissions saved for ${activeRole.name} (${activeRole.code}).`,
+        }),
       );
-      dispatch(pushToast({ type: 'success', message: `Permissions saved for ${selectedRole}. Changes apply immediately.` }));
-    } finally {
-      setSaving(false);
+    } catch (err) {
+      const msg = err?.message || 'Failed to save role permissions.';
+      setSaveError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
     }
-  };
-
-  const handleResetDefaults = async () => {
-    const def = DEFAULT_ROLE_PERMISSIONS[selectedRole] || [];
-    setDraft({ ...draft, [selectedRole]: [...def] });
-    await dispatch(saveRolePermissionsThunk({ roleCode: selectedRole, permissions: def })).unwrap();
-    dispatch(pushToast({ type: 'info', message: `Reset ${selectedRole} permissions to default matrix.` }));
   };
 
   return (
@@ -60,56 +119,155 @@ export default function RolesPage() {
         subtitle="Configure module and action keys per role. Changes take effect immediately across menus, routes, and buttons."
         actions={
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" icon={LuRotateCcw} onClick={handleResetDefaults}>
-              Reset Role Default
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                setDraftPerms(null);
+                setSaveError('');
+                dispatch(fetchRolesAndPermissionsThunk());
+              }}
+              disabled={rolesLoading}
+            >
+              Refresh
             </Button>
-            <Button size="sm" icon={LuSave} loading={saving} onClick={handleSave} disabled={selectedRole === 'OW'}>
+            <Button
+              size="sm"
+              icon={LuSave}
+              loading={rolesSaving}
+              onClick={handleSave}
+              disabled={!activeRole || isOwnerRole || rolesLoading}
+            >
               Save Permissions
             </Button>
           </div>
         }
       />
 
-      <div className="flex flex-wrap gap-2 mb-4">
-        {ROLES.map((r) => (
-          <button
-            key={r.code}
-            type="button"
-            onClick={() => setSelectedRole(r.code)}
-            className={`rounded-lg border px-3 py-2 text-xs font-heading-strict cursor-pointer transition-colors ${
-              selectedRole === r.code
-                ? 'bg-secondary text-secondary-fg border-secondary font-bold'
-                : 'bg-surface text-main border-border hover:bg-surface-alt'
-            }`}
-          >
-            {r.name} ({r.code})
-          </button>
-        ))}
-      </div>
+      {(rolesError || saveError) && (
+        <div
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          role="alert"
+        >
+          <div className="flex items-center gap-2">
+            <LuCircleAlert className="h-4 w-4 shrink-0" />
+            <span>{saveError || rolesError}</span>
+          </div>
+          {rolesError && (
+            <Button size="xs" variant="outline" onClick={() => dispatch(fetchRolesAndPermissionsThunk())}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {PERMISSION_MODULES.map((mod) => (
-          <Card key={mod.key} title={mod.label}>
-            <div className="space-y-2">
-              {mod.permissions.map((perm) => {
-                const checked = permsForRole.includes(perm);
-                return (
-                  <label key={perm} className="flex items-center justify-between gap-2 text-xs cursor-pointer py-1">
-                    <span className="text-main font-mono">{perm}</span>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={selectedRole === 'OW'}
-                      onChange={() => togglePerm(perm)}
-                      className="h-4 w-4 accent-truffle cursor-pointer"
-                    />
-                  </label>
-                );
-              })}
+      {rolesLoading && !roles.length ? (
+        <div className="rounded-xl border border-border bg-surface p-6 text-center text-xs text-muted">
+          Loading roles and permissions...
+        </div>
+      ) : !roles.length ? (
+        <div className="rounded-xl border border-border bg-surface p-6 text-center text-xs text-muted">
+          No roles found.
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2 mb-4">
+            {roles.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => handleSelectRole(r)}
+                className={`rounded-lg border px-3 py-2 text-xs font-heading-strict cursor-pointer transition-colors ${
+                  activeRole?.id === r.id
+                    ? 'bg-secondary text-secondary-fg border-secondary font-bold'
+                    : 'bg-surface text-main border-border hover:bg-surface-alt'
+                }`}
+              >
+                {r.name} ({r.code})
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {permissionModules.map((mod) => (
+              <Card key={mod.key} title={mod.label}>
+                <div className="space-y-2">
+                  {mod.permissions.map((perm) => {
+                    const checked = permsForRole.includes(perm.key);
+                    return (
+                      <label key={perm.id || perm.key} className="flex items-center justify-between gap-2 text-xs cursor-pointer py-1">
+                        <span className="text-main font-mono">{perm.key}</span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={isOwnerRole}
+                          onChange={() => togglePerm(perm)}
+                          className="h-4 w-4 accent-truffle cursor-pointer"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </Card>
+            ))}
+          </div>
+        </>
+      )}
+
+      <Modal
+        open={Boolean(pendingGrantPerm)}
+        onClose={() => setPendingGrantPerm(null)}
+        title="Confirm Permission Allocation"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-full bg-warning-soft text-warning border border-warning/30 flex items-center justify-center shrink-0">
+              <LuShieldAlert className="h-5 w-5" />
             </div>
-          </Card>
-        ))}
-      </div>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-main">
+                Grant new access to {activeRole?.name}
+              </p>
+              <p className="text-xs text-muted leading-relaxed">
+                <strong>{activeRole?.name} ({activeRole?.code})</strong> does not currently have this permission. You are allocating it from your administrator account.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-surface-alt/70 p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted">Target Role</span>
+              <span className="font-semibold text-main">
+                {activeRole?.name} ({activeRole?.code})
+              </span>
+            </div>
+            {pendingGrantPerm?.module && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">Module</span>
+                <span className="capitalize font-medium text-main">{pendingGrantPerm.module}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted">Permission</span>
+              <code className="font-mono font-semibold text-main bg-surface px-2 py-0.5 rounded-md border border-border">
+                {pendingGrantPerm?.key}
+              </code>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-muted">
+            After confirming, click <strong>Save Permissions</strong> to apply your changes.
+          </p>
+
+          <div className="flex justify-end pt-1">
+            <Button type="button" onClick={handleConfirmGrant}>
+              Confirm Allocation
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

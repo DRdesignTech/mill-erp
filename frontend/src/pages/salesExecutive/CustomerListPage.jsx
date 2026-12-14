@@ -1,32 +1,53 @@
-import { useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useMemo, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil } from 'react-icons/lu';
-import { customersSelectors } from '@/store/slices/mastersSlice';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { customersSelectors, fetchPartiesThunk, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { selectCustomerBalances } from '@/store/selectors/erpSelectors';
 import { formatINR } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
 import { useTableFilters } from '@/hooks/useTableFilters';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
+import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 
 export default function CustomerListPage() {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
   const customers = useSelector(customersSelectors.selectAll);
   const balances = useSelector(selectCustomerBalances);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+
+  useEffect(() => {
+    dispatch(fetchPartiesThunk({ type: 'CUSTOMER' }));
+  }, [dispatch]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
     return customers
       .map((c) => ({ ...c, outstandingPaise: balances[c.id]?.balancePaise || 0 }))
-      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.mobile.includes(q) || (c.gstin || '').toLowerCase().includes(q));
-  }, [customers, balances, filters.q]);
+      .filter((c) => {
+        if (filters.status !== 'ALL' && c.status !== filters.status) return false;
+        if (q && !c.name.toLowerCase().includes(q) && !(c.mobile || '').includes(q) && !(c.gstin || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+  }, [customers, balances, filters]);
+
+  const handleToggleStatus = async (r) => {
+    const activate = r.status !== 'Active';
+    try {
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
+    }
+  };
 
   const custCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
@@ -94,15 +115,26 @@ export default function CustomerListPage() {
             onClick={() => navigate(`/customers/${r.id}`)}
           />
           {can('customers.edit') && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={LuPencil}
-              aria-label="Edit customer"
-              title="Edit"
-              onClick={() => navigate(`/customers/${r.id}/edit`)}
-            />
+            <>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={LuPencil}
+                aria-label="Edit customer"
+                title="Edit"
+                onClick={() => navigate(`/customers/${r.id}/edit`)}
+              />
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={r.status === 'Active' ? LuPowerOff : LuPower}
+                aria-label={r.status === 'Active' ? 'Deactivate customer' : 'Activate customer'}
+                title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
+                onClick={() => handleToggleStatus(r)}
+              />
+            </>
           )}
         </div>
       ),
@@ -130,7 +162,17 @@ export default function CustomerListPage() {
         }
       />
 
-      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search customer, mobile, GSTIN..." onReset={resetFilters} />
+      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search customer, mobile, GSTIN..." onReset={resetFilters}>
+        <Select
+          value={filters.status}
+          onChange={(e) => setFilter('status', e.target.value)}
+          options={[
+            { value: 'ALL', label: 'All Status' },
+            { value: 'Active', label: 'Active' },
+            { value: 'Inactive', label: 'Inactive' },
+          ]}
+        />
+      </FilterBar>
 
       <DataTable
         columns={columns}

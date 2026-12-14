@@ -1,9 +1,16 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuBuilding2 } from 'react-icons/lu';
-import { warehousesSelectors, saveWarehouseThunk } from '@/store/slices/mastersSlice';
+import { LuPlus, LuPencil, LuBuilding2, LuStar, LuPower, LuPowerOff } from 'react-icons/lu';
+import {
+  warehousesSelectors,
+  fetchWarehousesThunk,
+  saveWarehouseThunk,
+  makeWarehouseDefaultThunk,
+  toggleWarehouseActiveThunk,
+} from '@/store/slices/mastersSlice';
 import { selectStockData } from '@/store/selectors/erpSelectors';
 import { pushToast } from '@/store/actions';
+import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Modal from '@/components/ui/Modal';
@@ -13,11 +20,16 @@ import Badge from '@/components/ui/Badge';
 
 export default function WarehousesPage() {
   const dispatch = useDispatch();
+  const { can } = usePermission();
   const warehouses = useSelector(warehousesSelectors.selectAll);
   const stockData = useSelector(selectStockData);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ code: '', name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    dispatch(fetchWarehousesThunk());
+  }, [dispatch]);
 
   const getWarehouseStockKg = (whId) =>
     Object.values(stockData.byProductWarehouse)
@@ -32,8 +44,29 @@ export default function WarehousesPage() {
       const saved = await dispatch(saveWarehouseThunk({ ...form, capacityKg: Number(form.capacityKg) || 100000 })).unwrap();
       dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
       setOpen(false);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save godown.' }));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleMakeDefault = async (wh) => {
+    try {
+      await dispatch(makeWarehouseDefaultThunk(wh.id)).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${wh.name} set as default godown.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
+    }
+  };
+
+  const handleToggleStatus = async (wh) => {
+    const activate = wh.status !== 'Active';
+    try {
+      await dispatch(toggleWarehouseActiveThunk({ id: wh.id, activate })).unwrap();
+      dispatch(pushToast({ type: 'success', message: `${wh.name} ${activate ? 'activated' : 'deactivated'}.` }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
     }
   };
 
@@ -65,7 +98,12 @@ export default function WarehousesPage() {
               key={wh.id}
               title={wh.name}
               subtitle={`${wh.code} • ${wh.location}`}
-              action={<Badge status={wh.status} />}
+              action={
+                <div className="flex items-center gap-1">
+                  {wh.isDefault && <Badge status="Approved" label="Default" />}
+                  <Badge status={wh.status} />
+                </div>
+              }
             >
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between">
@@ -85,17 +123,34 @@ export default function WarehousesPage() {
                     <div className="h-full bg-secondary" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon={LuPencil}
-                  onClick={() => {
-                    setForm({ ...wh });
-                    setOpen(true);
-                  }}
-                >
-                  Edit Godown
-                </Button>
+                {can('inventory.edit') && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      icon={LuPencil}
+                      onClick={() => {
+                        setForm({ ...wh });
+                        setOpen(true);
+                      }}
+                    >
+                      Edit Godown
+                    </Button>
+                    {!wh.isDefault && wh.status === 'Active' && (
+                      <Button size="xs" variant="ghost" icon={LuStar} onClick={() => handleMakeDefault(wh)}>
+                        Make Default
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={wh.status === 'Active' ? LuPowerOff : LuPower}
+                      onClick={() => handleToggleStatus(wh)}
+                    >
+                      {wh.status === 'Active' ? 'Deactivate' : 'Activate'}
+                    </Button>
+                  </div>
+                )}
               </div>
             </Card>
           );

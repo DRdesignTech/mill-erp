@@ -1,28 +1,49 @@
-import { LuEye, LuDownload, LuFileText } from 'react-icons/lu';
+import { useState } from 'react';
+import { LuEye, LuDownload, LuFileText, LuTrash2 } from 'react-icons/lu';
 import Button from '@/components/ui/Button';
 import { formatBytes } from '@/utils/formatters';
 import { openDocumentInNewTab } from '@/utils/documentViewer';
+import { fileService } from '@/services/fileService';
 
-export default function AttachmentViewer({ attachments = [], emptyText = 'No attachments uploaded.' }) {
+export default function AttachmentViewer({ attachments = [], emptyText = 'No attachments uploaded.', onDelete }) {
+  const [busyId, setBusyId] = useState(null);
+
   if (!attachments.length) {
     return <p className="text-xs text-muted italic">{emptyText}</p>;
   }
 
-  const handleDownload = (item) => {
-    if (!item.dataUrl) return;
+  const resolveUrl = async (item) => {
+    if (item.dataUrl) return item.dataUrl;
+    if (item.isServerFile && item.id) {
+      setBusyId(item.id);
+      try {
+        const res = await fileService.getFileSignedUrl(item.id);
+        return res.absoluteUrl;
+      } finally {
+        setBusyId(null);
+      }
+    }
+    return null;
+  };
+
+  const handleDownload = async (item) => {
+    const url = await resolveUrl(item);
+    if (!url) return;
     const link = document.createElement('a');
-    link.href = item.dataUrl;
-    link.download = item.name || 'attachment';
+    link.href = url;
+    link.download = item.name || item.originalName || 'attachment';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  const handleOpenInTab = (att) => {
+  const handleOpenInTab = async (att) => {
+    const url = await resolveUrl(att);
+    if (!url) return;
     openDocumentInNewTab({
-      dataUrl: att.dataUrl,
-      fileName: att.name,
-      size: att.size,
+      dataUrl: url,
+      fileName: att.name || att.originalName,
+      size: att.size ?? att.sizeBytes,
       sessionOnly: att.sessionOnly,
     });
   };
@@ -35,7 +56,11 @@ export default function AttachmentViewer({ attachments = [], emptyText = 'No att
   return (
     <div className={gridClass}>
       {attachments.map((att, idx) => {
-        const isImg = att.dataUrl && (String(att.type || '').startsWith('image/') || att.name?.match(/\.(png|jpe?g|svg)$/i));
+        const name = att.name || att.originalName || 'attachment';
+        const size = att.size ?? att.sizeBytes ?? 0;
+        const mime = att.type || att.mimeType || '';
+        const isImg = att.dataUrl && (String(mime).startsWith('image/') || name.match(/\.(png|jpe?g|svg)$/i));
+        const hasSource = Boolean(att.dataUrl || (att.isServerFile && att.id));
         return (
           <div key={att.id || idx} className="rounded-lg border border-border bg-surface p-2.5 flex flex-col gap-2.5 min-w-0">
             <div
@@ -44,25 +69,28 @@ export default function AttachmentViewer({ attachments = [], emptyText = 'No att
               className="h-32 rounded-md border border-border/60 bg-surface-alt/50 flex items-center justify-center overflow-hidden cursor-pointer hover:bg-surface-alt/80 transition-colors"
             >
               {isImg ? (
-                <img src={att.dataUrl} alt={att.name} className="h-full w-full object-contain" />
+                <img src={att.dataUrl} alt={name} className="h-full w-full object-contain" />
               ) : (
                 <div className="text-center px-3 py-2 min-w-0 w-full">
                   <LuFileText className="h-8 w-8 text-muted mx-auto mb-1.5" />
-                  <span className="text-[11px] font-medium text-muted block truncate">{att.name}</span>
+                  <span className="text-[11px] font-medium text-muted block truncate">{name}</span>
                 </div>
               )}
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-main truncate" title={att.name}>{att.name}</p>
-                <p className="text-[10px] text-muted whitespace-nowrap">{formatBytes(att.size)}</p>
+                <p className="text-xs font-medium text-main truncate" title={name}>{name}</p>
+                <p className="text-[10px] text-muted whitespace-nowrap">{formatBytes(size)}</p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <Button size="xs" variant="outline" icon={LuEye} onClick={() => handleOpenInTab(att)}>
+                <Button size="xs" variant="outline" icon={LuEye} loading={busyId === att.id} onClick={() => handleOpenInTab(att)}>
                   View
                 </Button>
-                {att.dataUrl && (
+                {hasSource && (
                   <Button size="xs" variant="ghost" icon={LuDownload} onClick={() => handleDownload(att)} aria-label="Download" />
+                )}
+                {onDelete && att.isServerFile && att.id && (
+                  <Button size="xs" variant="ghost" icon={LuTrash2} onClick={() => onDelete(att)} aria-label="Delete" />
                 )}
               </div>
             </div>

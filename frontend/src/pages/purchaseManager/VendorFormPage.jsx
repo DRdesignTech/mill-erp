@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate, useParams } from 'react-router';
-import { LuSave, LuArrowLeft } from 'react-icons/lu';
-import { vendorsSelectors, saveVendorThunk } from '@/store/slices/mastersSlice';
+import { LuSave, LuArrowLeft, LuCircleAlert } from 'react-icons/lu';
+import { vendorsSelectors, saveVendorThunk, fetchVendorTypesThunk } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
 import { addActivityLog, pushToast } from '@/store/actions';
 import { VENDOR_TYPES, PAYMENT_TERMS } from '@/utils/constants';
 import { isValidGSTIN, isValidPAN, isValidMobile, isValidIFSC } from '@/utils/validators';
@@ -20,8 +21,13 @@ export default function VendorFormPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const existing = useSelector((state) => (id ? vendorsSelectors.selectById(state, id) : null));
+  const vendorTypes = useSelector((state) => state.masters.vendorTypes) || [];
   const count = useSelector(vendorsSelectors.selectTotal);
   const currentUser = useSelector((state) => state.auth.currentUser);
+
+  useEffect(() => {
+    dispatch(fetchVendorTypesThunk());
+  }, [dispatch]);
 
   const [form, setForm] = useState(() =>
     isEdit && existing
@@ -39,12 +45,15 @@ export default function VendorFormPage() {
           bankAccount: '',
           ifsc: '',
           vendorType: VENDOR_TYPES[0],
+          vendorTypeId: '',
           openingBalancePaise: 0,
           paymentTerms: '15 Days',
           status: 'Active',
         }
   );
   const [errors, setErrors] = useState({});
+  const [apiError, setApiError] = useState('');
+  const [duplicateMatch, setDuplicateMatch] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -54,6 +63,65 @@ export default function VendorFormPage() {
     setDirty(true);
     setForm((prev) => ({ ...prev, [k]: v }));
     if (errors[k]) setErrors((prev) => ({ ...prev, [k]: '' }));
+  };
+
+  const submitVendor = async (allowDuplicate = false) => {
+    setSaving(true);
+    setApiError('');
+    setDuplicateMatch(null);
+    try {
+      const matchedType = vendorTypes.find((t) => t.name === form.vendorType || t.id === form.vendorTypeId);
+      const payload = {
+        ...form,
+        vendorTypeId: matchedType?.id || form.vendorTypeId || undefined,
+        gstin: form.gstin ? form.gstin.toUpperCase() : '',
+        pan: form.pan ? form.pan.toUpperCase() : '',
+        ifsc: form.ifsc ? form.ifsc.toUpperCase() : '',
+        stateCode: form.gstin ? form.gstin.slice(0, 2) : '27',
+        allowDuplicate,
+      };
+      const saved = await dispatch(saveVendorThunk(payload)).unwrap();
+
+      if (!isEdit && form.bankName && form.bankAccount && form.ifsc) {
+        try {
+          await masterService.createPartyBankAccount(saved.id, {
+            accountHolder: form.name.trim(),
+            bankName: form.bankName.trim(),
+            accountNumber: form.bankAccount.trim(),
+            ifsc: form.ifsc.trim().toUpperCase(),
+            isPrimary: true,
+          });
+        } catch {
+          // Party created; bank account can be added from detail page if needed
+        }
+      }
+
+      dispatch(
+        addActivityLog({
+          userId: currentUser?.id,
+          userName: currentUser?.name,
+          roleCode: currentUser?.roleCode,
+          module: 'Vendors',
+          action: isEdit ? 'Updated' : 'Created',
+          details: `${isEdit ? 'Updated' : 'Created'} vendor ${saved.name}`,
+        })
+      );
+      setDirty(false);
+      dispatch(pushToast({ type: 'success', message: `Vendor ${saved.name} saved.` }));
+      navigate(`/vendors/${saved.id}`);
+    } catch (err) {
+      if (err?.code === 'DUPLICATE_SUSPECTED' && err?.details?.existingParty) {
+        setDuplicateMatch(err.details.existingParty);
+      }
+      const fieldErrs = {};
+      (err?.fields || []).forEach((f) => {
+        fieldErrs[f.field] = f.message;
+      });
+      if (Object.keys(fieldErrs).length) setErrors((prev) => ({ ...prev, ...fieldErrs }));
+      setApiError(err?.message || 'Failed to save vendor.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -68,33 +136,7 @@ export default function VendorFormPage() {
       setErrors(errs);
       return;
     }
-
-    setSaving(true);
-    try {
-      const payload = {
-        ...form,
-        gstin: form.gstin.toUpperCase(),
-        pan: form.pan.toUpperCase(),
-        ifsc: form.ifsc.toUpperCase(),
-        stateCode: form.gstin ? form.gstin.slice(0, 2) : '27',
-      };
-      const saved = await dispatch(saveVendorThunk(payload)).unwrap();
-      dispatch(
-        addActivityLog({
-          userId: currentUser?.id,
-          userName: currentUser?.name,
-          roleCode: currentUser?.roleCode,
-          module: 'Vendors',
-          action: isEdit ? 'Updated' : 'Created',
-          details: `${isEdit ? 'Updated' : 'Created'} vendor ${saved.name}`,
-        })
-      );
-      setDirty(false);
-      dispatch(pushToast({ type: 'success', message: `Vendor ${saved.name} saved.` }));
-      navigate(`/vendors/${saved.id}`);
-    } finally {
-      setSaving(false);
-    }
+    await submitVendor(false);
   };
 
   return (
@@ -113,12 +155,35 @@ export default function VendorFormPage() {
         }
       />
 
+      {apiError && (
+        <div className="mb-4 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <LuCircleAlert className="h-4 w-4 shrink-0" />
+            <span>
+              {apiError}
+              {duplicateMatch && ` (Existing: ${duplicateMatch.code} — ${duplicateMatch.name}, ${duplicateMatch.mobile})`}
+            </span>
+          </div>
+          {duplicateMatch && (
+            <Button type="button" size="xs" variant="outline" onClick={() => submitVendor(true)} loading={saving}>
+              Create Anyway
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card title="Basic & Tax Details">
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Vendor Code" value={form.code} onChange={(e) => setField('code', e.target.value)} />
-              <Select label="Vendor Type" required options={VENDOR_TYPES} value={form.vendorType} onChange={(e) => setField('vendorType', e.target.value)} />
+              <Input label="Vendor Code" value={form.code} disabled />
+              <Select
+                label="Vendor Type"
+                required
+                options={vendorTypes.length ? vendorTypes.map((t) => t.name) : VENDOR_TYPES}
+                value={form.vendorType}
+                onChange={(e) => setField('vendorType', e.target.value)}
+              />
             </div>
             <Input label="Vendor / Supplier Name" required value={form.name} onChange={(e) => setField('name', e.target.value)} error={errors.name} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

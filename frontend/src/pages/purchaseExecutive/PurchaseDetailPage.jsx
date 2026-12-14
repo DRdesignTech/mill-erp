@@ -3,7 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
 import { LuArrowLeft, LuCircleCheck, LuCircleX, LuBan, LuTruck, LuPencil } from 'react-icons/lu';
 import { vendorsSelectors } from '@/store/slices/mastersSlice';
-import { approvePurchaseThunk, rejectPurchaseThunk, cancelPurchaseThunk } from '@/store/thunks/appThunks';
+import { approvePurchaseThunk, rejectPurchaseThunk, cancelPurchaseThunk } from '@/store/thunks/purchaseThunks';
 import { buildPurchaseJournal } from '@/utils/accounting';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';

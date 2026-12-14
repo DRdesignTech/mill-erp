@@ -1,12 +1,28 @@
-import { createSlice, createAsyncThunk, createEntityAdapter } from '@reduxjs/toolkit';
+import { createSlice, createEntityAdapter } from '@reduxjs/toolkit';
 import { SEED_VENDORS } from '@/dummyData/vendors';
 import { SEED_CUSTOMERS } from '@/dummyData/customers';
 import { SEED_TRANSPORTERS } from '@/dummyData/transporters';
 import { SEED_PRODUCTS } from '@/dummyData/products';
 import { SEED_WAREHOUSES } from '@/dummyData/warehouses';
 import { PRODUCT_CATEGORIES } from '@/utils/constants';
-import { masterService } from '@/services/masterService';
 import { resetDemoAction } from '@/store/actions';
+import {
+  fetchPartiesThunk,
+  saveVendorThunk,
+  saveCustomerThunk,
+  saveTransporterThunk,
+  togglePartyActiveThunk,
+  fetchVendorTypesThunk,
+  fetchProductCategoriesThunk,
+  createProductCategoryThunk,
+  fetchProductsThunk,
+  saveProductThunk,
+  toggleProductActiveThunk,
+  fetchWarehousesThunk,
+  saveWarehouseThunk,
+  makeWarehouseDefaultThunk,
+  toggleWarehouseActiveThunk,
+} from '@/store/thunks/masterThunks';
 
 export const vendorsAdapter = createEntityAdapter();
 export const customersAdapter = createEntityAdapter();
@@ -21,17 +37,22 @@ const getInitialState = () => ({
   products: productsAdapter.setAll(productsAdapter.getInitialState(), SEED_PRODUCTS),
   warehouses: warehousesAdapter.setAll(warehousesAdapter.getInitialState(), SEED_WAREHOUSES),
   categories: [...PRODUCT_CATEGORIES],
+  categoryItems: [],
+  vendorTypes: [],
   loading: false,
   error: null,
 });
 
-export const saveVendorThunk = createAsyncThunk('masters/saveVendor', async (v) => masterService.saveVendor(v));
-export const importVendorsThunk = createAsyncThunk('masters/importVendors', async (list) => masterService.importVendors(list));
-export const saveCustomerThunk = createAsyncThunk('masters/saveCustomer', async (c) => masterService.saveCustomer(c));
-export const importCustomersThunk = createAsyncThunk('masters/importCustomers', async (list) => masterService.importCustomers(list));
-export const saveTransporterThunk = createAsyncThunk('masters/saveTransporter', async (t) => masterService.saveTransporter(t));
-export const saveProductThunk = createAsyncThunk('masters/saveProduct', async (p) => masterService.saveProduct(p));
-export const saveWarehouseThunk = createAsyncThunk('masters/saveWarehouse', async (w) => masterService.saveWarehouse(w));
+function upsertPartyByType(state, party) {
+  if (!party) return;
+  if (party.type === 'CUSTOMER') {
+    customersAdapter.upsertOne(state.customers, party);
+  } else if (party.type === 'TRANSPORTER') {
+    transportersAdapter.upsertOne(state.transporters, party);
+  } else {
+    vendorsAdapter.upsertOne(state.vendors, party);
+  }
+}
 
 const mastersSlice = createSlice({
   name: 'masters',
@@ -46,35 +67,118 @@ const mastersSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(fetchPartiesThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchPartiesThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        const { type, items } = action.payload;
+        if (type === 'VENDOR') {
+          vendorsAdapter.setAll(state.vendors, items);
+        } else if (type === 'CUSTOMER') {
+          customersAdapter.setAll(state.customers, items);
+        } else if (type === 'TRANSPORTER') {
+          transportersAdapter.setAll(state.transporters, items);
+        }
+      })
+      .addCase(fetchPartiesThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
       .addCase(saveVendorThunk.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
       .addCase(saveVendorThunk.fulfilled, (state, action) => {
         state.loading = false;
         vendorsAdapter.upsertOne(state.vendors, action.payload);
       })
-      .addCase(importVendorsThunk.fulfilled, (state, action) => {
+      .addCase(saveVendorThunk.rejected, (state, action) => {
         state.loading = false;
-        vendorsAdapter.upsertMany(state.vendors, action.payload);
+        state.error = action.payload?.message || action.error?.message;
       })
       .addCase(saveCustomerThunk.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
       .addCase(saveCustomerThunk.fulfilled, (state, action) => {
         state.loading = false;
         customersAdapter.upsertOne(state.customers, action.payload);
       })
-      .addCase(importCustomersThunk.fulfilled, (state, action) => {
+      .addCase(saveCustomerThunk.rejected, (state, action) => {
         state.loading = false;
-        customersAdapter.upsertMany(state.customers, action.payload);
+        state.error = action.payload?.message || action.error?.message;
       })
       .addCase(saveTransporterThunk.fulfilled, (state, action) => {
         transportersAdapter.upsertOne(state.transporters, action.payload);
       })
+      .addCase(togglePartyActiveThunk.fulfilled, (state, action) => {
+        upsertPartyByType(state, action.payload);
+      })
+      .addCase(fetchVendorTypesThunk.fulfilled, (state, action) => {
+        state.vendorTypes = Array.isArray(action.payload) ? action.payload : [];
+      })
+      .addCase(fetchProductCategoriesThunk.fulfilled, (state, action) => {
+        const items = Array.isArray(action.payload) ? action.payload : [];
+        state.categoryItems = items;
+        if (items.length) {
+          state.categories = items.map((c) => c.name);
+        }
+      })
+      .addCase(createProductCategoryThunk.fulfilled, (state, action) => {
+        const created = action.payload;
+        if (created) {
+          state.categoryItems.push(created);
+          if (created.name && !state.categories.includes(created.name)) {
+            state.categories.push(created.name);
+          }
+        }
+      })
+      .addCase(fetchProductsThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchProductsThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        productsAdapter.setAll(state.products, action.payload);
+      })
+      .addCase(fetchProductsThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
       .addCase(saveProductThunk.fulfilled, (state, action) => {
         productsAdapter.upsertOne(state.products, action.payload);
       })
+      .addCase(toggleProductActiveThunk.fulfilled, (state, action) => {
+        productsAdapter.upsertOne(state.products, action.payload);
+      })
+      .addCase(fetchWarehousesThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchWarehousesThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        warehousesAdapter.setAll(state.warehouses, action.payload);
+      })
+      .addCase(fetchWarehousesThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
       .addCase(saveWarehouseThunk.fulfilled, (state, action) => {
+        warehousesAdapter.upsertOne(state.warehouses, action.payload);
+      })
+      .addCase(makeWarehouseDefaultThunk.fulfilled, (state, action) => {
+        const updated = action.payload;
+        if (updated) {
+          const all = warehousesAdapter.getSelectors().selectAll(state.warehouses).map((w) => ({
+            ...w,
+            isDefault: w.id === updated.id,
+          }));
+          warehousesAdapter.setAll(state.warehouses, all);
+        }
+      })
+      .addCase(toggleWarehouseActiveThunk.fulfilled, (state, action) => {
         warehousesAdapter.upsertOne(state.warehouses, action.payload);
       })
       .addCase(resetDemoAction, () => getInitialState());
@@ -82,6 +186,24 @@ const mastersSlice = createSlice({
 });
 
 export const { addCategory } = mastersSlice.actions;
+
+export {
+  fetchPartiesThunk,
+  saveVendorThunk,
+  saveCustomerThunk,
+  saveTransporterThunk,
+  togglePartyActiveThunk,
+  fetchVendorTypesThunk,
+  fetchProductCategoriesThunk,
+  createProductCategoryThunk,
+  fetchProductsThunk,
+  saveProductThunk,
+  toggleProductActiveThunk,
+  fetchWarehousesThunk,
+  saveWarehouseThunk,
+  makeWarehouseDefaultThunk,
+  toggleWarehouseActiveThunk,
+};
 
 export const vendorsSelectors = vendorsAdapter.getSelectors((state) => state.masters.vendors);
 export const customersSelectors = customersAdapter.getSelectors((state) => state.masters.customers);
