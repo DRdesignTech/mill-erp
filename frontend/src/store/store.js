@@ -64,6 +64,14 @@ function loadPersistedState() {
       parsed.masters.vendorTypes = Array.isArray(parsed.masters.vendorTypes) ? parsed.masters.vendorTypes : [];
       parsed.masters.categoryItems = Array.isArray(parsed.masters.categoryItems) ? parsed.masters.categoryItems : [];
     }
+    if (parsed.accounting) {
+      parsed.accounting.accountGroups = Array.isArray(parsed.accounting.accountGroups) ? parsed.accounting.accountGroups : [];
+      parsed.accounting.ledgerAccounts = Array.isArray(parsed.accounting.ledgerAccounts) ? parsed.accounting.ledgerAccounts : [];
+      parsed.accounting.financialYears = Array.isArray(parsed.accounting.financialYears) ? parsed.accounting.financialYears : [];
+      parsed.accounting.journalEntries = Array.isArray(parsed.accounting.journalEntries) ? parsed.accounting.journalEntries : [];
+      parsed.accounting.journalMeta = parsed.accounting.journalMeta || { page: 1, pageSize: 25, total: 0 };
+      parsed.accounting.ledgerReportMeta = parsed.accounting.ledgerReportMeta || { page: 1, pageSize: 50, total: 0 };
+    }
     // Restore active login session only from sessionStorage
     parsed.auth = {
       currentUser: sessionAuth?.currentUser || null,
