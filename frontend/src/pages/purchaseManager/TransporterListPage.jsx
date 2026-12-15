@@ -156,11 +156,20 @@ export default function TransporterListPage() {
     }
   };
 
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [deactivating, setDeactivating] = useState(false);
+
   const handleToggleStatus = async (r) => {
-    const activate = r.status !== 'Active';
+    if (r.status === 'Active') {
+      setDeactivateReason('');
+      setDeactivateTarget(r);
+      return;
+    }
     try {
-      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
-      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate: true })).unwrap();
+      try { localStorage.removeItem(`transporter_deactivate_reason_${r.id}`); } catch {}
+      dispatch(pushToast({ type: 'success', message: `${r.name} activated.` }));
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
@@ -207,18 +216,26 @@ export default function TransporterListPage() {
             <Button
               size="xs"
               variant="outline"
-              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              className={`!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
               icon={LuTruck}
-              onClick={() => openVehiclesModal(r)}
+              title={r.status !== 'Active' ? 'Activate transporter to manage vehicles' : 'Vehicles'}
+              onClick={() => {
+                if (r.status !== 'Active') return;
+                openVehiclesModal(r);
+              }}
             >
               Vehicles
             </Button>
             <Button
               size="xs"
               variant="ghost"
-              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              className={`!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
               icon={LuPencil}
-              onClick={() => openModal(r)}
+              title={r.status !== 'Active' ? 'Activate transporter to edit' : 'Edit'}
+              onClick={() => {
+                if (r.status !== 'Active') return;
+                openModal(r);
+              }}
             >
               Edit
             </Button>
@@ -226,10 +243,17 @@ export default function TransporterListPage() {
               size="xs"
               variant="ghost"
               className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={r.status === 'Active' ? LuPowerOff : LuPower}
+              icon={r.status === 'Active' ? LuPowerOff : undefined}
               title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
               onClick={() => handleToggleStatus(r)}
-            />
+            >
+              {r.status !== 'Active' && (
+                <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                  <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                </span>
+              )}
+            </Button>
           </div>
         ) : null,
     }),
@@ -385,6 +409,60 @@ export default function TransporterListPage() {
             </div>
           </form>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!deactivateTarget}
+        onClose={() => !deactivating && setDeactivateTarget(null)}
+        title="Deactivate Transporter"
+        size="sm"
+      >
+        {deactivateTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!deactivateReason.trim()) return;
+              setDeactivating(true);
+              try {
+                await dispatch(togglePartyActiveThunk({ id: deactivateTarget.id, activate: false })).unwrap();
+                try { localStorage.setItem(`transporter_deactivate_reason_${deactivateTarget.id}`, deactivateReason.trim()); } catch {}
+                dispatch(pushToast({ type: 'success', message: `${deactivateTarget.name} deactivated.` }));
+                setDeactivateTarget(null);
+                setDeactivateReason('');
+              } catch (err) {
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
+              } finally {
+                setDeactivating(false);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <p className="text-main">
+              Deactivating <strong>{deactivateTarget.name}</strong> will prevent assigning this transporter or its vehicles to new pickups and dispatches.
+            </p>
+            <div>
+              <label className="block font-medium text-main mb-1">
+                Reason for deactivation <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Enter reason (e.g., Contract ended, fleet unavailable, duplicate transporter)..."
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setDeactivateTarget(null)} disabled={deactivating}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="danger" loading={deactivating} disabled={!deactivateReason.trim()}>
+                Confirm Deactivate
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

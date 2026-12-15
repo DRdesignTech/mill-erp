@@ -41,7 +41,7 @@ export default function Modal({ open, onClose, title, subtitle, children, footer
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 6 }}
             transition={{ duration: 0.2, ease: EASE_OUT }}
-            className={`w-full ${SIZES[size] || SIZES.md} rounded-lg border border-border bg-surface text-main shadow-lg flex flex-col max-h-[90vh]`}
+            className={`w-full ${SIZES[size] || SIZES.md} rounded-lg border border-border border-t-4 border-t-truffle bg-surface-alt text-main shadow-lg flex flex-col max-h-[90vh]`}
           >
             <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
               <div>

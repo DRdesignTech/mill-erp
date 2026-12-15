@@ -1,4 +1,4 @@
-import { useMemo, useEffect } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
 import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
@@ -21,6 +21,7 @@ import DataTable from '@/components/shared/DataTable';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+import Modal from '@/components/ui/Modal';
 
 export default function VendorListPage() {
   const dispatch = useDispatch();
@@ -30,6 +31,9 @@ export default function VendorListPage() {
   const vendorTypes = useSelector((state) => state.masters.vendorTypes) || [];
   const balances = useSelector(selectVendorBalances);
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
@@ -51,10 +55,15 @@ export default function VendorListPage() {
   }, [vendors, balances, filters]);
 
   const handleToggleStatus = async (r) => {
-    const activate = r.status !== 'Active';
+    if (r.status === 'Active') {
+      setDeactivateReason('');
+      setDeactivateTarget(r);
+      return;
+    }
     try {
-      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
-      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate: true })).unwrap();
+      try { localStorage.removeItem(`vendor_deactivate_reason_${r.id}`); } catch {}
+      dispatch(pushToast({ type: 'success', message: `${r.name} activated.` }));
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
@@ -125,21 +134,31 @@ export default function VendorListPage() {
               <Button
                 size="xs"
                 variant="ghost"
-                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                className={`!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
                 icon={LuPencil}
                 aria-label="Edit vendor"
-                title="Edit"
-                onClick={() => navigate(`/vendors/${r.id}/edit`)}
+                title={r.status !== 'Active' ? 'Activate vendor to edit' : 'Edit'}
+                onClick={() => {
+                  if (r.status !== 'Active') return;
+                  navigate(`/vendors/${r.id}/edit`);
+                }}
               />
               <Button
                 size="xs"
                 variant="ghost"
                 className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-                icon={r.status === 'Active' ? LuPowerOff : LuPower}
+                icon={r.status === 'Active' ? LuPowerOff : undefined}
                 aria-label={r.status === 'Active' ? 'Deactivate vendor' : 'Activate vendor'}
                 title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
                 onClick={() => handleToggleStatus(r)}
-              />
+              >
+                {r.status !== 'Active' && (
+                  <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                    <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                  </span>
+                )}
+              </Button>
             </>
           )}
         </div>
@@ -203,6 +222,60 @@ export default function VendorListPage() {
         showTotals
         exportFileName="mill-erp-vendors"
       />
+
+      <Modal
+        open={!!deactivateTarget}
+        onClose={() => !deactivating && setDeactivateTarget(null)}
+        title="Deactivate Vendor"
+        size="sm"
+      >
+        {deactivateTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!deactivateReason.trim()) return;
+              setDeactivating(true);
+              try {
+                await dispatch(togglePartyActiveThunk({ id: deactivateTarget.id, activate: false })).unwrap();
+                try { localStorage.setItem(`vendor_deactivate_reason_${deactivateTarget.id}`, deactivateReason.trim()); } catch {}
+                dispatch(pushToast({ type: 'success', message: `${deactivateTarget.name} deactivated.` }));
+                setDeactivateTarget(null);
+                setDeactivateReason('');
+              } catch (err) {
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
+              } finally {
+                setDeactivating(false);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <p className="text-main">
+              Deactivating <strong>{deactivateTarget.name}</strong> ({deactivateTarget.code}) will prevent new purchases, pickups, and payments with this vendor.
+            </p>
+            <div>
+              <label className="block font-medium text-main mb-1">
+                Reason for deactivation <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Enter reason (e.g., Business closed, quality issues, duplicate vendor)..."
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setDeactivateTarget(null)} disabled={deactivating}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="danger" loading={deactivating} disabled={!deactivateReason.trim()}>
+                Confirm Deactivate
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

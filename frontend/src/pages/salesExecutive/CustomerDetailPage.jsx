@@ -13,6 +13,7 @@ import Card from '@/components/ui/Card';
 import Tabs from '@/components/ui/Tabs';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
 import DataTable from '@/components/shared/DataTable';
 import StatCard from '@/components/shared/StatCard';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
@@ -23,6 +24,16 @@ export default function CustomerDetailPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
+  const [deactivateModalOpen, setDeactivateModalOpen] = useState(false);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [savedDeactivateReason, setSavedDeactivateReason] = useState(() => {
+    try {
+      return localStorage.getItem(`customer_deactivate_reason_${id}`) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [deactivating, setDeactivating] = useState(false);
   const storeCustomer = useSelector((state) => customersSelectors.selectById(state, id));
   const [summary, setSummary] = useState(null);
   const customer = summary?.party || storeCustomer;
@@ -70,29 +81,67 @@ export default function CustomerDetailPage() {
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/customers')}>Back</Button>
             {can('customers.edit') && (
               <>
-                <Button size="sm" icon={LuPencil} onClick={() => navigate(`/customers/${customer.id}/edit`)}>Edit Customer</Button>
+                <Button
+                  size="sm"
+                  icon={LuPencil}
+                  className={customer.status !== 'Active' ? '!cursor-not-allowed opacity-60' : ''}
+                  title={customer.status !== 'Active' ? 'Activate customer to edit' : undefined}
+                  onClick={() => {
+                    if (customer.status !== 'Active') return;
+                    navigate(`/customers/${customer.id}/edit`);
+                  }}
+                >
+                  Edit Customer
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  icon={customer.status === 'Active' ? LuPowerOff : LuPower}
+                  icon={customer.status === 'Active' ? LuPowerOff : undefined}
+                  className={
+                    customer.status !== 'Active'
+                      ? 'border-[#388E3C] bg-[#388E3C]/10 text-[#2E7D32] hover:bg-[#388E3C]/20 font-semibold'
+                      : ''
+                  }
                   onClick={async () => {
-                    const activate = customer.status !== 'Active';
+                    if (customer.status === 'Active') {
+                      setDeactivateReason('');
+                      setDeactivateModalOpen(true);
+                      return;
+                    }
                     try {
-                      const updated = await dispatch(togglePartyActiveThunk({ id: customer.id, activate })).unwrap();
+                      const updated = await dispatch(togglePartyActiveThunk({ id: customer.id, activate: true })).unwrap();
                       setSummary((prev) => (prev ? { ...prev, party: updated } : prev));
-                      dispatch(pushToast({ type: 'success', message: `${customer.name} ${activate ? 'activated' : 'deactivated'}.` }));
+                      setSavedDeactivateReason('');
+                      try { localStorage.removeItem(`customer_deactivate_reason_${customer.id}`); } catch {}
+                      dispatch(pushToast({ type: 'success', message: `${customer.name} activated.` }));
                     } catch (err) {
                       dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
                     }
                   }}
                 >
-                  {customer.status === 'Active' ? 'Deactivate' : 'Activate'}
+                  {customer.status === 'Active' ? (
+                    'Deactivate'
+                  ) : (
+                    <>
+                      <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                        <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                      </span>
+                      Activate
+                    </>
+                  )}
                 </Button>
               </>
             )}
           </div>
         }
       />
+
+      {customer.status !== 'Active' && savedDeactivateReason && (
+        <div className="mb-4 rounded-lg border border-[#B71C1C]/40 bg-[#B71C1C]/10 px-3.5 py-2 text-xs text-[#B71C1C]">
+          <strong>Deactivation Note:</strong> {savedDeactivateReason}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <StatCard label="Opening Balance" value={formatINR(bal.openingPaise)} />
@@ -146,6 +195,7 @@ export default function CustomerDetailPage() {
             partyId={customer.id}
             partyName={customer.name}
             canEdit={can('customers.edit')}
+            isPartyInactive={customer.status !== 'Active'}
             canViewSensitive={can('vendors.sensitive')}
             initialAccounts={summary?.bankAccounts || customer.bankAccounts || []}
           />
@@ -204,6 +254,61 @@ export default function CustomerDetailPage() {
           )}
         </Card>
       )}
+
+      <Modal
+        open={deactivateModalOpen}
+        onClose={() => !deactivating && setDeactivateModalOpen(false)}
+        title="Deactivate Customer"
+        size="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!deactivateReason.trim()) return;
+            setDeactivating(true);
+            try {
+              const updated = await dispatch(togglePartyActiveThunk({ id: customer.id, activate: false })).unwrap();
+              setSummary((prev) => (prev ? { ...prev, party: updated } : prev));
+              const reasonText = deactivateReason.trim();
+              setSavedDeactivateReason(reasonText);
+              try { localStorage.setItem(`customer_deactivate_reason_${customer.id}`, reasonText); } catch {}
+              dispatch(pushToast({ type: 'success', message: `${customer.name} deactivated.` }));
+              setDeactivateModalOpen(false);
+              setDeactivateReason('');
+            } catch (err) {
+              dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
+            } finally {
+              setDeactivating(false);
+            }
+          }}
+          className="space-y-3 text-xs"
+        >
+          <p className="text-main">
+            Deactivating <strong>{customer.name}</strong> ({customer.code}) will prevent new sales invoices, dispatches, and receipts with this customer.
+          </p>
+          <div>
+            <label className="block font-medium text-main mb-1">
+              Reason for deactivation <span className="text-red-600">*</span>
+            </label>
+            <textarea
+              required
+              rows={3}
+              value={deactivateReason}
+              onChange={(e) => setDeactivateReason(e.target.value)}
+              placeholder="Enter reason (e.g., Business closed, payment default, duplicate customer)..."
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setDeactivateModalOpen(false)} disabled={deactivating}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" loading={deactivating} disabled={!deactivateReason.trim()}>
+              Confirm Deactivate
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

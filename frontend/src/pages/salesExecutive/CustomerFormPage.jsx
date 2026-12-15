@@ -93,6 +93,10 @@ export default function CustomerFormPage() {
         fieldErrs[f.field] = f.message;
       });
       if (Object.keys(fieldErrs).length) setErrors((prev) => ({ ...prev, ...fieldErrs }));
+      if (err?.status === 403 || err?.code === 'FORBIDDEN' || /Missing required permission/i.test(err?.message || '')) {
+        navigate('/403', { replace: true });
+        return;
+      }
       setApiError(err?.message || 'Failed to save customer.');
     } finally {
       setSaving(false);

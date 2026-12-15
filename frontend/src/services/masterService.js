@@ -330,7 +330,16 @@ export const masterService = {
       });
       return normalizeParty(updated);
     }
-    const created = await apiRequest(API_ENDPOINTS.PARTIES, {
+    const partyType = body.type || defaultType;
+    const createEndpoint =
+      partyType === 'VENDOR'
+        ? `${API_ENDPOINTS.PARTIES}/vendor`
+        : partyType === 'CUSTOMER'
+          ? `${API_ENDPOINTS.PARTIES}/customer`
+          : partyType === 'TRANSPORTER'
+            ? `${API_ENDPOINTS.PARTIES}/transporter`
+            : API_ENDPOINTS.PARTIES;
+    const created = await apiRequest(createEndpoint, {
       method: 'POST',
       body,
     });
@@ -371,6 +380,9 @@ export const masterService = {
 
   makePartyBankPrimary: (partyId, bankId) =>
     apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/bank-accounts/${bankId}/make-primary`, { method: 'POST' }),
+
+  activatePartyBankAccount: (partyId, bankId) =>
+    apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/bank-accounts/${bankId}/activate`, { method: 'POST' }),
 
   deactivatePartyBankAccount: (partyId, bankId) =>
     apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/bank-accounts/${bankId}/deactivate`, { method: 'POST' }),
