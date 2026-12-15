@@ -13,6 +13,7 @@ import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import CompanyBankAccountsCard from '@/components/shared/CompanyBankAccountsCard';
+import AccountingPeriodsCard from '@/components/shared/AccountingPeriodsCard';
 
 export default function CompanySettingsPage() {
   const dispatch = useDispatch();
@@ -258,6 +259,10 @@ export default function CompanySettingsPage() {
 
       {can('bank.view') && (
         <CompanyBankAccountsCard canEdit={can('bank.create')} />
+      )}
+
+      {can('accounting.periods.view') && (
+        <AccountingPeriodsCard canManage={can('accounting.periods.manage')} />
       )}
     </div>
   );
