@@ -12,6 +12,7 @@ import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
 import CompanyBankAccountsCard from '@/components/shared/CompanyBankAccountsCard';
 import AccountingPeriodsCard from '@/components/shared/AccountingPeriodsCard';
 
@@ -22,6 +23,7 @@ export default function CompanySettingsPage() {
   const settingsLoading = useSelector((state) => state.admin.settingsLoading);
   const settingsError = useSelector((state) => state.admin.settingsError);
   const settingsSaving = useSelector((state) => state.admin.settingsSaving);
+  const [makerCheckerWarnOpen, setMakerCheckerWarnOpen] = useState(false);
 
   const [companyDraft, setCompanyDraft] = useState(null);
   const [opsDraft, setOpsDraft] = useState(null);
@@ -247,7 +249,13 @@ export default function CompanySettingsPage() {
                 <input
                   type="checkbox"
                   checked={Boolean(operations.makerCheckerEnabled)}
-                  onChange={(e) => updateOpsField('makerCheckerEnabled', e.target.checked)}
+                  onChange={(e) => {
+                    if (!e.target.checked) {
+                      setMakerCheckerWarnOpen(true);
+                      return;
+                    }
+                    updateOpsField('makerCheckerEnabled', true);
+                  }}
                   className="h-4 w-4 accent-truffle cursor-pointer"
                 />
               </label>
@@ -264,6 +272,42 @@ export default function CompanySettingsPage() {
       {can('accounting.periods.view') && (
         <AccountingPeriodsCard canManage={can('accounting.periods.manage')} />
       )}
+
+      <Modal
+        open={makerCheckerWarnOpen}
+        onClose={() => setMakerCheckerWarnOpen(false)}
+        title="Disable Maker-Checker Approvals?"
+        size="sm"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-main">
+            Are you sure you want to turn <strong>OFF</strong> Maker-Checker Approvals?
+          </p>
+          <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 space-y-1.5 text-main">
+            <p>
+              <strong>When ON:</strong> If an Accountant creates a ₹5,00,000 vendor payment (<em>Maker</em>), it will not be finalized immediately — the Owner or Manager must <strong>Approve</strong> (<em>Checker</em>) it first, preventing errors or fraud.
+            </p>
+            <p>
+              <strong>When OFF:</strong> Sensitive entries (payments, receipts, purchases) will be <strong>auto-approved and posted immediately</strong> upon creation without secondary review.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setMakerCheckerWarnOpen(false)}>
+              Keep Enabled
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              onClick={() => {
+                updateOpsField('makerCheckerEnabled', false);
+                setMakerCheckerWarnOpen(false);
+              }}
+            >
+              Disable Anyway
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

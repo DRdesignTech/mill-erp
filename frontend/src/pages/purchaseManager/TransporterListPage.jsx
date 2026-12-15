@@ -30,9 +30,11 @@ export default function TransporterListPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', contactPerson: '', mobile: '', gstin: '', address: '', vehicleNumber: '', driverName: '' });
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // Vehicles management modal
   const [vehiclesModalParty, setVehiclesModalParty] = useState(null);
+  const [vehiclesByParty, setVehiclesByParty] = useState({});
   const [vehiclesList, setVehiclesList] = useState([]);
   const [vehiclesLoading, setVehiclesLoading] = useState(false);
   const [vehForm, setVehForm] = useState({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
@@ -41,6 +43,26 @@ export default function TransporterListPage() {
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
   }, [dispatch]);
+
+  useEffect(() => {
+    if (!transporters.length) return;
+    let cancelled = false;
+    Promise.all(
+      transporters.map((t) =>
+        masterService
+          .listPartyVehicles(t.id)
+          .then((list) => [t.id, Array.isArray(list) ? list : []])
+          .catch(() => [t.id, t.vehicles || []])
+      )
+    ).then((entries) => {
+      if (!cancelled) {
+        setVehiclesByParty(Object.fromEntries(entries));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [transporters]);
 
   const loadVehicles = useCallback(async (party) => {
     if (!party?.id || !/^[0-9a-f-]{36}$/i.test(party.id)) {
@@ -69,6 +91,7 @@ export default function TransporterListPage() {
   }, [transporters, filters.q]);
 
   const openModal = (t = null) => {
+    setFormError('');
     if (t) {
       setForm({
         ...t,
@@ -84,6 +107,7 @@ export default function TransporterListPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
+    setFormError('');
     setSaving(true);
     try {
       const saved = await dispatch(saveTransporterThunk(form)).unwrap();
@@ -104,7 +128,12 @@ export default function TransporterListPage() {
       dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
       setOpen(false);
     } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save transporter.' }));
+      const fieldMsg = Array.isArray(err?.fields) && err.fields.length
+        ? err.fields.map((f) => f.message).join(' • ')
+        : '';
+      const msg = fieldMsg || err?.message || 'Failed to save transporter.';
+      setFormError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
     } finally {
       setSaving(false);
     }
@@ -193,16 +222,14 @@ export default function TransporterListPage() {
     trpCol({
       key: 'vehicles',
       label: 'Vehicles & Drivers',
-      cellClassName: '!whitespace-normal',
-      render: (r) => (
-        <div className="flex flex-wrap gap-1">
-          {r.vehicles.map((v) => (
-            <span key={v.vehicleNumber} className="inline-flex items-center gap-1 rounded bg-surface-alt border border-border px-1.5 py-0.5 text-[11px] whitespace-nowrap">
-              <LuTruck className="h-3 w-3 text-muted shrink-0" /> {v.vehicleNumber} ({v.driverName})
-            </span>
-          ))}
-        </div>
-      ),
+      render: (r) => {
+        const list = vehiclesByParty[r.id] ?? r.vehicles ?? [];
+        if (!list.length) return <span className="text-xs text-muted">—</span>;
+        const summary = list
+          .map((v) => `${v.vehicleType || v.type || v.vehicleNumber}${v.driverName ? ` (${v.driverName})` : ''}`)
+          .join(' • ');
+        return renderTruncated(summary, 'max-w-[140px] xl:max-w-[240px] 2xl:max-w-[360px]');
+      },
     }),
     trpCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
     trpCol({
@@ -293,10 +320,23 @@ export default function TransporterListPage() {
 
       <Modal open={open} onClose={() => setOpen(false)} title={form.id ? 'Edit Transporter' : 'Add Transporter'} size="md">
         <form onSubmit={handleSave} className="space-y-3">
+          {formError && (
+            <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {formError}
+            </div>
+          )}
           <Input label="Transporter Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Contact Person" value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} />
-            <Input label="Mobile" required value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+            <Input
+              label="Mobile"
+              required
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="10-digit mobile (e.g. 9822000000)"
+              value={form.mobile}
+              onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+            />
           </div>
           {!form.id && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -389,8 +429,11 @@ export default function TransporterListPage() {
               />
               <Input
                 label="Driver Mobile"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit mobile (e.g. 9822000000)"
                 value={vehForm.driverMobile}
-                onChange={(e) => setVehForm({ ...vehForm, driverMobile: e.target.value })}
+                onChange={(e) => setVehForm({ ...vehForm, driverMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
               />
             </div>
             <div className="flex justify-end gap-2">
