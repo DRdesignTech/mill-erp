@@ -1,8 +1,9 @@
 const { prisma } = require('../lib/prisma');
 const { AppError } = require('../utils/errors');
 
-// In-memory role -> Set<permissionKey> cache, invalidated whenever role permissions change.
+// In-memory role -> { keys: Set<permissionKey>, loadedAt } cache, invalidated on role updates or TTL expiry.
 const rolePermissionCache = new Map();
+const PERMISSION_CACHE_TTL_MS = 30 * 1000;
 
 function invalidateRolePermissionCache(roleId = null) {
   if (roleId) {
@@ -13,8 +14,9 @@ function invalidateRolePermissionCache(roleId = null) {
 }
 
 async function getPermissionsForRole(roleId) {
-  if (rolePermissionCache.has(roleId)) {
-    return rolePermissionCache.get(roleId);
+  const cached = rolePermissionCache.get(roleId);
+  if (cached && Date.now() - cached.loadedAt < PERMISSION_CACHE_TTL_MS) {
+    return cached.keys;
   }
 
   const rows = await prisma.rolePermission.findMany({
@@ -23,7 +25,7 @@ async function getPermissionsForRole(roleId) {
   });
 
   const keys = new Set(rows.map((r) => r.permission.key));
-  rolePermissionCache.set(roleId, keys);
+  rolePermissionCache.set(roleId, { keys, loadedAt: Date.now() });
   return keys;
 }
 

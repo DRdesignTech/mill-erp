@@ -1,26 +1,67 @@
-import { useState } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router';
+import { LuRefreshCw } from 'react-icons/lu';
+import { fetchTrialBalanceThunk } from '@/store/slices/accountingSlice';
+import { rupeesStringToPaise } from '@/services/accountingService';
 import { selectFinancialStatements } from '@/store/selectors/erpSelectors';
-import { formatINR } from '@/utils/formatters';
+import { TODAY_ISO } from '@/utils/constants';
+import { formatINR, formatDate } from '@/utils/formatters';
 import PageHeader from '@/components/shared/PageHeader';
 import Tabs from '@/components/ui/Tabs';
 import PrintLayout from '@/components/shared/PrintLayout';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
+import Input from '@/components/ui/Input';
+import Select from '@/components/ui/Select';
+import Button from '@/components/ui/Button';
+
+function getDefaultFyFrom() {
+  const now = new Date();
+  const y = now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+  return `${y}-04-01`;
+}
 
 export default function FinancialStatementsPage() {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
   const fs = useSelector(selectFinancialStatements);
+  const trialBalance = useSelector((state) => state.accounting.trialBalance);
+  const loading = useSelector((state) => state.accounting.loading);
+
   const [tab, setTab] = useState('trial');
+  const [rangeMode, setRangeMode] = useState('asOn');
+  const [asOnDate, setAsOnDate] = useState(TODAY_ISO);
+  const [fromDate, setFromDate] = useState(getDefaultFyFrom);
+  const [toDate, setToDate] = useState(TODAY_ISO);
+  const [hideZeroAccounts, setHideZeroAccounts] = useState(true);
+
+  const loadTrialBalance = () => {
+    const params =
+      rangeMode === 'range'
+        ? { from: fromDate, to: toDate }
+        : { asOn: asOnDate };
+    dispatch(fetchTrialBalanceThunk(params));
+  };
+
+  useEffect(() => {
+    loadTrialBalance();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeMode, asOnDate, fromDate, toDate]);
+
+  const isTrialBalanced = trialBalance ? Boolean(trialBalance.isBalanced) : fs.isBalanced && fs.balanceSheetTallies;
 
   return (
     <div className="space-y-4">
       <div className="no-print">
         <PageHeader
           title="Trial Balance, Profit & Loss & Balance Sheet"
-          subtitle="Live financial statements derived strictly from double-entry ledger postings (FY 2026-27)"
+          subtitle="Live financial statements derived strictly from double-entry ledger postings"
           badge={
-            <Badge status={fs.isBalanced && fs.balanceSheetTallies ? 'Approved' : 'Error'}>
-              {fs.isBalanced ? 'Trial Balance Balanced' : 'Out of Balance'}
+            <Badge tone={isTrialBalanced ? 'success' : 'danger'}>
+              {isTrialBalanced
+                ? 'Trial Balance Balanced'
+                : `Out of Balance (${trialBalance?.difference || 'Check'})`}
             </Badge>
           }
         />
@@ -28,7 +69,7 @@ export default function FinancialStatementsPage() {
           activeTab={tab}
           onChange={setTab}
           tabs={[
-            { key: 'trial', label: 'Trial Balance' },
+            { key: 'trial', label: 'Trial Balance (Live)' },
             { key: 'pnl', label: 'Profit & Loss Statement' },
             { key: 'bs', label: 'Balance Sheet' },
           ]}
@@ -36,41 +77,204 @@ export default function FinancialStatementsPage() {
       </div>
 
       {tab === 'trial' && (
-        <PrintLayout documentTitle="Trial Balance (FY 2026-27)" voucherNumber="AS ON 04-12-2026">
-          <table className="w-full text-xs border-collapse border border-border">
-            <thead className="bg-surface-alt">
-              <tr>
-                <th className="border border-border p-2 text-left">Code</th>
-                <th className="border border-border p-2 text-left">Account Head</th>
-                <th className="border border-border p-2 text-left">Group</th>
-                <th className="border border-border p-2 text-right">Closing Debit (₹)</th>
-                <th className="border border-border p-2 text-right">Closing Credit (₹)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {fs.trialRows.map((r) => (
-                <tr key={r.id}>
-                  <td className="border border-border p-2 tabular-nums-slashed text-muted">{r.code}</td>
-                  <td className="border border-border p-2 font-medium">{r.name}</td>
-                  <td className="border border-border p-2 text-muted">{r.group}</td>
-                  <td className="border border-border p-2 text-right tabular-nums-slashed">
-                    {r.closingDebitPaise ? formatINR(r.closingDebitPaise) : '—'}
-                  </td>
-                  <td className="border border-border p-2 text-right tabular-nums-slashed">
-                    {r.closingCreditPaise ? formatINR(r.closingCreditPaise) : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="bg-surface-alt font-bold text-sm">
-              <tr>
-                <td colSpan={3} className="border border-border p-2.5 text-right">Grand Total</td>
-                <td className="border border-border p-2.5 text-right tabular-nums-slashed">{formatINR(fs.sumDr)}</td>
-                <td className="border border-border p-2.5 text-right tabular-nums-slashed">{formatINR(fs.sumCr)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </PrintLayout>
+        <>
+          <Card className="no-print">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-40">
+                <Select
+                  label="Period Mode"
+                  value={rangeMode}
+                  onChange={(e) => setRangeMode(e.target.value)}
+                  options={[
+                    { value: 'asOn', label: 'As On Date' },
+                    { value: 'range', label: 'Custom Range' },
+                  ]}
+                />
+              </div>
+              {rangeMode === 'asOn' ? (
+                <Input
+                  label="As On Date"
+                  type="date"
+                  value={asOnDate}
+                  onChange={(e) => setAsOnDate(e.target.value)}
+                />
+              ) : (
+                <>
+                  <Input
+                    label="From Date"
+                    type="date"
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                  />
+                  <Input
+                    label="To Date"
+                    type="date"
+                    value={toDate}
+                    onChange={(e) => setToDate(e.target.value)}
+                  />
+                </>
+              )}
+              <label className="flex items-center gap-2 text-xs text-muted pb-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={hideZeroAccounts}
+                  onChange={(e) => setHideZeroAccounts(e.target.checked)}
+                  className="h-4 w-4 accent-truffle"
+                />
+                Hide zero-activity accounts
+              </label>
+              <div className="ml-auto pb-0.5">
+                <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadTrialBalance} disabled={loading}>
+                  Refresh
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <PrintLayout
+            documentTitle="Trial Balance"
+            voucherNumber={
+              trialBalance
+                ? `${formatDate(trialBalance.from)} TO ${formatDate(trialBalance.asOn)}`
+                : `AS ON ${formatDate(asOnDate)}`
+            }
+          >
+            {trialBalance?.groups ? (
+              <table className="w-full text-xs border-collapse border border-border">
+                <thead className="bg-surface-alt">
+                  <tr>
+                    <th className="border border-border p-2 text-left w-20">Code</th>
+                    <th className="border border-border p-2 text-left">Account Head</th>
+                    <th className="border border-border p-2 text-right">Opening Balance</th>
+                    <th className="border border-border p-2 text-right">Period Debit (₹)</th>
+                    <th className="border border-border p-2 text-right">Period Credit (₹)</th>
+                    <th className="border border-border p-2 text-right">Closing Debit (₹)</th>
+                    <th className="border border-border p-2 text-right">Closing Credit (₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trialBalance.groups.map((grp) => {
+                    const visibleAccounts = hideZeroAccounts
+                      ? grp.accounts.filter(
+                          (a) =>
+                            Number(a.openingBalance?.amount || 0) > 0 ||
+                            Number(a.periodDebit || 0) > 0 ||
+                            Number(a.periodCredit || 0) > 0 ||
+                            Number(a.closingDebit || 0) > 0 ||
+                            Number(a.closingCredit || 0) > 0
+                        )
+                      : grp.accounts;
+
+                    if (visibleAccounts.length === 0) return null;
+
+                    return [
+                      <tr key={`grp-${grp.groupId}`} className="bg-surface-alt/60 font-semibold">
+                        <td colSpan={7} className="border border-border p-2 text-main">
+                          {grp.groupCode} · {grp.groupName}{' '}
+                          <span className="text-[11px] font-normal text-muted">({grp.nature})</span>
+                        </td>
+                      </tr>,
+                      ...visibleAccounts.map((acc) => (
+                        <tr key={acc.accountId} className="hover:bg-surface-alt/20">
+                          <td className="border border-border p-2 tabular-nums-slashed text-muted">
+                            {acc.code}
+                          </td>
+                          <td className="border border-border p-2 font-medium">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/accounting/ledgers?accountId=${acc.accountId}`)}
+                              className="text-left hover:text-accent hover:underline cursor-pointer"
+                            >
+                              {acc.name}
+                            </button>
+                          </td>
+                          <td className="border border-border p-2 text-right tabular-nums-slashed text-muted">
+                            {Number(acc.openingBalance?.amount || 0) > 0
+                              ? `${formatINR(rupeesStringToPaise(acc.openingBalance.amount))} ${acc.openingBalance.side}`
+                              : '—'}
+                          </td>
+                          <td className="border border-border p-2 text-right tabular-nums-slashed">
+                            {Number(acc.periodDebit) > 0
+                              ? formatINR(rupeesStringToPaise(acc.periodDebit))
+                              : '—'}
+                          </td>
+                          <td className="border border-border p-2 text-right tabular-nums-slashed">
+                            {Number(acc.periodCredit) > 0
+                              ? formatINR(rupeesStringToPaise(acc.periodCredit))
+                              : '—'}
+                          </td>
+                          <td className="border border-border p-2 text-right tabular-nums-slashed font-medium">
+                            {Number(acc.closingDebit) > 0
+                              ? formatINR(rupeesStringToPaise(acc.closingDebit))
+                              : '—'}
+                          </td>
+                          <td className="border border-border p-2 text-right tabular-nums-slashed font-medium">
+                            {Number(acc.closingCredit) > 0
+                              ? formatINR(rupeesStringToPaise(acc.closingCredit))
+                              : '—'}
+                          </td>
+                        </tr>
+                      )),
+                    ];
+                  })}
+                </tbody>
+                <tfoot className="bg-surface-alt font-bold text-xs sm:text-sm">
+                  <tr>
+                    <td colSpan={3} className="border border-border p-2.5 text-right">
+                      Grand Total {trialBalance.isBalanced ? '(Matched)' : `(Diff: ₹${trialBalance.difference})`}
+                    </td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">
+                      {formatINR(rupeesStringToPaise(trialBalance.totals?.periodDebit))}
+                    </td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">
+                      {formatINR(rupeesStringToPaise(trialBalance.totals?.periodCredit))}
+                    </td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">
+                      {formatINR(rupeesStringToPaise(trialBalance.totals?.closingDebit))}
+                    </td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">
+                      {formatINR(rupeesStringToPaise(trialBalance.totals?.closingCredit))}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            ) : (
+              <table className="w-full text-xs border-collapse border border-border">
+                <thead className="bg-surface-alt">
+                  <tr>
+                    <th className="border border-border p-2 text-left">Code</th>
+                    <th className="border border-border p-2 text-left">Account Head</th>
+                    <th className="border border-border p-2 text-left">Group</th>
+                    <th className="border border-border p-2 text-right">Closing Debit (₹)</th>
+                    <th className="border border-border p-2 text-right">Closing Credit (₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fs.trialRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="border border-border p-2 tabular-nums-slashed text-muted">{r.code}</td>
+                      <td className="border border-border p-2 font-medium">{r.name}</td>
+                      <td className="border border-border p-2 text-muted">{r.group}</td>
+                      <td className="border border-border p-2 text-right tabular-nums-slashed">
+                        {r.closingDebitPaise ? formatINR(r.closingDebitPaise) : '—'}
+                      </td>
+                      <td className="border border-border p-2 text-right tabular-nums-slashed">
+                        {r.closingCreditPaise ? formatINR(r.closingCreditPaise) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-surface-alt font-bold text-sm">
+                  <tr>
+                    <td colSpan={3} className="border border-border p-2.5 text-right">Grand Total</td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">{formatINR(fs.sumDr)}</td>
+                    <td className="border border-border p-2.5 text-right tabular-nums-slashed">{formatINR(fs.sumCr)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            )}
+          </PrintLayout>
+        </>
       )}
 
       {tab === 'pnl' && (

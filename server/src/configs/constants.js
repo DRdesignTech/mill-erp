@@ -9,6 +9,19 @@ const SYSTEM_ROLES = [
   { code: 'SE', name: 'Sales Executive', idLetter: 'L', description: 'Customers, sales invoices, and sales reports' },
 ];
 
+const M2_ACCOUNTING_PERMISSIONS = [
+  'accounting.accounts.view',
+  'accounting.accounts.manage',
+  'accounting.journal.view',
+  'accounting.journal.create',
+  'accounting.journal.control',
+  'accounting.journal.reverse',
+  'accounting.periods.view',
+  'accounting.periods.manage',
+  'accounting.openingbalances.post',
+  'accounting.reports.view',
+];
+
 const PERMISSION_MODULES = [
   { key: 'admin', permissions: ['admin.users', 'admin.roles', 'admin.activity', 'admin.approvals', 'admin.settings'] },
   { key: 'vendors', permissions: ['vendors.view', 'vendors.create', 'vendors.edit', 'vendors.import', 'vendors.sensitive'] },
@@ -20,7 +33,15 @@ const PERMISSION_MODULES = [
   { key: 'sales', permissions: ['sales.view', 'sales.create', 'sales.edit', 'sales.cancel', 'sales.notes', 'sales.export'] },
   { key: 'receipts', permissions: ['receipts.view', 'receipts.create', 'receipts.edit', 'receipts.approve', 'receipts.cancel', 'receipts.screenshots'] },
   { key: 'payments', permissions: ['payments.view', 'payments.create', 'payments.edit', 'payments.approve', 'payments.cancel', 'expenses.view', 'expenses.create', 'expenses.approve'] },
-  { key: 'accounting', permissions: ['accounting.view', 'accounting.create', 'accounting.edit'] },
+  {
+    key: 'accounting',
+    permissions: [
+      'accounting.view',
+      'accounting.create',
+      'accounting.edit',
+      ...M2_ACCOUNTING_PERMISSIONS,
+    ],
+  },
   { key: 'bank', permissions: ['bank.view', 'bank.create', 'bank.approve'] },
   { key: 'reports', permissions: ['reports.view', 'reports.purchase', 'reports.sales', 'reports.pickup', 'reports.stock', 'reports.finance', 'reports.export'] },
   { key: 'documents', permissions: ['documents.view', 'documents.financial'] },
@@ -50,6 +71,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'payments.view', 'payments.create', 'payments.edit', 'payments.approve',
     'expenses.view', 'expenses.create', 'expenses.approve',
     'accounting.view', 'accounting.create', 'accounting.edit',
+    'accounting.accounts.view', 'accounting.accounts.manage',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.control', 'accounting.journal.reverse',
+    'accounting.periods.view', 'accounting.openingbalances.post', 'accounting.reports.view',
     'bank.view', 'bank.create', 'bank.approve',
     'reports.view', 'reports.purchase', 'reports.sales', 'reports.pickup', 'reports.stock', 'reports.finance', 'reports.export',
     'documents.view', 'documents.financial',
@@ -79,7 +103,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
   ],
 };
 
-const DEFAULT_NUMBER_SERIES_CODES = ['PUR', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CN', 'DN'];
+const DEFAULT_NUMBER_SERIES_CODES = ['JRN', 'PUR', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CV', 'CN', 'DN'];
 
 const DEFAULT_MASTER_SERIES = [
   { code: 'VND', prefix: 'VND-', padding: 4 },

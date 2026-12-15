@@ -34,4 +34,17 @@ export const API_ENDPOINTS = {
     WAREHOUSES: '/lookups/warehouses',
     VENDOR_TYPES: '/lookups/vendor-types',
   },
+  ACCOUNTING: {
+    GROUPS: '/accounting/groups',
+    ACCOUNTS: '/accounting/accounts',
+    FINANCIAL_YEARS: '/accounting/financial-years',
+    SETTINGS: '/accounting/settings',
+    LOCK_DATE: '/accounting/settings/lock-date',
+    JOURNAL_ENTRIES: '/accounting/journal-entries',
+    OPENING_PREVIEW: '/accounting/opening-balances/preview',
+    OPENING_POST: '/accounting/opening-balances/post',
+    REPORTS_LEDGER: '/accounting/reports/ledger',
+    REPORTS_PARTY_STATEMENT: '/accounting/reports/party-statement',
+    REPORTS_TRIAL_BALANCE: '/accounting/reports/trial-balance',
+  },
 };

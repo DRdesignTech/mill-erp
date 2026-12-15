@@ -1,40 +1,282 @@
-import { useState, useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useEffect, useMemo } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { useSearchParams } from 'react-router';
+import { LuRefreshCw } from 'react-icons/lu';
+import {
+  fetchAccountsThunk,
+  fetchFinancialYearsThunk,
+  fetchLedgerReportThunk,
+  fetchPartyStatementThunk,
+} from '@/store/slices/accountingSlice';
+import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
 import { selectLedgerPostings } from '@/store/selectors/erpSelectors';
-import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
+import {
+  vendorsSelectors,
+  customersSelectors,
+  transportersSelectors,
+} from '@/store/slices/mastersSlice';
+import { rupeesStringToPaise } from '@/services/accountingService';
+import { usePermission } from '@/hooks/usePermission';
 import { ACCOUNT_IDS } from '@/utils/accounting';
+import { TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
-import { alignCol, renderTruncated, COMPACT_COL_OPTS } from '@/utils/tableColumns';
+import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
 import Tabs from '@/components/ui/Tabs';
 import Select from '@/components/ui/Select';
+import Input from '@/components/ui/Input';
+import Button from '@/components/ui/Button';
+import Badge from '@/components/ui/Badge';
+import Card from '@/components/ui/Card';
 import DataTable from '@/components/shared/DataTable';
 
+const EMPTY_LIST = [];
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getDefaultFyFrom() {
+  const now = new Date();
+  const y = now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+  return `${y}-04-01`;
+}
+
 export default function LedgersPage() {
+  const dispatch = useDispatch();
+  const [searchParams] = useSearchParams();
+  const { can } = usePermission();
+
   const postings = useSelector(selectLedgerPostings);
-  const accounts = useSelector((state) => state.accounting.accounts);
+  const ledgerAccounts = useSelector((state) => state.accounting.ledgerAccounts) ?? EMPTY_LIST;
+  const financialYears = useSelector((state) => state.accounting.financialYears) ?? EMPTY_LIST;
+  const ledgerReport = useSelector((state) => state.accounting.ledgerReport);
+  const ledgerReportMeta = useSelector((state) => state.accounting.ledgerReportMeta);
+  const loading = useSelector((state) => state.accounting.loading);
+
   const vendors = useSelector(vendorsSelectors.selectAll);
   const customers = useSelector(customersSelectors.selectAll);
+  const transporters = useSelector(transportersSelectors.selectAll);
 
-  const [tab, setTab] = useState('vendor');
-  const [vendorId, setVendorId] = useState(vendors[0]?.id || '');
-  const [customerId, setCustomerId] = useState(customers[0]?.id || '');
-  const [accountId, setAccountId] = useState(ACCOUNT_IDS.PURCHASE);
+  const urlAccountId = searchParams.get('accountId') || '';
+  const urlPartyId = searchParams.get('partyId') || '';
+  const urlTab = searchParams.get('tab') || (urlAccountId ? 'general' : urlPartyId ? 'vendor' : 'vendor');
+
+  const [tab, setTab] = useState(urlTab);
+  const [fromDateOverride, setFromDateOverride] = useState(searchParams.get('from') || '');
+  const [toDate, setToDate] = useState(TODAY_ISO);
+  const [vendorId, setVendorId] = useState(urlPartyId || '');
+  const [customerId, setCustomerId] = useState(urlPartyId || '');
+  const [accountId, setAccountId] = useState(urlAccountId || '');
+  const [livePage, setLivePage] = useState(1);
+  const [livePageSize, setLivePageSize] = useState(25);
+  const [reportError, setReportError] = useState('');
+
   const { filters, setFilter, setSort } = useTableFilters({ pageSize: 12 });
 
-  const filtered = useMemo(() => {
-    if (tab === 'vendor') return postings.filter((p) => p.partyType === 'vendor' && p.partyId === vendorId && p.accountId === ACCOUNT_IDS.PAYABLE);
-    if (tab === 'customer') return postings.filter((p) => p.partyType === 'customer' && p.partyId === customerId && p.accountId === ACCOUNT_IDS.RECEIVABLE);
+  const openFy = financialYears.find((fy) => !fy.isClosed) || financialYears[0];
+  const fromDate =
+    fromDateOverride ||
+    (openFy?.startDate ? String(openFy.startDate).slice(0, 10) : getDefaultFyFrom());
+
+  // Bootstrap master lists
+  useEffect(() => {
+    dispatch(fetchAccountsThunk({ pageSize: 100 }));
+    if (can('accounting.periods.view')) {
+      dispatch(fetchFinancialYearsThunk());
+    }
+    if (can('vendors.view')) {
+      dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
+      dispatch(fetchPartiesThunk({ type: 'TRANSPORTER', pageSize: 100 }));
+    }
+    if (can('customers.view')) {
+      dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const uuidCreditors = useMemo(
+    () =>
+      [...vendors, ...transporters].filter((p) => UUID_REGEX.test(p.id)),
+    [vendors, transporters]
+  );
+
+  const uuidCustomers = useMemo(
+    () => customers.filter((c) => UUID_REGEX.test(c.id)),
+    [customers]
+  );
+
+  const activeVendorId = vendorId || uuidCreditors[0]?.id || '';
+  const activeCustomerId = customerId || uuidCustomers[0]?.id || '';
+  const activeAccountId =
+    accountId ||
+    ledgerAccounts.find((a) => a.code === '1001')?.id ||
+    ledgerAccounts[0]?.id ||
+    '';
+
+  const purchaseAccount = useMemo(
+    () => ledgerAccounts.find((a) => a.code === '5001'),
+    [ledgerAccounts]
+  );
+  const salesAccount = useMemo(
+    () => ledgerAccounts.find((a) => a.code === '4001'),
+    [ledgerAccounts]
+  );
+
+  const isLiveTab =
+    (tab === 'vendor' && UUID_REGEX.test(activeVendorId)) ||
+    (tab === 'customer' && UUID_REGEX.test(activeCustomerId)) ||
+    (tab === 'general' && UUID_REGEX.test(activeAccountId)) ||
+    (tab === 'purchase' && Boolean(purchaseAccount?.id)) ||
+    (tab === 'sales' && Boolean(salesAccount?.id));
+
+  const fetchActiveReport = () => {
+    if (!fromDate || !toDate || !isLiveTab) return;
+    let thunkPromise = null;
+    if (tab === 'vendor' && UUID_REGEX.test(activeVendorId)) {
+      thunkPromise = dispatch(
+        fetchPartyStatementThunk({
+          partyId: activeVendorId,
+          from: fromDate,
+          to: toDate,
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (tab === 'customer' && UUID_REGEX.test(activeCustomerId)) {
+      thunkPromise = dispatch(
+        fetchPartyStatementThunk({
+          partyId: activeCustomerId,
+          from: fromDate,
+          to: toDate,
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else {
+      const targetAccId =
+        tab === 'purchase'
+          ? purchaseAccount?.id
+          : tab === 'sales'
+            ? salesAccount?.id
+            : activeAccountId;
+      if (UUID_REGEX.test(targetAccId)) {
+        thunkPromise = dispatch(
+          fetchLedgerReportThunk({
+            accountId: targetAccId,
+            from: fromDate,
+            to: toDate,
+            page: livePage,
+            pageSize: livePageSize,
+          })
+        );
+      }
+    }
+
+    if (thunkPromise) {
+      thunkPromise
+        .unwrap()
+        .then(() => setReportError(''))
+        .catch((err) => setReportError(err?.message || 'Unable to load ledger statement.'));
+    }
+  };
+
+  useEffect(() => {
+    fetchActiveReport();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, activeVendorId, activeCustomerId, activeAccountId, purchaseAccount?.id, salesAccount?.id, fromDate, toDate, livePage, livePageSize]);
+
+  // Legacy M2+ fallback data (e.g. Expense Ledger or before UUIDs load)
+  const fallbackFiltered = useMemo(() => {
+    if (tab === 'vendor') return postings.filter((p) => p.partyType === 'vendor' && p.partyId === activeVendorId && p.accountId === ACCOUNT_IDS.PAYABLE);
+    if (tab === 'customer') return postings.filter((p) => p.partyType === 'customer' && p.partyId === activeCustomerId && p.accountId === ACCOUNT_IDS.RECEIVABLE);
     if (tab === 'purchase') return postings.filter((p) => p.accountId === ACCOUNT_IDS.PURCHASE || p.accountId === ACCOUNT_IDS.PURCHASE_RETURN);
     if (tab === 'sales') return postings.filter((p) => p.accountId === ACCOUNT_IDS.SALES || p.accountId === ACCOUNT_IDS.SALES_RETURN);
     if (tab === 'expense') return postings.filter((p) => p.accountId.startsWith('acc-exp-') || p.accountId === ACCOUNT_IDS.FREIGHT_MANDI);
-    return postings.filter((p) => p.accountId === accountId);
-  }, [postings, tab, vendorId, customerId, accountId]);
+    return postings.filter((p) => p.accountId === activeAccountId);
+  }, [postings, tab, activeVendorId, activeCustomerId, activeAccountId]);
 
   const ledgerCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
-  const columns = [
+  const liveColumns = [
+    ledgerCol({
+      key: 'entryDate',
+      label: 'Date',
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) => formatDate(r.entryDate),
+    }),
+    ledgerCol({
+      key: 'entryNumber',
+      label: 'Entry #',
+      render: (r) => (
+        <div className="flex flex-col">
+          <span className="font-bold tabular-nums-slashed text-main">{r.entryNumber}</span>
+          {r.sourceNumber && (
+            <span className="text-[11px] text-muted tabular-nums-slashed">{r.sourceNumber}</span>
+          )}
+        </div>
+      ),
+    }),
+    ledgerCol({
+      key: 'voucherType',
+      label: 'Type',
+      render: (r) => (
+        <div className="flex items-center gap-1">
+          <Badge tone={r.isReversal ? 'warning' : 'neutral'} className={COMPACT_BADGE}>
+            {r.voucherType}
+          </Badge>
+          {r.isReversed && (
+            <Badge tone="danger" className={COMPACT_BADGE}>Reversed</Badge>
+          )}
+        </div>
+      ),
+    }),
+    ledgerCol({
+      key: 'narration',
+      label: 'Particulars',
+      render: (r) => (
+        <div>
+          {renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px] 2xl:max-w-[340px]')}
+          {r.partyName && tab === 'general' && (
+            <span className="block text-[11px] text-muted">
+              {r.partyCode ? `${r.partyCode} · ` : ''}{r.partyName}
+            </span>
+          )}
+        </div>
+      ),
+    }),
+    ledgerCol({
+      key: 'debit',
+      label: 'Debit (₹)',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) =>
+        Number(r.debit) > 0 ? formatINR(rupeesStringToPaise(r.debit)) : '—',
+    }),
+    ledgerCol({
+      key: 'credit',
+      label: 'Credit (₹)',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed',
+      render: (r) =>
+        Number(r.credit) > 0 ? formatINR(rupeesStringToPaise(r.credit)) : '—',
+    }),
+    ledgerCol({
+      key: 'runningBalance',
+      label: 'Balance',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed font-semibold',
+      render: (r) =>
+        r.runningBalance ? (
+          <span>
+            {formatINR(rupeesStringToPaise(r.runningBalance.amount))}{' '}
+            <span className="text-[11px] text-muted">{r.runningBalance.side}</span>
+          </span>
+        ) : (
+          '—'
+        ),
+    }),
+  ];
+
+  const fallbackColumns = [
     ledgerCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
     ledgerCol({ key: 'voucherNumber', label: 'Voucher #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber}</span> }),
     ledgerCol({ key: 'voucherType', label: 'Type', render: (r) => renderTruncated(r.voucherType, 'max-w-[85px] xl:max-w-[130px]') }),
@@ -46,54 +288,196 @@ export default function LedgersPage() {
 
   return (
     <div>
-      <PageHeader title="Accounting Ledgers" subtitle="Vendor, Customer, Purchase, Sales, Expense, and General Ledgers computed live" />
+      <PageHeader
+        title="Accounting Ledgers & Party Statements"
+        subtitle="Account ledgers and party control statements with SQL-computed running balances"
+        actions={
+          isLiveTab && (
+            <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={fetchActiveReport} disabled={loading}>
+              Refresh Statement
+            </Button>
+          )
+        }
+      />
 
       <Tabs
         activeTab={tab}
         onChange={(next) => {
           setTab(next);
+          setLivePage(1);
           setFilter('page', 1);
         }}
         className="mb-4"
         tabs={[
-          { key: 'vendor', label: 'Vendor Ledger' },
-          { key: 'customer', label: 'Customer Ledger' },
+          { key: 'vendor', label: 'Vendor / Transporter Statement' },
+          { key: 'customer', label: 'Customer Statement' },
+          { key: 'general', label: 'General Ledger' },
           { key: 'purchase', label: 'Purchase Ledger' },
           { key: 'sales', label: 'Sales Ledger' },
           { key: 'expense', label: 'Expense Ledger' },
-          { key: 'general', label: 'General Ledger' },
         ]}
       />
 
-      <div className="mb-4 max-w-sm">
-        {tab === 'vendor' && (
-          <Select label="Select Vendor" value={vendorId} onChange={(e) => { setVendorId(e.target.value); setFilter('page', 1); }} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
-        )}
-        {tab === 'customer' && (
-          <Select label="Select Customer" value={customerId} onChange={(e) => { setCustomerId(e.target.value); setFilter('page', 1); }} options={customers.map((c) => ({ value: c.id, label: c.name }))} />
-        )}
-        {tab === 'general' && (
-          <Select label="Select Account Head" value={accountId} onChange={(e) => { setAccountId(e.target.value); setFilter('page', 1); }} options={accounts.map((a) => ({ value: a.id, label: `${a.code} — ${a.name}` }))} />
-        )}
-      </div>
+      {/* Selection & Date Range Controls */}
+      <Card className="mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          {tab === 'vendor' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Vendor / Transporter"
+                value={activeVendorId}
+                onChange={(e) => {
+                  setVendorId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={uuidCreditors.map((v) => ({
+                  value: v.id,
+                  label: `${v.code ? `${v.code} · ` : ''}${v.name}${v.type === 'TRANSPORTER' ? ' [Transporter]' : ''}`,
+                }))}
+              />
+            </div>
+          )}
+          {tab === 'customer' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Customer"
+                value={activeCustomerId}
+                onChange={(e) => {
+                  setCustomerId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={uuidCustomers.map((c) => ({
+                  value: c.id,
+                  label: `${c.code ? `${c.code} · ` : ''}${c.name}`,
+                }))}
+              />
+            </div>
+          )}
+          {tab === 'general' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Ledger Account"
+                value={activeAccountId}
+                onChange={(e) => {
+                  setAccountId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={ledgerAccounts.map((a) => ({
+                  value: a.id,
+                  label: `${a.code} — ${a.name}`,
+                }))}
+              />
+            </div>
+          )}
+          {(tab === 'purchase' || tab === 'sales' || tab === 'expense') && (
+            <div className="lg:col-span-2 text-xs text-muted pb-2">
+              {tab === 'purchase' && purchaseAccount
+                ? `Account: ${purchaseAccount.code} — ${purchaseAccount.name}`
+                : tab === 'sales' && salesAccount
+                  ? `Account: ${salesAccount.code} — ${salesAccount.name}`
+                  : 'Showing expense transactions summary.'}
+            </div>
+          )}
 
-      <DataTable
-        columns={columns}
-        data={filtered}
-        sortBy={filters.sortBy}
-        sortDir={filters.sortDir}
-        onSort={setSort}
-        page={filters.page}
-        pageSize={filters.pageSize}
-        onPageChange={(p) => setFilter('page', p)}
-        onPageSizeChange={(size) => setFilter('pageSize', size)}
-        pageSizeOptions={[8, 12, 20, 50]}
-        alwaysShowPagination
-        itemLabel="entries"
-        scrollClassName="overflow-x-auto"
-        showTotals
-        exportFileName={`mill-erp-${tab}-ledger`}
-      />
+          <Input
+            label="From Date"
+            type="date"
+            value={fromDate}
+            onChange={(e) => {
+              setFromDateOverride(e.target.value);
+              setLivePage(1);
+            }}
+          />
+          <Input
+            label="To Date"
+            type="date"
+            value={toDate}
+            onChange={(e) => {
+              setToDate(e.target.value);
+              setLivePage(1);
+            }}
+          />
+        </div>
+      </Card>
+
+      {reportError && (
+        <div className="mb-4 rounded-xl border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+          {reportError}
+        </div>
+      )}
+
+      {isLiveTab ? (
+        <>
+          {ledgerReport && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-xs">
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <span className="text-muted block">Opening Balance (before {formatDate(ledgerReport.from)})</span>
+                <span className="text-base font-bold text-main num mt-0.5 block">
+                  {formatINR(rupeesStringToPaise(ledgerReport.openingBalance?.amount))}{' '}
+                  <Badge tone="neutral">{ledgerReport.openingBalance?.side}</Badge>
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <span className="text-muted block">Period Debit</span>
+                <span className="text-base font-bold text-main num mt-0.5 block">
+                  {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.debit))}
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <span className="text-muted block">Period Credit</span>
+                <span className="text-base font-bold text-main num mt-0.5 block">
+                  {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.credit))}
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-alt/50 p-3">
+                <span className="text-muted block">Closing Balance (as of {formatDate(ledgerReport.to)})</span>
+                <span className="text-base font-bold text-main num mt-0.5 block">
+                  {formatINR(rupeesStringToPaise(ledgerReport.closingBalance?.amount))}{' '}
+                  <Badge tone="info">{ledgerReport.closingBalance?.side}</Badge>
+                </span>
+              </div>
+            </div>
+          )}
+
+          <DataTable
+            columns={liveColumns}
+            data={ledgerReport?.lines || []}
+            serverSide
+            total={ledgerReportMeta?.total ?? (ledgerReport?.lines?.length || 0)}
+            page={livePage}
+            pageSize={livePageSize}
+            onPageChange={setLivePage}
+            onPageSizeChange={(size) => {
+              setLivePageSize(size);
+              setLivePage(1);
+            }}
+            pageSizeOptions={[15, 25, 50, 100]}
+            alwaysShowPagination
+            loading={loading}
+            itemLabel="entries"
+            scrollClassName="overflow-x-auto"
+            exportFileName={`mill-erp-${tab}-ledger`}
+          />
+        </>
+      ) : (
+        <DataTable
+          columns={fallbackColumns}
+          data={fallbackFiltered}
+          sortBy={filters.sortBy}
+          sortDir={filters.sortDir}
+          onSort={setSort}
+          page={filters.page}
+          pageSize={filters.pageSize}
+          onPageChange={(p) => setFilter('page', p)}
+          onPageSizeChange={(size) => setFilter('pageSize', size)}
+          pageSizeOptions={[8, 12, 20, 50]}
+          alwaysShowPagination
+          itemLabel="entries"
+          scrollClassName="overflow-x-auto"
+          showTotals
+          exportFileName={`mill-erp-${tab}-ledger`}
+        />
+      )}
     </div>
   );
 }
