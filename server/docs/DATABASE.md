@@ -206,3 +206,90 @@ DROP TABLE IF EXISTS "accounts";
 DROP TABLE IF EXISTS "account_groups";
 DELETE FROM "_prisma_migrations" WHERE migration_name = '202612140001_m2_accounting_core_schema';
 ```
+
+---
+
+## M3 — Purchases, Purchase Returns, Approvals & Outbox (`20261215061413`, `20261215062500`)
+
+### M3 Tables
+
+| Table | Purpose | Key Constraints & Indexes |
+| --- | --- | --- |
+| `purchases` | Purchase headers (`PUR/26-27/0001` on submit) | Unique `voucher_number`, unique `journal_entry_id`, `CHECK` on statuses/amounts/`round_off`, partial index `idx_purchases_vendor_bill_number` |
+| `purchase_lines` | Product lines (`Decimal(14,3)` qty/wt, `Decimal(14,2)` rate/amount) | Unique `(purchase_id, line_no)`, `CHECK` on `unit`, positive qty/weight/rate, `bag_weight_kg` required for `BAG` |
+| `purchase_charges` | Additional / deductible mandi charges | Unique `(purchase_id, line_no)`, `CHECK` on `charge_type`, `direction` (`ADD`/`DEDUCT`), `amount > 0` |
+| `purchase_returns` | Return headers (`PRT/26-27/0001` on submit) | Unique `voucher_number`, unique `journal_entry_id`, FK to `purchases`, `parties`, `journal_entries` |
+| `purchase_return_lines` | Line-level returned quantities & tax | Unique `(purchase_return_id, line_no)`, FK to `purchase_lines` & `products` |
+| `approval_policies` | Configurable amount-ranged approval rules | `CHECK (min_amount >= 0 AND (max_amount IS NULL OR max_amount > min_amount))` |
+| `approval_policy_levels` | Ordered approver roles per policy | Unique `(policy_id, level_no)`, FK to `roles` |
+| `approval_requests` | In-flight/completed approval instances | Unique `(entity_type, entity_id, round_no)`, partial unique index `uq_approval_requests_one_pending_per_entity` (`WHERE status = 'PENDING'`) |
+| `approval_steps` | Immutable level snapshot for each request | Unique `(request_id, level_no)`, partial unique index `uq_approval_steps_one_pending_per_request` (`WHERE status = 'PENDING'`) |
+| `approval_actions` | Append-only audit trail of SUBMIT/APPROVE/REJECT/RETURN/CANCEL | Protected by `trg_approval_actions_append_only` (`BEFORE UPDATE OR DELETE`) and `trg_approval_actions_no_truncate` (`BEFORE TRUNCATE`) |
+| `domain_events` | Transactional outbox for M8 notifications | Indexed on `(processed_at, created_at)` and `(entity_type, entity_id)` |
+
+### Manual Rollbacks (M3)
+
+#### Rollback `20261215062500_m3_prt_number_series`
+Restore the previous M2 `next_voucher_number` definition from `202612140002_m2_accounting_triggers_and_series/migration.sql` and run:
+```sql
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261215062500_m3_prt_number_series';
+```
+
+#### Rollback `20261215061413_m3_purchases_and_approvals`
+```sql
+DROP TRIGGER IF EXISTS "trg_approval_actions_no_truncate" ON "approval_actions";
+DROP TRIGGER IF EXISTS "trg_approval_actions_append_only" ON "approval_actions";
+DROP FUNCTION IF EXISTS prevent_approval_actions_truncate();
+DROP FUNCTION IF EXISTS prevent_approval_actions_mutation();
+DROP TABLE IF EXISTS "domain_events";
+DROP TABLE IF EXISTS "approval_actions";
+DROP TABLE IF EXISTS "approval_steps";
+DROP TABLE IF EXISTS "approval_requests";
+DROP TABLE IF EXISTS "approval_policy_levels";
+DROP TABLE IF EXISTS "approval_policies";
+DROP TABLE IF EXISTS "purchase_return_lines";
+DROP TABLE IF EXISTS "purchase_returns";
+DROP TABLE IF EXISTS "purchase_charges";
+DROP TABLE IF EXISTS "purchase_lines";
+DROP TABLE IF EXISTS "purchases";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261215061413_m3_purchases_and_approvals';
+```
+
+---
+
+## M4 — Excel Automation & Background Worker Tables (`20261215104650_m4_excel_automation`)
+
+| Table | Purpose | Key Constraints, Triggers & Indexes |
+| --- | --- | --- |
+| `purchase_import_batches` | Batch header per upload (`IMP/26-27/0001`) | Unique `batch_number`, `CHECK` on `file_count >= 1` and `status` |
+| `purchase_import_files` | File metadata, SHA-256 checksum, progress & counts | `CHECK` on `size_bytes > 0`, `format`, `progress_percent`, `status`; indexes on `sha256`, `batch_id`, `status` |
+| `purchase_import_groups` | Staged purchase voucher (`PER_ROW`, `BY_BILL_NUMBER`, `BY_VENDOR_DATE`) | Unique `purchase_id` (prevents double import), `CHECK` on `status` and non-negative totals/`round_off` |
+| `purchase_import_rows` | Staged spreadsheet rows (`raw_data` + editable `mapped_data`) | Unique `(file_id, sheet_name, row_number)`, trigger `trg_purchase_import_rows_raw_immutable` prevents `raw_data` mutation |
+| `purchase_import_row_edits` | Immutable audit log of field edits during review | Protected by `trg_purchase_import_row_edits_append_only` (`UPDATE`/`DELETE`) and `trg_purchase_import_row_edits_no_truncate` |
+| `import_mapping_templates` | Reusable per-vendor / sheet header templates | `CHECK` on `grouping_mode` and `vendor_source`; indexed on `(vendor_id, is_active)` |
+| `import_field_synonyms` | Built-in EN/Hinglish & custom column synonyms | Unique `(field_key, synonym)`, indexed on `synonym` |
+| `vendor_aliases` | Learned vendor raw-name mappings | Unique `alias`, FK `party_id -> parties` |
+| `product_aliases` | Learned product raw-name mappings | Unique `alias`, FK `product_id -> products` |
+| `background_jobs` | PostgreSQL job queue (`SELECT ... FOR UPDATE SKIP LOCKED`) | `CHECK` on `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED`); indexed on `(status, run_after)` |
+
+### Manual Rollback (`20261215104650_m4_excel_automation`)
+```sql
+DROP TRIGGER IF EXISTS "trg_purchase_import_row_edits_no_truncate" ON "purchase_import_row_edits";
+DROP TRIGGER IF EXISTS "trg_purchase_import_row_edits_append_only" ON "purchase_import_row_edits";
+DROP TRIGGER IF EXISTS "trg_purchase_import_rows_raw_immutable" ON "purchase_import_rows";
+DROP FUNCTION IF EXISTS prevent_import_row_edits_truncate();
+DROP FUNCTION IF EXISTS prevent_import_row_edits_mutation();
+DROP FUNCTION IF EXISTS prevent_import_row_raw_data_mutation();
+DROP TABLE IF EXISTS "background_jobs";
+DROP TABLE IF EXISTS "product_aliases";
+DROP TABLE IF EXISTS "vendor_aliases";
+DROP TABLE IF EXISTS "import_field_synonyms";
+DROP TABLE IF EXISTS "import_mapping_templates";
+DROP TABLE IF EXISTS "purchase_import_row_edits";
+DROP TABLE IF EXISTS "purchase_import_rows";
+DROP TABLE IF EXISTS "purchase_import_groups";
+DROP TABLE IF EXISTS "purchase_import_files";
+DROP TABLE IF EXISTS "purchase_import_batches";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261215104650_m4_excel_automation';
+```
+*(Restore `next_voucher_number` from `20261215062500_m3_prt_number_series/migration.sql` if removing `'IMP'`.)*

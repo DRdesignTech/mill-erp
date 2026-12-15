@@ -259,3 +259,136 @@ const journal = await postEntry(tx, {
 5. Are goods, freight, and loading charges billed to customers recorded under `4001 Sales` or separately under `4100 Other Income`?
 6. Confirm periodic inventory accounting vs future perpetual stock-in-hand (`1200`) automation.
 7. Provide the official opening date and signed-off list of opening balances (parties, bank, cash, stock, capital, fixed assets).
+
+---
+
+## M3 — Purchases, Purchase Returns & Generic Approvals
+
+### Status State Machine
+
+#### Purchases & Purchase Returns
+```text
+DRAFT ──(submit)──▶ PENDING_APPROVAL ──(final level approve)──▶ APPROVED ──(Owner cancel)──▶ CANCELLED (reverses GL)
+  │                       │  │
+  │(cancel)               │  └──(reject + comment)──▶ REJECTED (final; may clone -> new DRAFT)
+  ▼                       │
+CANCELLED                 └──(return + comment)──▶ RETURNED (editable; resubmit increments approval roundNo)
+                                                      │
+                                                      └──(cancel)──▶ CANCELLED
+```
+Any other transition returns `409 INVALID_STATE_TRANSITION`.
+
+### Calculation Rules (`src/services/purchases/purchaseCalculator.js`)
+- `KG`: `weightKg = quantity`; `QUINTAL`: `quantity * 100`; `TON`: `quantity * 1000`; `BAG`: `quantity * bagWeightKg`.
+- `lineAmount = roundHalfUp(quantity * rate, 2)`
+- `lineTax = roundHalfUp(lineAmount * taxRate / 100, 2)`
+- `rawNet = subtotal + taxTotal + chargesAdd - chargesDeduct`
+- `netPayable = roundHalfUp(rawNet, 0)` (nearest rupee when `purchase.roundNetPayableToRupee = true`); `roundOff = netPayable - rawNet`.
+
+**Worked Example:**
+- Line 1: `10.125 QUINTAL` @ `₹2345.55/qtl`, `5%` tax -> `weightKg = 1012.500`, `amount = 23748.69`, `taxAmount = 1187.43`.
+- Line 2: `15 BAG` (`50.5 kg/bag`) @ `₹1200.33/bag`, `0%` tax -> `weightKg = 757.500`, `amount = 18004.95`.
+- Charges: `LOADING ADD 125.45` + `COMMISSION ADD 50.10` (`chargesAdd = 175.55`), `OTHER DEDUCT 25.00` (`chargesDeduct = 25.00`).
+- `rawNet = 41753.64 + 1187.43 + 175.55 - 25.00 = 43091.62` -> `netPayable = 43092.00`, `roundOff = +0.38`.
+
+### M3 Endpoints (`/api/v1`)
+
+| Method & Path | Permission | Purpose |
+| --- | --- | --- |
+| `POST /purchases/calculate` | `purchases.create` | Dry-run calculation (no save) |
+| `GET /purchases/summary` | `purchases.view` | Counts & totals by status (`scope=mine` supported) |
+| `POST /purchases` | `purchases.create` | Create `DRAFT` (`Idempotency-Key`, duplicate check) |
+| `GET /purchases` | `purchases.view` | List purchases (filters: `from`, `to`, `vendorId`, `productId`, `status`, `paymentStatus`, `minAmount`, `maxAmount`, `createdById`, `q`, `scope=mine`) |
+| `GET /purchases/:id` | `purchases.view` | Detail with lines, charges, attachments, approval timeline, journal entry, returns, payments summary |
+| `PATCH /purchases/:id` | `purchases.update` / `purchases.edit` | Edit in `DRAFT` or `RETURNED` (`version` required) |
+| `POST /purchases/:id/submit` | `purchases.submit` | Validate FY/lockDate/duplicates, assign `PUR/26-27/XXXX` on first submit, create approval request |
+| `POST /purchases/:id/approve` | `purchases.approve` + level role | Act on pending approval step; final level posts purchase journal entry inside tx |
+| `POST /purchases/:id/reject` | `purchases.approve` + level role | Reject with required `comment` |
+| `POST /purchases/:id/return` | `purchases.approve` + level role | Return for changes with required `comment` |
+| `POST /purchases/:id/cancel` | `purchases.update` (draft) / `purchases.cancel` (approved) | Cancel draft, or Owner cancel approved with GL reversal (`reason` required) |
+| `POST /purchases/:id/clone` | `purchases.create` | Clone any purchase into new `DRAFT` |
+| `POST /purchases/:id/attachments` | `purchases.update` / `purchases.edit` | Upload PDF/JPG/PNG bill attachment (magic-byte verified, max size from settings) |
+| `DELETE /purchases/:id/attachments/:attId` | `purchases.update` / `purchases.edit` | Soft delete attachment (`DRAFT` or `RETURNED` only) |
+| `GET /purchases/:id/attachments/:attId/download` | `purchases.view` | Signed download URL |
+| `POST /purchase-returns` | `purchases.return.create` | Create `DRAFT` purchase return against `APPROVED` purchase |
+| `GET /purchase-returns`, `GET /:id`, `PATCH /:id` | `purchases.return.view` / `.create` | List, inspect, or edit `DRAFT`/`RETURNED` purchase return |
+| `POST /purchase-returns/:id/submit`, `/approve`, `/reject`, `/return`, `/cancel` | `.create` / `.approve` / `purchases.cancel` | Submit (`PRT/26-27/XXXX`), multi-level approve (posts `PURCHASE_RETURN` GL entry), or cancel |
+| `GET /approvals/inbox`, `GET /approvals/inbox/count` | Approver perms | Pending actionable items & badge count for caller |
+| `GET /approvals/history` | Approver perms | Caller's prior approval actions |
+| `GET/POST /approvals/policies`, `PATCH/DELETE /:id` | `approvals.policy.manage` | Manage non-overlapping amount-range approval policies & levels |
+| `GET /vendors/:id/purchase-history` *(and `/parties/:id/purchase-history`)* | `purchases.history.view` | Vendor-wise purchases, total kg, total amount, last date, avg rate per product |
+| `GET /products/:id/purchase-history` | `purchases.history.view` | Product-wise purchases, by-vendor & by-month breakdown, rate trend |
+
+### Error Codes (M3)
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `INVALID_STATE_TRANSITION` | 409 | Action disallowed in current status |
+| `VERSION_CONFLICT` | 409 | Optimistic-lock `version` mismatch |
+| `APPROVAL_ALREADY_ACTED` | 409 | Concurrent approver already acted on this step |
+| `DUPLICATE_SUSPECTED` | 409 | Same vendor + billNumber or billDate/amount/products (`confirmDuplicate: true` overrides & logs) |
+| `PURCHASE_HAS_PAYMENTS` | 409 | Cannot cancel approved purchase when `paidAmount > 0` |
+| `PURCHASE_HAS_APPROVED_RETURNS` | 409 | Cannot cancel approved purchase while approved return exists |
+| `MAKER_CHECKER_VIOLATION` | 403 | Creator/submitter cannot approve own document, or same user cannot approve multiple levels |
+| `CALCULATION_MISMATCH` | 422 | Client-submitted totals differ from server calculation |
+| `NO_APPROVAL_POLICY` | 422 | No active policy covers document amount |
+| `RETURN_QTY_EXCEEDED` | 422 | Approved + pending + requested return qty exceeds original line quantity |
+| `PERIOD_LOCKED` | 422 | Document date falls on/before `lockDate` or closed financial year |
+
+### Domain Events Outbox (`domain_events` for M8)
+Written inside the committing transaction:
+- `PURCHASE_SUBMITTED`, `PURCHASE_APPROVAL_PENDING`, `PURCHASE_APPROVED`, `PURCHASE_REJECTED`, `PURCHASE_RETURNED_FOR_CHANGES`, `PURCHASE_CANCELLED`, `DUPLICATE_PURCHASE_SUSPECTED`
+- `PURCHASE_RETURN_SUBMITTED`, `PURCHASE_RETURN_APPROVAL_PENDING`, `PURCHASE_RETURN_APPROVED`, `PURCHASE_RETURN_REJECTED`, `PURCHASE_RETURN_RETURNED_FOR_CHANGES`, `PURCHASE_RETURN_CANCELLED`
+
+### Hooks Exposed for M4, M5 & M6
+- **M4 (Excel Import):** `calculatePurchase` (`src/services/purchases/purchaseCalculator.js`) and `detectDuplicatePurchase` (`src/services/purchases/purchaseHelpers.js`)
+- **M5 (Inventory):** `registerPurchaseCancelledHook(fn)` / `onPurchaseCancelled` (`src/services/purchases/purchaseService.js`)
+- **M6 (Vendor Payments):** `applyPaymentToPurchase(tx, { purchaseId, amountDelta })` (`src/services/purchases/purchaseService.js`)
+
+### Open Questions for the Client (Section 15)
+1. Confirm approval levels and amount thresholds (seeded: `<= ₹50,000` PM; `₹50,000.01–₹5,00,000` PM -> AC; `> ₹5,00,000` PM -> AC -> OW).
+2. Confirm that one purchase always represents one vendor and one or more products.
+3. Confirm whether Arhatiya/Commission is added to or deducted from vendor payable (`purchase.commissionDirection`, currently `ADD`).
+4. Confirm whether GST applies on any purchases and at which rates (optional per-line `taxRate`, default `0`).
+5. Confirm terminology: "Returned" (sent back to creator for edits) vs "Purchase Return" (goods returned to vendor).
+6. Confirm whether Purchase Executives (`PE`) should see only purchases they created.
+7. Confirm whether net payable rounds to the nearest rupee (`purchase.roundNetPayableToRupee`, default `true`).
+8. Confirm who may cancel an approved purchase (currently Owner-only via `purchases.cancel`).
+
+---
+
+## M4 — Excel Automation & Purchase Imports (`/api/v1/imports/purchases`)
+
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /imports/purchases/limits` | `imports.purchases.view` | Upload limits, tolerances, `afterApprove` behavior & `xlsSupported` flag |
+| `GET /imports/purchases/sample-template` | `imports.purchases.view` | Download standardized `.xlsx` import template with instructions |
+| `POST /imports/purchases/upload` | `imports.purchases.upload` | Upload 1–20 `.xlsx`/`.csv` (or `.xls` when LibreOffice available); returns `202 Accepted` with batch (`IMP/26-27/XXXX`) & queued files |
+| `GET /imports/purchases/batches`, `GET .../batches/:id` | `imports.purchases.view` | List/inspect batches (non-`view.all` callers scoped to own uploads) |
+| `GET /imports/purchases/files/:id` | `imports.purchases.view` | File metadata, counts, progress & detected header info |
+| `GET /imports/purchases/files/:id/preview` | `imports.purchases.review` | First 35 raw rows, detected columns, header-block values & templates |
+| `POST /imports/purchases/files/:id/mapping` | `imports.purchases.review` | Apply manual column mapping (and optionally `saveAsTemplate`), queue reprocess |
+| `POST /imports/purchases/files/:id/reprocess` | `imports.purchases.review` | Re-run staging with optional `groupingMode` (preserves `IMPORTED` groups) |
+| `POST /imports/purchases/files/:id/cancel` | `imports.purchases.review` | Cancel queued/staged file and pending background job |
+| `GET /imports/purchases/files/:id/groups` | `imports.purchases.view` | Paginated staged purchase groups (`VALID`, `WARNING`, `ERROR`, `SKIPPED`, `REJECTED`, `IMPORTED`) |
+| `GET /imports/purchases/groups/:groupId` | `imports.purchases.view` | Detailed group view with lines, charges, issues & matched entities |
+| `PATCH /imports/purchases/rows/:rowId` | `imports.purchases.review` | Edit staged `mappedData` (immutable `rawData` + append-only `purchase_import_row_edits` + group revalidation) |
+| `POST /imports/purchases/rows/:rowId/match` | `imports.purchases.review` | Resolve vendor/product & optionally `remember: true` (propagates to matching unresolved rows in same file) |
+| `POST /imports/purchases/groups/:groupId/skip`, `/unskip`, `/reject`, `/revalidate` | `imports.purchases.review` | Review lifecycle transitions & revalidation |
+| `POST /imports/purchases/groups/:groupId/approve` | `imports.purchases.approve` | Atomically create M3 `Purchase` (`source='EXCEL_IMPORT'`) & submit per `import.afterApprove`; enforces `FOR UPDATE` + unique `purchaseId` |
+| `POST /imports/purchases/files/:id/approve-bulk` | `imports.purchases.approve` | Approve eligible groups in separate per-group transactions; reports `imported`/`skipped`/`failed` |
+| `GET /imports/purchases/files/:id/original` | `imports.purchases.download` | Signed URL for untouched original uploaded spreadsheet |
+| `GET /imports/purchases/files/:id/error-report` | `imports.purchases.download` | Download formula-injection-safe `.xlsx` report of row/group issues |
+| `GET/POST/PATCH/DELETE /imports/purchases/templates` | `.view` / `imports.templates.manage` | Manage saved per-vendor/sheet column mapping templates |
+| `GET/POST/DELETE /imports/purchases/aliases/vendors` & `/aliases/products` | `.view` / `imports.aliases.manage` | Manage learned vendor & product raw-name aliases |
+| `GET/POST/DELETE /imports/purchases/synonyms` | `.view` / `imports.templates.manage` | View built-in EN+Hinglish synonyms & manage custom synonyms (system rows protected) |
+
+### Error Codes (M4)
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `DUPLICATE_FILE` | 409 | Uploaded file SHA-256 already exists (pass `confirmDuplicateFile=true` to override) |
+| `XLS_UNSUPPORTED` | 422 | Legacy `.xls` cannot be converted when `soffice` is not installed on host |
+| `MACRO_FILE_REJECTED` | 422 | `.xlsm`/`.xlsb` or OOXML package containing `vbaProject.bin` / executable entries |
+| `ZIP_BOMB_DETECTED` | 422 | Uncompressed OOXML size or compression ratio exceeds security limits |
+
+### Domain Events (M4)
+`IMPORT_UPLOADED`, `IMPORT_PROCESSING_COMPLETED`, `IMPORT_PROCESSING_FAILED`, `IMPORT_NEEDS_MAPPING`, `IMPORT_DUPLICATE_DETECTED`, `IMPORT_APPROVED`.
