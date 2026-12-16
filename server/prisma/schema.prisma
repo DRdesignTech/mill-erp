@@ -16,8 +16,10 @@ model Role {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  users           User[]
-  rolePermissions RolePermission[]
+  users                User[]
+  rolePermissions      RolePermission[]
+  approvalPolicyLevels ApprovalPolicyLevel[]
+  approvalSteps        ApprovalStep[]
 
   @@map("roles")
 }
@@ -72,8 +74,29 @@ model User {
   activityLogs        ActivityLog[]
   attachments         Attachment[]         @relation("UploadedAttachments")
   updatedSettings     AppSetting[]         @relation("UpdatedSettings")
-  idempotencyKeys     IdempotencyKey[]
-  postedJournalEntries JournalEntry[]      @relation("PostedJournalEntries")
+  idempotencyKeys          IdempotencyKey[]
+  postedJournalEntries     JournalEntry[]   @relation("PostedJournalEntries")
+  createdPurchases         Purchase[]       @relation("PurchaseCreatedBy")
+  updatedPurchases         Purchase[]       @relation("PurchaseUpdatedBy")
+  submittedPurchases       Purchase[]       @relation("PurchaseSubmittedBy")
+  approvedPurchases        Purchase[]       @relation("PurchaseApprovedBy")
+  cancelledPurchases       Purchase[]       @relation("PurchaseCancelledBy")
+  createdPurchaseReturns   PurchaseReturn[] @relation("PurchaseReturnCreatedBy")
+  updatedPurchaseReturns   PurchaseReturn[] @relation("PurchaseReturnUpdatedBy")
+  submittedPurchaseReturns PurchaseReturn[] @relation("PurchaseReturnSubmittedBy")
+  approvedPurchaseReturns  PurchaseReturn[] @relation("PurchaseReturnApprovedBy")
+  cancelledPurchaseReturns PurchaseReturn[] @relation("PurchaseReturnCancelledBy")
+  requestedApprovals       ApprovalRequest[] @relation("ApprovalRequestedBy")
+  actedApprovalSteps       ApprovalStep[]    @relation("ApprovalStepActedBy")
+  approvalActions          ApprovalAction[]  @relation("ApprovalActionActor")
+  purchaseImportBatches    PurchaseImportBatch[]  @relation("PurchaseImportBatchUploadedBy")
+  purchaseImportFiles      PurchaseImportFile[]   @relation("PurchaseImportFileUploadedBy")
+  approvedImportGroups     PurchaseImportGroup[]  @relation("PurchaseImportGroupApprovedBy")
+  rejectedImportGroups     PurchaseImportGroup[]  @relation("PurchaseImportGroupRejectedBy")
+  editedImportRows         PurchaseImportRow[]    @relation("PurchaseImportRowEditedBy")
+  importRowEdits           PurchaseImportRowEdit[] @relation("PurchaseImportRowEditActor")
+  vendorAliasesCreated     VendorAlias[]          @relation("VendorAliasCreatedBy")
+  productAliasesCreated    ProductAlias[]         @relation("ProductAliasCreatedBy")
 
   @@index([roleId], map: "idx_users_role_id")
   @@map("users")
@@ -257,7 +280,10 @@ model Product {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById String?  @map("updated_by_id") @db.Uuid
 
-  category ProductCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  category            ProductCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  purchaseLines       PurchaseLine[]
+  purchaseReturnLines PurchaseReturnLine[]
+  productAliases      ProductAlias[]
 
   @@unique([categoryId, name], map: "uq_products_category_name")
   @@index([categoryId], map: "idx_products_category_id")
@@ -312,11 +338,17 @@ model Party {
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById        String?   @map("updated_by_id") @db.Uuid
 
-  vendorType   VendorType?        @relation(fields: [vendorTypeId], references: [id], onDelete: Restrict)
-  bankAccounts PartyBankAccount[]
-  vehicles     PartyVehicle[]
-  importRows   PartyImportRow[]
-  journalLines JournalLine[]
+  vendorType      VendorType?        @relation(fields: [vendorTypeId], references: [id], onDelete: Restrict)
+  bankAccounts    PartyBankAccount[]
+  vehicles        PartyVehicle[]
+  importRows      PartyImportRow[]
+  journalLines    JournalLine[]
+  purchases              Purchase[]
+  purchaseReturns        PurchaseReturn[]
+  purchaseImportFiles    PurchaseImportFile[]
+  purchaseImportGroups   PurchaseImportGroup[]
+  importMappingTemplates ImportMappingTemplate[]
+  vendorAliases          VendorAlias[]
 
   @@index([type, isActive], map: "idx_parties_type_active")
   @@index([mobile], map: "idx_parties_mobile")
@@ -537,8 +569,10 @@ model JournalEntry {
   financialYear FinancialYear @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
   reversesEntry JournalEntry? @relation("JournalReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict)
   reversedBy    JournalEntry? @relation("JournalReversal")
-  postedBy      User?         @relation("PostedJournalEntries", fields: [postedById], references: [id], onDelete: Restrict)
-  lines         JournalLine[]
+  postedBy       User?           @relation("PostedJournalEntries", fields: [postedById], references: [id], onDelete: Restrict)
+  lines          JournalLine[]
+  purchase       Purchase?
+  purchaseReturn PurchaseReturn?
 
   @@index([entryDate], map: "idx_journal_entries_entry_date")
   @@index([sourceType, sourceId], map: "idx_journal_entries_source")
@@ -564,4 +598,521 @@ model JournalLine {
   @@index([accountId, entryId, id], map: "idx_journal_lines_account_entry")
   @@index([partyId, accountId, entryId], map: "idx_journal_lines_party_account_entry")
   @@map("journal_lines")
+}
+
+// ==================== M3: PURCHASES, RETURNS, APPROVALS & DOMAIN EVENTS ====================
+
+model Purchase {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  voucherNumber  String?   @unique @map("voucher_number") @db.VarChar(40)
+  purchaseDate   DateTime  @map("purchase_date") @db.Date
+  vendorId       String    @map("vendor_id") @db.Uuid
+  billNumber     String?   @map("bill_number") @db.VarChar(80)
+  billDate       DateTime? @map("bill_date") @db.Date
+  status         String    @default("DRAFT") @db.VarChar(30)
+  paymentStatus  String    @default("UNPAID") @map("payment_status") @db.VarChar(20)
+  subtotal       Decimal   @db.Decimal(14, 2)
+  chargesAdd     Decimal   @default(0) @map("charges_add") @db.Decimal(14, 2)
+  chargesDeduct  Decimal   @default(0) @map("charges_deduct") @db.Decimal(14, 2)
+  taxTotal       Decimal   @default(0) @map("tax_total") @db.Decimal(14, 2)
+  roundOff       Decimal   @default(0) @map("round_off") @db.Decimal(14, 2)
+  netPayable     Decimal   @map("net_payable") @db.Decimal(14, 2)
+  paidAmount     Decimal   @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  remarks        String?
+  createdById    String?   @map("created_by_id") @db.Uuid
+  updatedById    String?   @map("updated_by_id") @db.Uuid
+  submittedById  String?   @map("submitted_by_id") @db.Uuid
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(6)
+  approvedById   String?   @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  cancelledById  String?   @map("cancelled_by_id") @db.Uuid
+  cancelledAt    DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason   String?   @map("cancel_reason")
+  journalEntryId String?   @unique @map("journal_entry_id") @db.Uuid
+  source         String    @default("MANUAL") @db.VarChar(30)
+  importRowId    String?   @map("import_row_id") @db.Uuid
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendor       Party            @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  createdBy    User?            @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    User?            @relation("PurchaseUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  submittedBy  User?            @relation("PurchaseSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  approvedBy   User?            @relation("PurchaseApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  cancelledBy  User?            @relation("PurchaseCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  journalEntry JournalEntry?    @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  lines               PurchaseLine[]
+  charges             PurchaseCharge[]
+  returns             PurchaseReturn[]
+  purchaseImportGroup PurchaseImportGroup?
+
+  @@index([vendorId, purchaseDate], map: "idx_purchases_vendor_date")
+  @@index([status, purchaseDate], map: "idx_purchases_status_date")
+  @@index([purchaseDate], map: "idx_purchases_purchase_date")
+  @@index([createdById], map: "idx_purchases_created_by")
+  @@map("purchases")
+}
+
+model PurchaseLine {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseId  String   @map("purchase_id") @db.Uuid
+  lineNo      Int      @map("line_no")
+  productId   String   @map("product_id") @db.Uuid
+  quantity    Decimal  @db.Decimal(14, 3)
+  unit        String   @db.VarChar(20)
+  bagWeightKg Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
+  weightKg    Decimal  @map("weight_kg") @db.Decimal(14, 3)
+  rate        Decimal  @db.Decimal(14, 2)
+  amount      Decimal  @db.Decimal(14, 2)
+  taxRate     Decimal  @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount   Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  remarks     String?
+
+  purchase    Purchase             @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  returnLines PurchaseReturnLine[]
+
+  @@unique([purchaseId, lineNo], map: "uq_purchase_lines_purchase_line_no")
+  @@index([productId], map: "idx_purchase_lines_product_id")
+  @@map("purchase_lines")
+}
+
+model PurchaseCharge {
+  id         String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseId String  @map("purchase_id") @db.Uuid
+  lineNo     Int     @default(1) @map("line_no")
+  chargeType String  @map("charge_type") @db.VarChar(30)
+  amount     Decimal @db.Decimal(14, 2)
+  direction  String  @db.VarChar(10)
+  remarks    String?
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  @@unique([purchaseId, lineNo], map: "uq_purchase_charges_purchase_line_no")
+  @@map("purchase_charges")
+}
+
+model PurchaseReturn {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  voucherNumber  String?   @unique @map("voucher_number") @db.VarChar(40)
+  purchaseId     String    @map("purchase_id") @db.Uuid
+  vendorId       String    @map("vendor_id") @db.Uuid
+  returnDate     DateTime  @map("return_date") @db.Date
+  reason         String
+  status         String    @default("DRAFT") @db.VarChar(30)
+  subtotal       Decimal   @db.Decimal(14, 2)
+  taxTotal       Decimal   @default(0) @map("tax_total") @db.Decimal(14, 2)
+  roundOff       Decimal   @default(0) @map("round_off") @db.Decimal(14, 2)
+  netAmount      Decimal   @map("net_amount") @db.Decimal(14, 2)
+  journalEntryId String?   @unique @map("journal_entry_id") @db.Uuid
+  createdById    String?   @map("created_by_id") @db.Uuid
+  updatedById    String?   @map("updated_by_id") @db.Uuid
+  submittedById  String?   @map("submitted_by_id") @db.Uuid
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(6)
+  approvedById   String?   @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  cancelledById  String?   @map("cancelled_by_id") @db.Uuid
+  cancelledAt    DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason   String?   @map("cancel_reason")
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purchase     Purchase             @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  vendor       Party                @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  journalEntry JournalEntry?        @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  createdBy    User?                @relation("PurchaseReturnCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    User?                @relation("PurchaseReturnUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  submittedBy  User?                @relation("PurchaseReturnSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  approvedBy   User?                @relation("PurchaseReturnApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  cancelledBy  User?                @relation("PurchaseReturnCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  lines        PurchaseReturnLine[]
+
+  @@index([purchaseId], map: "idx_purchase_returns_purchase_id")
+  @@index([vendorId, returnDate], map: "idx_purchase_returns_vendor_date")
+  @@index([status, returnDate], map: "idx_purchase_returns_status_date")
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnLine {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseReturnId String   @map("purchase_return_id") @db.Uuid
+  lineNo           Int      @map("line_no")
+  purchaseLineId   String   @map("purchase_line_id") @db.Uuid
+  productId        String   @map("product_id") @db.Uuid
+  quantity         Decimal  @db.Decimal(14, 3)
+  unit             String   @db.VarChar(20)
+  bagWeightKg      Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
+  weightKg         Decimal  @map("weight_kg") @db.Decimal(14, 3)
+  rate             Decimal  @db.Decimal(14, 2)
+  amount           Decimal  @db.Decimal(14, 2)
+  taxRate          Decimal  @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount        Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  remarks          String?
+
+  purchaseReturn PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
+  purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
+  product        Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseReturnId, lineNo], map: "uq_purchase_return_lines_line_no")
+  @@index([purchaseLineId], map: "idx_purchase_return_lines_purchase_line_id")
+  @@map("purchase_return_lines")
+}
+
+model ApprovalPolicy {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entityType  String   @map("entity_type") @db.VarChar(40)
+  name        String   @db.VarChar(160)
+  minAmount   Decimal  @map("min_amount") @db.Decimal(14, 2)
+  maxAmount   Decimal? @map("max_amount") @db.Decimal(14, 2)
+  isActive    Boolean  @default(true) @map("is_active")
+  priority    Int      @default(100)
+  version     Int      @default(1)
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levels   ApprovalPolicyLevel[]
+  requests ApprovalRequest[]
+
+  @@index([entityType, isActive], map: "idx_approval_policies_entity_active")
+  @@map("approval_policies")
+}
+
+model ApprovalPolicyLevel {
+  id                      String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policyId                String  @map("policy_id") @db.Uuid
+  levelNo                 Int     @map("level_no")
+  approverRoleId          String  @map("approver_role_id") @db.Uuid
+  requireDistinctApprover Boolean @default(true) @map("require_distinct_approver")
+
+  policy       ApprovalPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  approverRole Role           @relation(fields: [approverRoleId], references: [id], onDelete: Restrict)
+
+  @@unique([policyId, levelNo], map: "uq_approval_policy_levels_policy_level")
+  @@map("approval_policy_levels")
+}
+
+model ApprovalRequest {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entityType     String    @map("entity_type") @db.VarChar(40)
+  entityId       String    @map("entity_id") @db.Uuid
+  policyId       String    @map("policy_id") @db.Uuid
+  roundNo        Int       @default(1) @map("round_no")
+  amountAtSubmit Decimal   @map("amount_at_submit") @db.Decimal(14, 2)
+  status         String    @default("PENDING") @db.VarChar(20)
+  currentLevelNo Int?      @map("current_level_no")
+  requestedById  String?   @map("requested_by_id") @db.Uuid
+  requestedAt    DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  version        Int       @default(1)
+
+  policy      ApprovalPolicy   @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  requestedBy User?            @relation("ApprovalRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  steps       ApprovalStep[]
+  actions     ApprovalAction[]
+
+  @@unique([entityType, entityId, roundNo], map: "uq_approval_requests_entity_round")
+  @@index([entityType, entityId, status], map: "idx_approval_requests_entity_status")
+  @@index([status, currentLevelNo], map: "idx_approval_requests_status_level")
+  @@map("approval_requests")
+}
+
+model ApprovalStep {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId               String    @map("request_id") @db.Uuid
+  levelNo                 Int       @map("level_no")
+  approverRoleId          String    @map("approver_role_id") @db.Uuid
+  requireDistinctApprover Boolean   @default(true) @map("require_distinct_approver")
+  status                  String    @default("WAITING") @db.VarChar(20)
+  actedById               String?   @map("acted_by_id") @db.Uuid
+  actedAt                 DateTime? @map("acted_at") @db.Timestamptz(6)
+  comment                 String?
+  isOwnerOverride         Boolean   @default(false) @map("is_owner_override")
+
+  request      ApprovalRequest  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  approverRole Role             @relation(fields: [approverRoleId], references: [id], onDelete: Restrict)
+  actedBy      User?            @relation("ApprovalStepActedBy", fields: [actedById], references: [id], onDelete: Restrict)
+  actions      ApprovalAction[]
+
+  @@unique([requestId, levelNo], map: "uq_approval_steps_request_level")
+  @@index([status, approverRoleId], map: "idx_approval_steps_status_role")
+  @@map("approval_steps")
+}
+
+model ApprovalAction {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId       String   @map("request_id") @db.Uuid
+  stepId          String?  @map("step_id") @db.Uuid
+  action          String   @db.VarChar(20)
+  actorId         String?  @map("actor_id") @db.Uuid
+  comment         String?
+  isOwnerOverride Boolean  @default(false) @map("is_owner_override")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  request ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  step    ApprovalStep?   @relation(fields: [stepId], references: [id], onDelete: Restrict)
+  actor   User?           @relation("ApprovalActionActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([requestId, createdAt], map: "idx_approval_actions_request_created")
+  @@map("approval_actions")
+}
+
+model DomainEvent {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type        String    @db.VarChar(80)
+  entityType  String    @map("entity_type") @db.VarChar(60)
+  entityId    String    @map("entity_id") @db.VarChar(80)
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
+
+  @@index([processedAt, createdAt], map: "idx_domain_events_unprocessed")
+  @@index([entityType, entityId], map: "idx_domain_events_entity")
+  @@map("domain_events")
+}
+
+// ==================== M4: EXCEL AUTOMATION & BACKGROUND WORKER MODELS ====================
+
+model PurchaseImportBatch {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchNumber  String   @unique @map("batch_number") @db.VarChar(40)
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  uploadedAt   DateTime @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  fileCount    Int      @map("file_count")
+  status       String   @default("UPLOADED") @db.VarChar(30)
+  note         String?
+  version      Int      @default(1)
+
+  uploadedBy User                 @relation("PurchaseImportBatchUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  files      PurchaseImportFile[]
+
+  @@index([uploadedById, uploadedAt], map: "idx_purchase_import_batches_uploader_date")
+  @@index([status], map: "idx_purchase_import_batches_status")
+  @@map("purchase_import_batches")
+}
+
+model PurchaseImportFile {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId            String    @map("batch_id") @db.Uuid
+  originalName       String    @map("original_name") @db.VarChar(255)
+  storageKey         String    @map("storage_key") @db.VarChar(255)
+  attachmentId       String?   @map("attachment_id") @db.Uuid
+  sizeBytes          Int       @map("size_bytes")
+  sha256             String    @db.VarChar(64)
+  mimeDetected       String    @map("mime_detected") @db.VarChar(120)
+  format             String    @db.VarChar(16)
+  sheetCount         Int       @default(0) @map("sheet_count")
+  vendorId           String?   @map("vendor_id") @db.Uuid
+  templateId         String?   @map("template_id") @db.Uuid
+  detectedHeaderInfo Json?     @map("detected_header_info")
+  status             String    @default("UPLOADED") @db.VarChar(30)
+  failureCode        String?   @map("failure_code") @db.VarChar(60)
+  failureMessage     String?   @map("failure_message")
+  progressPercent    Int       @default(0) @map("progress_percent")
+  totalRows          Int       @default(0) @map("total_rows")
+  validRows          Int       @default(0) @map("valid_rows")
+  warningRows        Int       @default(0) @map("warning_rows")
+  errorRows          Int       @default(0) @map("error_rows")
+  duplicateRows      Int       @default(0) @map("duplicate_rows")
+  importedRows       Int       @default(0) @map("imported_rows")
+  startedAt          DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt         DateTime? @map("finished_at") @db.Timestamptz(6)
+  uploadedById       String?   @map("uploaded_by_id") @db.Uuid
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  batch      PurchaseImportBatch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  vendor     Party?                 @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  template   ImportMappingTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  uploadedBy User?                  @relation("PurchaseImportFileUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  groups     PurchaseImportGroup[]
+  rows       PurchaseImportRow[]
+
+  @@index([sha256], map: "idx_purchase_import_files_sha256")
+  @@index([batchId], map: "idx_purchase_import_files_batch_id")
+  @@index([status], map: "idx_purchase_import_files_status")
+  @@map("purchase_import_files")
+}
+
+model PurchaseImportGroup {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fileId              String    @map("file_id") @db.Uuid
+  sheetName           String    @map("sheet_name") @db.VarChar(120)
+  groupKey            String    @map("group_key") @db.VarChar(200)
+  vendorId            String?   @map("vendor_id") @db.Uuid
+  vendorNameRaw       String?   @map("vendor_name_raw") @db.VarChar(200)
+  purchaseDate        DateTime? @map("purchase_date") @db.Date
+  billNumber          String?   @map("bill_number") @db.VarChar(80)
+  billDate            DateTime? @map("bill_date") @db.Date
+  status              String    @default("DRAFT_STAGED") @db.VarChar(30)
+  purchaseId          String?   @unique @map("purchase_id") @db.Uuid
+  subtotal            Decimal   @default(0) @db.Decimal(14, 2)
+  chargesAdd          Decimal   @default(0) @map("charges_add") @db.Decimal(14, 2)
+  chargesDeduct       Decimal   @default(0) @map("charges_deduct") @db.Decimal(14, 2)
+  taxTotal            Decimal   @default(0) @map("tax_total") @db.Decimal(14, 2)
+  roundOff            Decimal   @default(0) @map("round_off") @db.Decimal(14, 2)
+  netPayable          Decimal   @default(0) @map("net_payable") @db.Decimal(14, 2)
+  sheetNetAmount      Decimal?  @map("sheet_net_amount") @db.Decimal(14, 2)
+  charges             Json?
+  issues              Json?
+  errorCount          Int       @default(0) @map("error_count")
+  warningCount        Int       @default(0) @map("warning_count")
+  useCalculatedTotals Boolean   @default(false) @map("use_calculated_totals")
+  version             Int       @default(1)
+  approvedById        String?   @map("approved_by_id") @db.Uuid
+  approvedAt          DateTime? @map("approved_at") @db.Timestamptz(6)
+  rejectedById        String?   @map("rejected_by_id") @db.Uuid
+  rejectedAt          DateTime? @map("rejected_at") @db.Timestamptz(6)
+  rejectReason        String?   @map("reject_reason")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  file       PurchaseImportFile  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  vendor     Party?              @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  purchase   Purchase?           @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  approvedBy User?               @relation("PurchaseImportGroupApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  rejectedBy User?               @relation("PurchaseImportGroupRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
+  rows       PurchaseImportRow[]
+
+  @@index([fileId, status], map: "idx_purchase_import_groups_file_status")
+  @@index([vendorId, billNumber], map: "idx_purchase_import_groups_vendor_bill")
+  @@map("purchase_import_groups")
+}
+
+model PurchaseImportRow {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId    String?   @map("group_id") @db.Uuid
+  fileId     String    @map("file_id") @db.Uuid
+  sheetName  String    @map("sheet_name") @db.VarChar(120)
+  rowNumber  Int       @map("row_number")
+  rawData    Json      @map("raw_data")
+  mappedData Json      @map("mapped_data")
+  status     String    @default("VALID") @db.VarChar(30)
+  issues     Json?
+  editedById String?   @map("edited_by_id") @db.Uuid
+  editedAt   DateTime? @map("edited_at") @db.Timestamptz(6)
+  version    Int       @default(1)
+
+  group    PurchaseImportGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  file     PurchaseImportFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  editedBy User?                @relation("PurchaseImportRowEditedBy", fields: [editedById], references: [id], onDelete: Restrict)
+
+  @@unique([fileId, sheetName, rowNumber], map: "uq_purchase_import_rows_file_sheet_row")
+  @@index([fileId, status], map: "idx_purchase_import_rows_file_status")
+  @@index([groupId], map: "idx_purchase_import_rows_group_id")
+  @@map("purchase_import_rows")
+}
+
+model PurchaseImportRowEdit {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rowId      String   @map("row_id") @db.Uuid
+  fileId     String   @map("file_id") @db.Uuid
+  sheetName  String   @map("sheet_name") @db.VarChar(120)
+  rowNumber  Int      @map("row_number")
+  field      String   @db.VarChar(60)
+  oldValue   Json?    @map("old_value")
+  newValue   Json?    @map("new_value")
+  editedById String?  @map("edited_by_id") @db.Uuid
+  at         DateTime @default(now()) @db.Timestamptz(6)
+
+  editedBy User? @relation("PurchaseImportRowEditActor", fields: [editedById], references: [id], onDelete: Restrict)
+
+  @@index([rowId], map: "idx_purchase_import_row_edits_row_id")
+  @@index([fileId], map: "idx_purchase_import_row_edits_file_id")
+  @@map("purchase_import_row_edits")
+}
+
+model ImportMappingTemplate {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String    @db.VarChar(160)
+  vendorId         String?   @map("vendor_id") @db.Uuid
+  sheetNamePattern String?   @map("sheet_name_pattern") @db.VarChar(120)
+  headerRow        Int?      @map("header_row")
+  columnMap        Json      @map("column_map")
+  dateFormat       String?   @map("date_format") @db.VarChar(40)
+  groupingMode     String    @default("PER_ROW") @map("grouping_mode") @db.VarChar(30)
+  defaultUnit      String?   @map("default_unit") @db.VarChar(20)
+  rateUnitDefault  String?   @map("rate_unit_default") @db.VarChar(20)
+  vendorSource     String    @default("COLUMN") @map("vendor_source") @db.VarChar(30)
+  isActive         Boolean   @default(true) @map("is_active")
+  usageCount       Int       @default(0) @map("usage_count")
+  lastUsedAt       DateTime? @map("last_used_at") @db.Timestamptz(6)
+  createdById      String?   @map("created_by_id") @db.Uuid
+  updatedById      String?   @map("updated_by_id") @db.Uuid
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendor Party?               @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  files  PurchaseImportFile[]
+
+  @@index([vendorId, isActive], map: "idx_import_mapping_templates_vendor_active")
+  @@map("import_mapping_templates")
+}
+
+model ImportFieldSynonym {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fieldKey  String   @map("field_key") @db.VarChar(40)
+  synonym   String   @db.VarChar(120)
+  language  String   @default("EN") @db.VarChar(16)
+  isSystem  Boolean  @default(true) @map("is_system")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([fieldKey, synonym], map: "uq_import_field_synonyms_key_synonym")
+  @@index([synonym], map: "idx_import_field_synonyms_synonym")
+  @@map("import_field_synonyms")
+}
+
+model VendorAlias {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partyId     String   @map("party_id") @db.Uuid
+  alias       String   @unique @db.VarChar(200)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdFrom String   @default("MANUAL") @map("created_from") @db.VarChar(20)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  party     Party @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("VendorAliasCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([partyId], map: "idx_vendor_aliases_party_id")
+  @@map("vendor_aliases")
+}
+
+model ProductAlias {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId   String   @map("product_id") @db.Uuid
+  alias       String   @unique @db.VarChar(200)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdFrom String   @default("MANUAL") @map("created_from") @db.VarChar(20)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation("ProductAliasCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([productId], map: "idx_product_aliases_product_id")
+  @@map("product_aliases")
+}
+
+model BackgroundJob {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type        String    @db.VarChar(60)
+  payload     Json
+  status      String    @default("QUEUED") @db.VarChar(20)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3) @map("max_attempts")
+  runAfter    DateTime  @default(now()) @map("run_after") @db.Timestamptz(6)
+  lockedBy    String?   @map("locked_by") @db.VarChar(120)
+  lockedAt    DateTime? @map("locked_at") @db.Timestamptz(6)
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz(6)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, runAfter], map: "idx_background_jobs_status_run_after")
+  @@map("background_jobs")
 }

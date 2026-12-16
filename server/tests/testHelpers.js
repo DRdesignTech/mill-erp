@@ -42,9 +42,32 @@ async function resetAndSeedTestDb(options = {}) {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" DISABLE TRIGGER trg_journal_lines_no_truncate;');
     await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" DISABLE TRIGGER trg_journal_entries_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" DISABLE TRIGGER trg_approval_actions_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" DISABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
     try {
       await tx.$executeRawUnsafe(`
         TRUNCATE TABLE
+          "background_jobs",
+          "vendor_aliases",
+          "product_aliases",
+          "import_field_synonyms",
+          "import_mapping_templates",
+          "purchase_import_row_edits",
+          "purchase_import_rows",
+          "purchase_import_groups",
+          "purchase_import_files",
+          "purchase_import_batches",
+          "domain_events",
+          "approval_actions",
+          "approval_steps",
+          "approval_requests",
+          "approval_policy_levels",
+          "approval_policies",
+          "purchase_return_lines",
+          "purchase_returns",
+          "purchase_charges",
+          "purchase_lines",
+          "purchases",
           "journal_lines",
           "journal_entries",
           "accounting_settings",
@@ -76,6 +99,8 @@ async function resetAndSeedTestDb(options = {}) {
         RESTART IDENTITY CASCADE;
       `);
     } finally {
+      await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" ENABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
+      await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" ENABLE TRIGGER trg_approval_actions_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" ENABLE TRIGGER trg_journal_entries_no_truncate;');
     }

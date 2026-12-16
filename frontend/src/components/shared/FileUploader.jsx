@@ -79,6 +79,7 @@ export default function FileUploader({
             type: file.type || `application/${ext}`,
             uploadedAt: new Date().toISOString(),
             dataUrl,
+            rawFile: file,
             progress: 100,
           });
         }

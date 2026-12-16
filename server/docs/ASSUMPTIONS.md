@@ -61,3 +61,33 @@
 6. **Permission Mapping Proposal (Section 9)**: Added 10 `accounting.*` permissions (`OW` has all 10; `AC` has 9 — excluding `accounting.periods.manage` for lock date & FY creation; operational roles `PM`, `PE`, `SM`, `SE` have none). All existing `accounting.view/create/edit` keys remain intact.
 7. **Truncate Protection & Test Isolation**: `trg_journal_entries_no_truncate` and `trg_journal_lines_no_truncate` block `TRUNCATE` in normal SQL operation; `tests/testHelpers.js` disables/re-enables only the truncate triggers inside a transaction when resetting `mill_erp_test`.
 8. **Optional Demo Journals in Dev**: `prisma/seed.js` seeds 2 sample manual journals when `SEED_DEMO_USERS=true` and `NODE_ENV !== 'production'` (and never during test runs unless `seedDemoJournals: true`), so dev reports have initial data while test suites start with zeroed ledgers.
+
+---
+
+## M3 — Purchases, Returns & Approval Engine Assumptions
+
+1. **Rate & Quantity Precision**: M1 does not carry a rate precision, so M3 uses `Decimal(14,2)` for `rate` (matching M1/M2 money precision), `Decimal(14,3)` for `quantity`, `bagWeightKg`, and `weightKg`, `Decimal(5,2)` for `taxRate`, and `Decimal(14,2)` for all monetary subtotals/totals.
+2. **Round-Off Handling**: `purchase.roundNetPayableToRupee` defaults to `true`, rounding `subtotal + taxTotal + chargesAdd - chargesDeduct` half-up to the nearest rupee and storing `roundOff = rounded - raw` (`[-0.50, +0.50]`). Negative `roundOff` routes to `4200 Round Off Gain` (`CREDIT`), positive `roundOff` routes to `6100 Round Off Loss` (`DEBIT`).
+3. **Commission Direction & Charge Heads**: `purchase.commissionDirection` defaults to `'ADD'` (editable via `PUT /api/v1/settings`). Charge-to-account mappings default to `LOADING -> 5110`, `TRANSPORTATION -> 5100`, `LABOUR -> 5120`, `COMMISSION -> 5130`, `OTHER -> 6006`.
+4. **Purchase Tax Split (CGST/SGST vs IGST)**: Line `taxRate`/`taxAmount` sums to `taxTotal`. On approval posting, if vendor GSTIN prefix or state matches company state (`app_settings.company`), `taxTotal` splits 50/50 into `1301 GST Input CGST` and `1302 GST Input SGST` (half-up with exact remainder on SGST); otherwise it posts 100% to `1303 GST Input IGST`.
+5. **Cancellation Reversal Date**: When Owner cancels an `APPROVED` purchase or purchase return via `POST .../cancel`, `reversalDate` is optional and defaults to the document's `purchaseDate` / `returnDate` (so cancelling an entry in a locked period fails with `422 PERIOD_LOCKED` unless the Owner supplies an open `reversalDate`).
+6. **Backward Compatibility for `purchases.edit`**: M0/M1 seeded `purchases.edit`, while M3 introduces `purchases.update`. Both are seeded for `PM` and `PE` (and `OW`) and `PATCH /purchases/:id` / attachment upload+delete accept either permission (`requireAnyPermission(['purchases.update', 'purchases.edit'])`).
+7. **Purchase Return Number Series (`PRT`)**: Added migration `20261215062500_m3_prt_number_series` updating `next_voucher_number` to allow `'PRT'` (`PRT/26-27/0001`), assigned atomically on first submit.
+
+---
+
+## M4 — Excel Automation & Background Worker Assumptions
+
+1. **ADR: Node.js (`exceljs` + `csv-parse`) vs Separate Python Service**: Chose Node.js inside the existing server/worker codebase (`exceljs` streaming `WorkbookReader` + `csv-parse`) rather than deploying a separate Python microservice. Reasons:
+   - Single codebase & deployment target (`npm run start` + `npm run worker`), zero extra container/IPC hop.
+   - Shares the exact `Prisma`, `Decimal.js`, M1 master caches, and M3 `purchaseCalculator` / `createPurchaseInTx` / `submitPurchaseInTx` functions inside one ACID PostgreSQL transaction on group approval.
+   - Tradeoff: requires LibreOffice `soffice` only if legacy binary `.xls` files must be converted automatically.
+2. **Legacy `.xls` Support on Current Host**: Checked host `PATH` and standard LibreOffice directories — `soffice` is **not installed** (`xlsSupported: false`). Consequently, `GET /imports/purchases/limits` reports `xlsSupported: false` and `.xls` uploads fail fast with `422 XLS_UNSUPPORTED` ("Please save the file as .xlsx and upload again"). Setting `LIBREOFFICE_PATH` or installing LibreOffice in the production container enables `.xls` conversion automatically.
+3. **5,000-Row Performance Benchmark (Measured)**: `tests/m4ExcelImportPipeline.test.js` generated a realistic 5,000-row `.xlsx` file and executed full streaming parse, date/currency normalization, entity matching, duplicate indexing, validation, and PostgreSQL bulk staging in **`4647 ms`** (~4.65s, RSS delta `58.8 MB`, budget `< 60s`).
+4. **Job Queue & Worker Topology**: Implemented `background_jobs` on PostgreSQL using `SELECT ... FOR UPDATE SKIP LOCKED`, heartbeats, stale lock reclaim (`import.workerStaleLockSeconds = 120`), and exponential backoff (max 3 attempts). Standalone process runs via `npm run worker` (`src/worker.js`); development convenience `WORKER_INLINE=true` triggers async processing on upload, while production runs `npm run worker` separately (`WORKER_INLINE=false` default when `NODE_ENV !== 'development'`).
+5. **Security Protections**: Zero formula evaluation (reads cached results only; missing cached results yield `FORMULA_NO_VALUE`), OOXML ZIP Central Directory inspection blocking `vbaProject.bin`, executables, `.xlsm`/`.xlsb`, uncompressed > 200 MB or compression ratio > 100 (`MACRO_FILE_REJECTED`, `ZIP_BOMB_DETECTED`), and `'...` formula prefix escaping on exported error reports (`error-report.xlsx`).
+6. **Calculation Mismatch & No Silent Mutation**: When a sheet line/net amount differs from `quantity × rate` or server totals beyond `import.calculationToleranceRupees` (`"1.00"`), M4 flags `CALCULATION_MISMATCH` without modifying money numbers and requires explicit reviewer choice (`useCalculated: true` or editing row fields) before approval.
+7. **After-Approve Behavior**: Controlled by `app_settings.import.afterApprove` (default `'SUBMIT'`), creating the M3 purchase (`source='EXCEL_IMPORT'`) and submitting it into the M3 approval workflow inside the same per-group transaction. Set to `'DRAFT'` if imports should stop at Draft purchases instead.
+8. **Vendor Excel Onboarding & Open Questions**:
+   - Standard template downloadable from `GET /api/v1/imports/purchases/sample-template`.
+   - Open for client confirmation: (a) whether to bundle LibreOffice (`libreoffice-calc`) in production for legacy `.xls` files; (b) confirm 163 seeded Hinglish column synonyms (`Bori`, `Bhav`, `Hamali`, `Jins`, `Rakam`, `Tarikh`); (c) confirm `import.requireDifferentApprover` (`false` default so PM can import & approve PE uploads, or `true` if dual-control is mandatory even on PM uploads).

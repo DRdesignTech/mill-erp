@@ -1,18 +1,21 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuPower, LuPowerOff, LuHistory } from 'react-icons/lu';
 import {
   productsSelectors,
   fetchProductsThunk,
   fetchProductCategoriesThunk,
   createProductCategoryThunk,
+  updateProductCategoryThunk,
   saveProductThunk,
   toggleProductActiveThunk,
 } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
+import { fetchProductPurchaseHistoryThunk } from '@/store/thunks/purchaseThunks';
 import { usePermission } from '@/hooks/usePermission';
 import Badge from '@/components/ui/Badge';
 import { UNITS, GST_RATES } from '@/utils/constants';
-import { formatINR, toPaise } from '@/utils/formatters';
+import { formatINR, formatDate, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
 import { addActivityLog, pushToast } from '@/store/actions';
 import { useTableFilters } from '@/hooks/useTableFilters';
@@ -30,6 +33,7 @@ export default function ProductCatalogPage() {
   const products = useSelector(productsSelectors.selectAll);
   const categories = useSelector((state) => state.masters.categories) || [];
   const categoryItems = useSelector((state) => state.masters.categoryItems) || [];
+  const productHistory = useSelector((state) => state.purchases.productHistory);
   const currentUser = useSelector((state) => state.auth.currentUser);
   const { filters, setFilter, resetFilters } = useTableFilters({ category: 'ALL', status: 'ALL', pageSize: 8 });
 
@@ -39,7 +43,10 @@ export default function ProductCatalogPage() {
   }, [dispatch]);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [historyProduct, setHistoryProduct] = useState(null);
   const [catName, setCatName] = useState('');
+  const [catEditing, setCatEditing] = useState(null);
+  const [catEditName, setCatEditName] = useState('');
   const [form, setForm] = useState({ sku: '', name: '', category: categories[0], hsn: '100630', defaultUnit: 'Quintal', gstRate: 5, rateRupees: '4500', minStockKg: 2000 });
   const [saving, setSaving] = useState(false);
 
@@ -53,9 +60,17 @@ export default function ProductCatalogPage() {
     });
   }, [products, filters]);
 
-  const openModal = (p = null) => {
+  const openModal = async (p = null) => {
     if (p) {
-      setForm({ ...p, rateRupees: ((p.defaultRatePerQuintalPaise || 0) / 100).toFixed(2) });
+      let fresh = p;
+      if (/^[0-9a-f-]{36}$/i.test(p.id)) {
+        try {
+          fresh = await masterService.getProduct(p.id);
+        } catch {
+          fresh = p;
+        }
+      }
+      setForm({ ...fresh, rateRupees: ((fresh.defaultRatePerQuintalPaise || 0) / 100).toFixed(2) });
     } else {
       setForm({ sku: `PRD-${products.length + 1}`, name: '', category: categories[0], hsn: '100630', defaultUnit: 'Quintal', gstRate: 5, rateRupees: '4500', minStockKg: 2000 });
     }
@@ -111,22 +126,38 @@ export default function ProductCatalogPage() {
       label: 'Actions',
       align: 'right',
       noExport: true,
-      render: (r) =>
-        can('inventory.edit') ? (
-          <div className="inline-flex items-center justify-end gap-1">
-            <Button size="xs" variant="ghost" className="!px-1.5 !h-6 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} onClick={() => openModal(r)}>
-              Edit
-            </Button>
+      render: (r) => (
+        <div className="inline-flex items-center justify-end gap-1">
+          {can('purchases.view') && (
             <Button
               size="xs"
               variant="ghost"
               className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={r.status === 'Inactive' ? LuPower : LuPowerOff}
-              title={r.status === 'Inactive' ? 'Activate' : 'Deactivate'}
-              onClick={() => handleToggleStatus(r)}
+              icon={LuHistory}
+              title="Purchase History"
+              onClick={() => {
+                setHistoryProduct(r);
+                dispatch(fetchProductPurchaseHistoryThunk({ productId: r.id, params: { pageSize: 30 } }));
+              }}
             />
-          </div>
-        ) : null,
+          )}
+          {can('inventory.edit') && (
+            <>
+              <Button size="xs" variant="ghost" className="!px-1.5 !h-6 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} onClick={() => openModal(r)}>
+                Edit
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={r.status === 'Inactive' ? LuPower : LuPowerOff}
+                title={r.status === 'Inactive' ? 'Activate' : 'Deactivate'}
+                onClick={() => handleToggleStatus(r)}
+              />
+            </>
+          )}
+        </div>
+      ),
     }),
   ];
 
@@ -140,8 +171,22 @@ export default function ProductCatalogPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3">
         <span className="text-xs font-bold text-main">Categories:</span>
-        {categories.map((c) => (
-          <span key={c} className="rounded-md border border-border bg-surface-alt px-2 py-0.5 text-xs text-main">{c}</span>
+        {(categoryItems.length ? categoryItems : categories.map((c) => ({ id: null, name: c }))).map((c) => (
+          <button
+            key={c.id || c.name}
+            type="button"
+            disabled={!c.id || !can('inventory.edit')}
+            onClick={() => {
+              if (!c.id) return;
+              setCatEditing(c);
+              setCatEditName(c.name);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-alt px-2 py-0.5 text-xs text-main hover:border-truffle/50 disabled:cursor-default"
+            title={c.id && can('inventory.edit') ? 'Click to rename category' : undefined}
+          >
+            <span>{c.name}</span>
+            {c.id && can('inventory.edit') && <LuPencil className="h-2.5 w-2.5 text-muted" />}
+          </button>
         ))}
         <div className="flex items-center gap-1.5 ml-auto">
           <input
@@ -224,6 +269,79 @@ export default function ProductCatalogPage() {
             <Button type="submit" loading={saving}>Save Variety</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(catEditing)} onClose={() => setCatEditing(null)} title={`Edit Category — ${catEditing?.name || ''}`} size="sm">
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!catEditing?.id || !catEditName.trim()) return;
+            try {
+              await dispatch(updateProductCategoryThunk({ id: catEditing.id, name: catEditName.trim() })).unwrap();
+              dispatch(pushToast({ type: 'success', message: 'Category renamed.' }));
+              setCatEditing(null);
+            } catch (err) {
+              dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to rename category.' }));
+            }
+          }}
+        >
+          <Input label="Category Name" required value={catEditName} onChange={(e) => setCatEditName(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCatEditing(null)}>Cancel</Button>
+            <Button type="submit">Save</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(historyProduct)}
+        onClose={() => setHistoryProduct(null)}
+        title={`Purchase History — ${historyProduct?.name || ''}`}
+        size="lg"
+      >
+        {productHistory?.summary?.product?.id === historyProduct?.id ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-surface-alt p-2.5">
+              <div><span className="text-muted block">Total Lots</span><span className="font-bold">{productHistory.summary.lineCount}</span></div>
+              <div><span className="text-muted block">Total Qty (KG)</span><span className="font-bold tabular-nums-slashed">{productHistory.summary.totalQuantityKg} KG</span></div>
+              <div><span className="text-muted block">Avg Rate / KG</span><span className="font-bold tabular-nums-slashed">₹{productHistory.summary.avgRatePerKg}</span></div>
+            </div>
+            <div className="overflow-x-auto rounded border border-border">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-alt border-b border-border">
+                  <tr>
+                    <th className="p-2 text-left">Voucher #</th>
+                    <th className="p-2 text-left">Date</th>
+                    <th className="p-2 text-left">Vendor</th>
+                    <th className="p-2 text-right">Qty</th>
+                    <th className="p-2 text-right">Weight (KG)</th>
+                    <th className="p-2 text-right">Rate</th>
+                    <th className="p-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {(productHistory.items || []).map((row, idx) => (
+                    <tr key={row.id || idx}>
+                      <td className="p-2 font-bold">{row.purchase?.voucherNumber || '—'}</td>
+                      <td className="p-2 tabular-nums-slashed">{formatDate(row.purchase?.purchaseDate)}</td>
+                      <td className="p-2">{row.purchase?.vendor?.name || '—'}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{row.quantity} {row.unit}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{row.weightKg}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{formatINR(toPaise(row.rate))}</td>
+                      <td className="p-2 text-right font-bold tabular-nums-slashed">{formatINR(toPaise(row.amount))}</td>
+                    </tr>
+                  ))}
+                  {(!productHistory.items || productHistory.items.length === 0) && (
+                    <tr><td colSpan={7} className="p-4 text-center text-muted">No approved purchases recorded yet for this variety.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-muted py-4 text-center">Loading purchase history...</p>
+        )}
       </Modal>
     </div>
   );

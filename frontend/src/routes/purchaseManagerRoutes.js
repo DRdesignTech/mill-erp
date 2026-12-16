@@ -7,7 +7,7 @@ export const purchaseManagerRouteConfigs = [
   { path: '/vendors/:id', permission: 'vendors.view', Component: lazy(() => import('@/pages/purchaseManager/VendorDetailPage')) },
   { path: '/vendors/:id/edit', permission: 'vendors.edit', Component: lazy(() => import('@/pages/purchaseManager/VendorFormPage')) },
   { path: '/transporters', permission: 'vendors.view', Component: lazy(() => import('@/pages/purchaseManager/TransporterListPage')) },
-  { path: '/purchase-imports/:id/review', permission: 'imports.view', Component: lazy(() => import('@/pages/purchaseManager/ImportReviewPage')) },
-  { path: '/purchase-imports/templates', permission: 'imports.approve', Component: lazy(() => import('@/pages/purchaseManager/MappingTemplatesPage')) },
-  { path: '/purchase-returns', permission: 'purchases.edit', Component: lazy(() => import('@/pages/purchaseManager/PurchaseReturnsPage')) },
+  { path: '/purchase-imports/:id/review', permissionsAny: ['imports.view', 'imports.purchases.view', 'imports.purchases.review'], Component: lazy(() => import('@/pages/purchaseManager/ImportReviewPage')) },
+  { path: '/purchase-imports/templates', permissionsAny: ['imports.approve', 'imports.templates.manage', 'imports.purchases.view'], Component: lazy(() => import('@/pages/purchaseManager/MappingTemplatesPage')) },
+  { path: '/purchase-returns', permissionsAny: ['purchases.edit', 'purchases.return.view'], Component: lazy(() => import('@/pages/purchaseManager/PurchaseReturnsPage')) },
 ];

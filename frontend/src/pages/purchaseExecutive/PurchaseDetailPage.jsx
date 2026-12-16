@@ -1,11 +1,34 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuArrowLeft, LuCircleCheck, LuCircleX, LuBan, LuTruck, LuPencil } from 'react-icons/lu';
+import {
+  LuArrowLeft,
+  LuCircleCheck,
+  LuCircleX,
+  LuBan,
+  LuTruck,
+  LuPencil,
+  LuSend,
+  LuCopy,
+  LuCornerDownLeft,
+  LuUpload,
+} from 'react-icons/lu';
 import { vendorsSelectors } from '@/store/slices/mastersSlice';
-import { approvePurchaseThunk, rejectPurchaseThunk, cancelPurchaseThunk } from '@/store/thunks/purchaseThunks';
+import {
+  fetchPurchaseByIdThunk,
+  submitPurchaseThunk,
+  approvePurchaseThunk,
+  rejectPurchaseThunk,
+  returnPurchaseForChangesThunk,
+  cancelPurchaseThunk,
+  clonePurchaseThunk,
+  uploadPurchaseAttachmentThunk,
+  deletePurchaseAttachmentThunk,
+  downloadPurchaseAttachmentThunk,
+} from '@/store/thunks/purchaseThunks';
+import { pushToast } from '@/store/actions';
 import { buildPurchaseJournal } from '@/utils/accounting';
-import { formatINR, formatDate } from '@/utils/formatters';
+import { formatINR, formatDate, toPaise } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -20,19 +43,42 @@ export default function PurchaseDetailPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
+  const fileInputRef = useRef(null);
 
-  const purchase = useSelector((state) => state.purchases.purchases.find((p) => p.id === id));
+  const purchase = useSelector((state) => {
+    if (state.purchases.selectedPurchase?.id === id) return state.purchases.selectedPurchase;
+    return state.purchases.purchases.find((p) => p.id === id) || null;
+  });
+  const loading = useSelector((state) => state.purchases.loading);
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const pickups = useSelector((state) => state.pickups.pickups.filter((pk) => pk.purchaseId === id));
-  const threshold = useSelector((state) => state.admin.approvalRules.find((r) => r.module === 'Purchase')?.thresholdPaise || 10000000);
-  const currentUser = useSelector((state) => state.auth.currentUser);
 
-  const [dialog, setDialog] = useState(null); // 'approve' | 'reject' | 'cancel'
+  const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'duplicateSubmit'
   const [busy, setBusy] = useState(false);
 
-  const vendor = purchase ? vendorsMap[purchase.vendorId] : null;
-  const journalLines = useMemo(() => buildPurchaseJournal(purchase, vendor?.name), [purchase, vendor]);
+  useEffect(() => {
+    if (id) dispatch(fetchPurchaseByIdThunk(id));
+  }, [dispatch, id]);
+
+  const vendor = purchase?.vendor || (purchase ? vendorsMap[purchase.vendorId] : null);
+
+  const journalLines = useMemo(() => {
+    if (purchase?.journalEntry?.lines?.length) {
+      return purchase.journalEntry.lines.map((l) => ({
+        accountId: l.accountId,
+        accountName: l.account?.name || l.accountCode || 'Account',
+        partyName: l.party?.name || vendor?.name,
+        debitPaise: toPaise(l.debit),
+        creditPaise: toPaise(l.credit),
+      }));
+    }
+    return buildPurchaseJournal(purchase, vendor?.name);
+  }, [purchase, vendor]);
+
+  if (loading && !purchase) {
+    return <div className="p-8 text-center text-xs text-muted">Loading purchase voucher...</div>;
+  }
 
   if (!purchase) {
     return (
@@ -43,29 +89,81 @@ export default function PurchaseDetailPage() {
     );
   }
 
-  const needsOwner = purchase.finalAmountPaise > threshold;
-  const canApproveHere =
-    can('purchases.approve') &&
-    (purchase.status === 'Pending Approval' || purchase.status === 'Draft') &&
-    (!needsOwner || currentUser?.roleCode === 'OW');
+  const isDraftOrReturned = purchase.status === 'Draft' || purchase.status === 'Returned';
+  const isPendingApproval = purchase.status === 'Pending Approval';
+  const expectedLevelNo = purchase.approvalInstance?.currentLevelNo || undefined;
 
-  const handleConfirm = async (reason) => {
+  const handleConfirm = async (reasonOrComment) => {
     setBusy(true);
     try {
-      if (dialog === 'approve') await dispatch(approvePurchaseThunk(purchase.id)).unwrap();
-      if (dialog === 'reject') await dispatch(rejectPurchaseThunk({ id: purchase.id, reason })).unwrap();
-      if (dialog === 'cancel') await dispatch(cancelPurchaseThunk({ id: purchase.id, reason })).unwrap();
+      if (dialog === 'submit') {
+        try {
+          await dispatch(submitPurchaseThunk({ id: purchase.id })).unwrap();
+        } catch (err) {
+          if (err?.code === 'DUPLICATE_PURCHASE' || err?.status === 409) {
+            setDialog('duplicateSubmit');
+            return;
+          }
+          throw err;
+        }
+      } else if (dialog === 'duplicateSubmit') {
+        await dispatch(submitPurchaseThunk({ id: purchase.id, confirmDuplicate: true })).unwrap();
+      } else if (dialog === 'approve') {
+        await dispatch(approvePurchaseThunk({ id: purchase.id, comment: reasonOrComment, expectedLevelNo })).unwrap();
+      } else if (dialog === 'reject') {
+        await dispatch(rejectPurchaseThunk({ id: purchase.id, comment: reasonOrComment, expectedLevelNo })).unwrap();
+      } else if (dialog === 'return') {
+        await dispatch(returnPurchaseForChangesThunk({ id: purchase.id, comment: reasonOrComment, expectedLevelNo })).unwrap();
+      } else if (dialog === 'cancel') {
+        await dispatch(cancelPurchaseThunk({ id: purchase.id, reason: reasonOrComment })).unwrap();
+      }
       setDialog(null);
+      dispatch(fetchPurchaseByIdThunk(purchase.id));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
     } finally {
       setBusy(false);
     }
   };
 
+  const handleClone = async () => {
+    setBusy(true);
+    try {
+      const cloned = await dispatch(clonePurchaseThunk({ id: purchase.id })).unwrap();
+      navigate(`/purchases/${cloned.id}/edit`);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to clone purchase.' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadBill = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    try {
+      await dispatch(uploadPurchaseAttachmentThunk({ purchaseId: purchase.id, file })).unwrap();
+      dispatch(fetchPurchaseByIdThunk(purchase.id));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Upload failed.' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const attachmentsList = purchase.attachments?.length
+    ? purchase.attachments
+    : purchase.billAttachment
+    ? [purchase.billAttachment]
+    : [];
+
   return (
     <div>
       <PageHeader
         title={purchase.voucherNumber}
-        subtitle={`Vendor: ${vendor?.name || purchase.vendorId} • Date: ${formatDate(purchase.date)}`}
+        subtitle={`Vendor: ${vendor?.name || purchase.vendorId} • Date: ${formatDate(purchase.date)}${purchase.billNumber ? ` • Bill #${purchase.billNumber}` : ''}`}
         badge={
           <div className="flex items-center gap-1.5">
             <Badge status={purchase.source} />
@@ -76,23 +174,31 @@ export default function PurchaseDetailPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/purchases')}>Back</Button>
-            {can('purchases.edit') && (purchase.status === 'Draft' || purchase.status === 'Pending Approval') && (
+            {canAny(['purchases.edit', 'purchases.update']) && isDraftOrReturned && (
               <Button variant="outline" size="sm" icon={LuPencil} onClick={() => navigate(`/purchases/${purchase.id}/edit`)}>Edit</Button>
+            )}
+            {canAny(['purchases.submit', 'purchases.create']) && isDraftOrReturned && (
+              <Button size="sm" icon={LuSend} loading={busy} onClick={() => setDialog('submit')}>Submit</Button>
+            )}
+            {can('purchases.create') && (
+              <Button variant="outline" size="sm" icon={LuCopy} loading={busy} onClick={handleClone}>Clone</Button>
             )}
             {can('pickups.create') && purchase.status === 'Approved' && (
               <Button variant="outline" size="sm" icon={LuTruck} onClick={() => navigate(`/pickups/new?purchaseId=${purchase.id}`)}>
                 Schedule Pickup
               </Button>
             )}
-            {canApproveHere && (
-              <Button size="sm" icon={LuCircleCheck} onClick={() => setDialog('approve')}>Approve</Button>
+            {can('purchases.approve') && isPendingApproval && (
+              <>
+                <Button size="sm" icon={LuCircleCheck} onClick={() => setDialog('approve')}>Approve</Button>
+                <Button variant="outline" size="sm" icon={LuCornerDownLeft} onClick={() => setDialog('return')}>Send Back</Button>
+                <Button variant="danger" size="sm" icon={LuCircleX} onClick={() => setDialog('reject')}>Reject</Button>
+              </>
             )}
-            {can('purchases.approve') && purchase.status === 'Pending Approval' && (
-              <Button variant="danger" size="sm" icon={LuCircleX} onClick={() => setDialog('reject')}>Reject</Button>
-            )}
-            {can('purchases.cancel') && purchase.status === 'Approved' && (
-              <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>Cancel Voucher</Button>
-            )}
+            {canAny(['purchases.cancel', 'purchases.update', 'purchases.edit']) &&
+              (purchase.status === 'Approved' || isPendingApproval) && (
+                <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>Cancel Voucher</Button>
+              )}
           </div>
         }
       />
@@ -115,8 +221,8 @@ export default function PurchaseDetailPage() {
                 <tbody className="divide-y divide-border/60">
                   {(purchase.lines || []).map((l) => (
                     <tr key={l.id}>
-                      <td className="p-2 font-medium">{l.productName}</td>
-                      <td className="p-2 text-muted">{l.category}</td>
+                      <td className="p-2 font-medium">{l.product?.name || l.productName}</td>
+                      <td className="p-2 text-muted">{l.product?.category?.name || l.category || '—'}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{Number(l.weightKg).toFixed(3)} KG</td>
                       <td className="p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
@@ -133,11 +239,14 @@ export default function PurchaseDetailPage() {
               <div><span className="text-muted">Labour:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.labourPaise)}</span></div>
               <div><span className="text-muted">Commission:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.commissionPaise)}</span></div>
               <div><span className="text-muted">Other:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.otherExpensesPaise)}</span></div>
-              <div className="font-bold text-sm"><span className="text-muted">Final Total:</span> <span className="tabular-nums-slashed text-accent">{formatINR(purchase.finalAmountPaise)}</span></div>
+              <div className="font-bold text-sm"><span className="text-muted">Net Payable:</span> <span className="tabular-nums-slashed text-accent">{formatINR(purchase.finalAmountPaise)}</span></div>
             </div>
           </Card>
 
-          <JournalEntryPreview entries={journalLines} />
+          <JournalEntryPreview
+            entries={journalLines}
+            title={purchase.journalEntry?.entryNumber ? `Posted Journal (${purchase.journalEntry.entryNumber})` : 'Accounting Journal Impact'}
+          />
 
           <Card title="Linked Material Pickups" subtitle={`${pickups.length} pickup(s) linked to this purchase`}>
             {pickups.length === 0 ? (
@@ -166,8 +275,48 @@ export default function PurchaseDetailPage() {
           <Card title="Approval & Audit Trail">
             <ApprovalTimeline record={purchase} />
           </Card>
-          <Card title="Purchase Bill Attachment">
-            <AttachmentViewer attachments={purchase.billAttachment ? [purchase.billAttachment] : []} emptyText="No vendor bill attached." />
+
+          <Card
+            title="Purchase Bill Attachments"
+            action={
+              canAny(['purchases.edit', 'purchases.update']) && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    className="hidden"
+                    onChange={handleUploadBill}
+                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    icon={LuUpload}
+                    loading={busy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Upload Bill
+                  </Button>
+                </>
+              )
+            }
+          >
+            <AttachmentViewer
+              attachments={attachmentsList}
+              emptyText="No vendor bill attached."
+              customGetUrl={(att) =>
+                dispatch(downloadPurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })).unwrap()
+              }
+              onDelete={
+                canAny(['purchases.edit', 'purchases.update'])
+                  ? async (att) => {
+                      await dispatch(
+                        deletePurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })
+                      ).unwrap();
+                    }
+                  : undefined
+              }
+            />
           </Card>
         </div>
       </div>
@@ -177,17 +326,45 @@ export default function PurchaseDetailPage() {
         onClose={() => setDialog(null)}
         onConfirm={handleConfirm}
         loading={busy}
-        title={dialog === 'approve' ? 'Approve Purchase' : dialog === 'reject' ? 'Reject Purchase' : 'Cancel Purchase Voucher'}
+        title={
+          dialog === 'submit'
+            ? 'Submit Purchase for Approval'
+            : dialog === 'duplicateSubmit'
+            ? 'Confirm Possible Duplicate'
+            : dialog === 'approve'
+            ? 'Approve Purchase'
+            : dialog === 'return'
+            ? 'Send Back for Changes'
+            : dialog === 'reject'
+            ? 'Reject Purchase'
+            : 'Cancel Purchase Voucher'
+        }
         message={
-          dialog === 'approve'
-            ? `Approve ${purchase.voucherNumber} for ${formatINR(purchase.finalAmountPaise)} and post to vendor ledger?`
+          dialog === 'submit'
+            ? `Submit ${purchase.voucherNumber} (${formatINR(purchase.finalAmountPaise)}) into the approval chain?`
+            : dialog === 'duplicateSubmit'
+            ? 'A similar purchase exists for this vendor/bill/date. Submit anyway?'
+            : dialog === 'approve'
+            ? `Approve ${purchase.voucherNumber} for ${formatINR(purchase.finalAmountPaise)}?`
+            : dialog === 'return'
+            ? `Send ${purchase.voucherNumber} back to the creator for edits?`
             : dialog === 'reject'
             ? `Reject ${purchase.voucherNumber}?`
-            : `Cancel ${purchase.voucherNumber}? This reverses the accounting impact while retaining the audit record.`
+            : `Cancel ${purchase.voucherNumber}? This posts a reversing journal entry if already approved.`
         }
-        confirmLabel={dialog === 'approve' ? 'Approve Purchase' : dialog === 'reject' ? 'Reject' : 'Cancel Voucher'}
-        confirmVariant={dialog === 'approve' ? 'primary' : 'danger'}
-        requireReason={dialog === 'reject' || dialog === 'cancel'}
+        confirmLabel={
+          dialog === 'submit' || dialog === 'duplicateSubmit'
+            ? 'Submit'
+            : dialog === 'approve'
+            ? 'Approve Purchase'
+            : dialog === 'return'
+            ? 'Send Back'
+            : dialog === 'reject'
+            ? 'Reject'
+            : 'Cancel Voucher'
+        }
+        confirmVariant={dialog === 'reject' || dialog === 'cancel' ? 'danger' : 'primary'}
+        requireReason={dialog === 'reject' || dialog === 'return' || dialog === 'cancel'}
       />
     </div>
   );

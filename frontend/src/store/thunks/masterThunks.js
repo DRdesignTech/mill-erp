@@ -81,6 +81,28 @@ export const fetchVendorTypesThunk = createAsyncThunk(
   }
 );
 
+export const createVendorTypeThunk = createAsyncThunk(
+  'masters/createVendorType',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await masterService.createVendorType(payload);
+    } catch (err) {
+      return rejectError(err, 'Failed to create vendor type', rejectWithValue);
+    }
+  }
+);
+
+export const updateVendorTypeThunk = createAsyncThunk(
+  'masters/updateVendorType',
+  async ({ id, ...payload }, { rejectWithValue }) => {
+    try {
+      return await masterService.updateVendorType(id, payload);
+    } catch (err) {
+      return rejectError(err, 'Failed to update vendor type', rejectWithValue);
+    }
+  }
+);
+
 // ---- Product Categories & Products ----
 export const fetchProductCategoriesThunk = createAsyncThunk(
   'masters/fetchProductCategories',
@@ -100,6 +122,17 @@ export const createProductCategoryThunk = createAsyncThunk(
       return await masterService.createProductCategory(payload);
     } catch (err) {
       return rejectError(err, 'Failed to create category', rejectWithValue);
+    }
+  }
+);
+
+export const updateProductCategoryThunk = createAsyncThunk(
+  'masters/updateProductCategory',
+  async ({ id, ...payload }, { rejectWithValue }) => {
+    try {
+      return await masterService.updateProductCategory(id, payload);
+    } catch (err) {
+      return rejectError(err, 'Failed to update category', rejectWithValue);
     }
   }
 );

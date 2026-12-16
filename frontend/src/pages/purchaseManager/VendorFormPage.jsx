@@ -25,8 +25,13 @@ export default function VendorFormPage() {
   const count = useSelector(vendorsSelectors.selectTotal);
   const currentUser = useSelector((state) => state.auth.currentUser);
 
+  const [lookupTypes, setLookupTypes] = useState([]);
+
   useEffect(() => {
     dispatch(fetchVendorTypesThunk());
+    masterService.lookupVendorTypes().then((list) => {
+      if (Array.isArray(list)) setLookupTypes(list);
+    }).catch(() => {});
   }, [dispatch]);
 
   const [form, setForm] = useState(() =>
@@ -57,6 +62,15 @@ export default function VendorFormPage() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!isEdit || !id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    masterService.getParty(id)
+      .then((fresh) => {
+        if (fresh) setForm((prev) => ({ ...prev, ...fresh }));
+      })
+      .catch(() => {});
+  }, [isEdit, id]);
+
   useUnsavedWarning(dirty);
 
   const setField = (k, v) => {
@@ -70,7 +84,8 @@ export default function VendorFormPage() {
     setApiError('');
     setDuplicateMatch(null);
     try {
-      const matchedType = vendorTypes.find((t) => t.name === form.vendorType || t.id === form.vendorTypeId);
+      const allTypes = vendorTypes.length ? vendorTypes : lookupTypes;
+      const matchedType = allTypes.find((t) => t.name === form.vendorType || t.id === form.vendorTypeId);
       const payload = {
         ...form,
         vendorTypeId: matchedType?.id || form.vendorTypeId || undefined,

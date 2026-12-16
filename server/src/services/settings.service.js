@@ -18,16 +18,19 @@ async function getSettings() {
   return {
     company: out.company || DEFAULT_SETTINGS.company,
     operations: out.operations || DEFAULT_SETTINGS.operations,
+    purchase: out.purchase || DEFAULT_SETTINGS.purchase,
+    approval: out.approval || DEFAULT_SETTINGS.approval,
+    import: out.import || DEFAULT_SETTINGS.import,
     versions,
   };
 }
 
 async function updateSettings(payload, { actorUserId, ip = null, requestId = null }) {
-  const allowedKeys = ['company', 'operations'];
+  const allowedKeys = ['company', 'operations', 'purchase', 'approval', 'import'];
   const keysToUpdate = allowedKeys.filter((k) => payload[k] !== undefined);
 
   if (keysToUpdate.length === 0) {
-    throw new AppError('VALIDATION_ERROR', 'Provide at least one settings section (company or operations)', [
+    throw new AppError('VALIDATION_ERROR', 'Provide at least one settings section (company, operations, purchase, approval, or import)', [
       { field: 'body', message: 'Nothing to update' },
     ]);
   }

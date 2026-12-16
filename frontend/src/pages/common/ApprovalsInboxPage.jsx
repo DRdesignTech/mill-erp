@@ -1,15 +1,29 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuCircleCheck, LuCircleX, LuEye } from 'react-icons/lu';
+import { LuCircleCheck, LuCircleX, LuCornerDownLeft, LuEye, LuRefreshCw } from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
-import { approvePurchaseThunk, rejectPurchaseThunk } from '@/store/thunks/purchaseThunks';
+import {
+  fetchApprovalInboxThunk,
+  fetchApprovalInboxCountThunk,
+  fetchApprovalHistoryThunk,
+} from '@/store/thunks/approvalThunks';
+import {
+  approvePurchaseThunk,
+  rejectPurchaseThunk,
+  returnPurchaseForChangesThunk,
+  approvePurchaseReturnThunk,
+  rejectPurchaseReturnThunk,
+  returnPurchaseReturnForChangesThunk,
+} from '@/store/thunks/purchaseThunks';
+import { fetchImportBatchesThunk } from '@/store/thunks/purchaseImportThunks';
 import {
   approveReceiptThunk,
   approvePaymentThunk,
   approveExpenseThunk,
 } from '@/store/thunks/salesFinanceThunks';
-import { formatINR, formatDate } from '@/utils/formatters';
+import { pushToast } from '@/store/actions';
+import { formatINR, formatDate, formatDateTime, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
@@ -31,58 +45,185 @@ const inboxCol = (col) => alignCol(col, COL_OPTS);
 export default function ApprovalsInboxPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
 
-  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.status === 'Pending Approval'));
-  const excelImports = useSelector((state) =>
-    state.purchases.excelImports.filter((i) => i.status === 'Ready for Review' || i.status === 'Needs Mapping')
-  );
+  const inbox = useSelector((state) => state.approvals.inbox);
+  const inboxCount = useSelector((state) => state.approvals.inboxCount);
+  const history = useSelector((state) => state.approvals.history);
+  const loading = useSelector((state) => state.approvals.loading);
+  const batches = useSelector((state) => state.purchaseImports.batches);
+
   const receipts = useSelector((state) => state.salesFinance.receipts.filter((r) => r.status === 'Pending Approval'));
   const payments = useSelector((state) => state.salesFinance.payments.filter((p) => p.status === 'Pending Approval'));
   const expenses = useSelector((state) => state.salesFinance.expenses.filter((e) => e.status === 'Pending Approval'));
 
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const customersMap = useSelector(customersSelectors.selectEntities);
-  const [tab, setTab] = useState(can('purchases.approve') ? 'purchases' : 'receipts');
-  const [rejectTarget, setRejectTarget] = useState(null);
+
+  const [tab, setTab] = useState(can('purchases.approve') ? 'purchases' : 'returns');
+  const [commentDialog, setCommentDialog] = useState(null); // { mode: 'reject'|'return', item }
+  const [busy, setBusy] = useState(false);
+
+  const refreshInbox = () => {
+    dispatch(fetchApprovalInboxThunk({ pageSize: 100 }));
+    dispatch(fetchApprovalInboxCountThunk());
+    dispatch(fetchApprovalHistoryThunk({ pageSize: 50 }));
+    if (canAny(['imports.approve', 'imports.purchases.approve', 'imports.purchases.view'])) {
+      dispatch(fetchImportBatchesThunk({ pageSize: 50 }));
+    }
+  };
+
+  useEffect(() => {
+    refreshInbox();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch]);
+
+  const purchaseItems = useMemo(() => inbox.filter((i) => i.entityType === 'PURCHASE'), [inbox]);
+  const returnItems = useMemo(() => inbox.filter((i) => i.entityType === 'PURCHASE_RETURN'), [inbox]);
+  const importReviewFiles = useMemo(() => {
+    const out = [];
+    (batches || []).forEach((b) => {
+      (b.files || []).forEach((f) => {
+        if (f.rawStatus === 'READY_FOR_REVIEW' || f.rawStatus === 'NEEDS_MAPPING' || f.rawStatus === 'PARTIALLY_APPROVED') {
+          out.push(f);
+        }
+      });
+    });
+    return out;
+  }, [batches]);
 
   const tabItems = useMemo(() => {
     const items = [];
-    if (can('purchases.approve')) items.push({ key: 'purchases', label: 'Purchases', count: purchases.length });
-    if (can('imports.approve')) items.push({ key: 'imports', label: 'Excel Batches', count: excelImports.length });
+    if (can('purchases.approve')) {
+      items.push({
+        key: 'purchases',
+        label: 'Purchases',
+        count: inboxCount?.byEntityType?.PURCHASE ?? purchaseItems.length,
+      });
+    }
+    if (canAny(['purchases.return.approve', 'purchases.approve'])) {
+      items.push({
+        key: 'returns',
+        label: 'Purchase Returns',
+        count: inboxCount?.byEntityType?.PURCHASE_RETURN ?? returnItems.length,
+      });
+    }
+    if (canAny(['imports.approve', 'imports.purchases.approve'])) {
+      items.push({ key: 'imports', label: 'Excel Batches', count: importReviewFiles.length });
+    }
     if (can('receipts.approve')) items.push({ key: 'receipts', label: 'Receipts', count: receipts.length });
     if (can('payments.approve')) items.push({ key: 'payments', label: 'Payments', count: payments.length });
     if (can('expenses.approve')) items.push({ key: 'expenses', label: 'Expenses', count: expenses.length });
+    items.push({ key: 'history', label: 'Decision History', count: history.length });
     return items;
-  }, [can, purchases.length, excelImports.length, receipts.length, payments.length, expenses.length]);
+  }, [can, canAny, inboxCount, purchaseItems.length, returnItems.length, importReviewFiles.length, receipts.length, payments.length, expenses.length, history.length]);
 
   const activeTab = tabItems.some((t) => t.key === tab) ? tab : tabItems[0]?.key;
 
+  const handleApproveItem = async (item) => {
+    setBusy(true);
+    try {
+      if (item.entityType === 'PURCHASE') {
+        await dispatch(approvePurchaseThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+      } else if (item.entityType === 'PURCHASE_RETURN') {
+        await dispatch(approvePurchaseReturnThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+      }
+      refreshInbox();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Approval failed.' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDialogConfirm = async (comment) => {
+    if (!commentDialog?.item) return;
+    const { mode, item } = commentDialog;
+    setBusy(true);
+    try {
+      if (item.entityType === 'PURCHASE') {
+        if (mode === 'reject') {
+          await dispatch(rejectPurchaseThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        } else {
+          await dispatch(returnPurchaseForChangesThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        }
+      } else if (item.entityType === 'PURCHASE_RETURN') {
+        if (mode === 'reject') {
+          await dispatch(rejectPurchaseReturnThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        } else {
+          await dispatch(returnPurchaseReturnForChangesThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        }
+      }
+      setCommentDialog(null);
+      refreshInbox();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div>
-      <PageHeader title="Approvals Inbox" subtitle="Pending financial vouchers and uploaded Excel batches requiring authorization" />
+      <PageHeader
+        title="Approvals Inbox"
+        subtitle={`Pending financial vouchers and uploaded Excel batches requiring authorization (${inboxCount?.total ?? inbox.length} active)`}
+        actions={
+          <Button size="sm" variant="outline" icon={LuRefreshCw} loading={loading} onClick={refreshInbox}>
+            Refresh
+          </Button>
+        }
+      />
 
       <Tabs tabs={tabItems} activeTab={activeTab} onChange={setTab} className="mb-4" />
 
       {activeTab === 'purchases' && (
         <DataTable
-          data={purchases}
+          data={purchaseItems}
           scrollClassName={TABLE_SCROLL_CLASS}
           columns={[
-            inboxCol({ key: 'voucherNumber', label: 'Voucher #', render: (r) => <span className="font-bold">{r.voucherNumber}</span> }),
-            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
-            inboxCol({ key: 'vendorId', label: 'Vendor', render: (r) => renderTruncated(vendorsMap[r.vendorId]?.name || r.vendorId, 'max-w-[120px] lg:max-w-[130px] xl:max-w-[220px]') }),
-            inboxCol({ key: 'finalAmountPaise', label: 'Final Amount', align: 'right', cellClassName: 'font-medium', render: (r) => formatINR(r.finalAmountPaise) }),
-            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({ key: 'documentNumber', label: 'Voucher #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.purchaseDate || r.submittedAt) }),
+            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.entity?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
+            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
+            inboxCol({ key: 'amount', label: 'Final Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amount || r.entity?.netPayable)) }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
             inboxCol({
               key: 'actions',
               label: 'Action',
               align: 'right',
               render: (r) => (
                 <div className="inline-flex items-center justify-end gap-1">
-                  <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(`/purchases/${r.id}`)}>View</Button>
-                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} onClick={() => dispatch(approvePurchaseThunk(r.id))}>Approve</Button>
-                  <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setRejectTarget({ type: 'purchase', id: r.id, label: r.voucherNumber })}>Reject</Button>
+                  <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(`/purchases/${r.entityId}`)}>View</Button>
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
+                  <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
+                </div>
+              ),
+            }),
+          ]}
+        />
+      )}
+
+      {activeTab === 'returns' && (
+        <DataTable
+          data={returnItems}
+          scrollClassName={TABLE_SCROLL_CLASS}
+          columns={[
+            inboxCol({ key: 'documentNumber', label: 'Return #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.returnDate || r.submittedAt) }),
+            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.entity?.purchase?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
+            inboxCol({ key: 'amount', label: 'Return Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amount || r.entity?.netAmount)) }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({
+              key: 'actions',
+              label: 'Action',
+              align: 'right',
+              render: (r) => (
+                <div className="inline-flex items-center justify-end gap-1">
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
+                  <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
                 </div>
               ),
             }),
@@ -92,18 +233,20 @@ export default function ApprovalsInboxPage() {
 
       {activeTab === 'imports' && (
         <DataTable
-          data={excelImports}
+          data={importReviewFiles}
           scrollClassName={TABLE_SCROLL_CLASS}
           columns={[
             inboxCol({ key: 'fileName', label: 'Excel File', render: (r) => <span title={r.fileName} className="block max-w-[240px] xl:max-w-[360px] truncate font-bold">{r.fileName}</span> }),
-            inboxCol({ key: 'rows', label: 'Rows', align: 'right', render: (r) => r.rows?.length || 0 }),
+            inboxCol({ key: 'totalRows', label: 'Rows', align: 'right', render: (r) => r.totalRows || 0 }),
+            inboxCol({ key: 'validRows', label: 'Valid', align: 'right', render: (r) => r.validRows || 0 }),
+            inboxCol({ key: 'errorRows', label: 'Errors', align: 'right', render: (r) => r.errorRows || 0 }),
             inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className="!px-1.5 !text-[11px]" /> }),
             inboxCol({
               key: 'actions',
               label: 'Action',
               align: 'right',
               render: (r) => (
-                <Button size="xs" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(r.status === 'Needs Mapping' ? `/purchase-imports/${r.id}/mapping` : `/purchase-imports/${r.id}/review`)}>
+                <Button size="xs" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(r.rawStatus === 'NEEDS_MAPPING' ? `/purchase-imports/${r.id}/mapping` : `/purchase-imports/${r.id}/review`)}>
                   Open Review
                 </Button>
               ),
@@ -181,19 +324,34 @@ export default function ApprovalsInboxPage() {
         />
       )}
 
+      {activeTab === 'history' && (
+        <DataTable
+          data={history}
+          scrollClassName={TABLE_SCROLL_CLASS}
+          columns={[
+            inboxCol({ key: 'actedAt', label: 'Date / Time', cellClassName: 'tabular-nums-slashed', render: (r) => formatDateTime(r.actedAt || r.createdAt) }),
+            inboxCol({ key: 'entityType', label: 'Module', render: (r) => r.instance?.entityType || r.entityType || '—' }),
+            inboxCol({ key: 'documentNumber', label: 'Document #', render: (r) => <span className="font-bold">{r.documentNumber || r.instance?.documentNumber || '—'}</span> }),
+            inboxCol({ key: 'action', label: 'Decision', render: (r) => <Badge status={r.action || r.decision} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({ key: 'actor', label: 'Acted By', render: (r) => r.actor?.name || r.actorId || '—' }),
+            inboxCol({ key: 'comment', label: 'Comment', render: (r) => renderTruncated(r.comment || '—', 'max-w-[160px] xl:max-w-[260px]') }),
+          ]}
+        />
+      )}
+
       <ConfirmDialog
-        open={Boolean(rejectTarget)}
-        onClose={() => setRejectTarget(null)}
-        onConfirm={async (reason) => {
-          if (rejectTarget?.type === 'purchase') {
-            await dispatch(rejectPurchaseThunk({ id: rejectTarget.id, reason })).unwrap();
-          }
-          setRejectTarget(null);
-        }}
-        title={`Reject ${rejectTarget?.label || ''}`}
-        message="Please provide a rejection reason for the audit log."
-        confirmLabel="Reject"
-        confirmVariant="danger"
+        open={Boolean(commentDialog)}
+        onClose={() => setCommentDialog(null)}
+        onConfirm={handleDialogConfirm}
+        loading={busy}
+        title={
+          commentDialog?.mode === 'reject'
+            ? `Reject ${commentDialog?.item?.documentNumber || 'Voucher'}`
+            : `Return ${commentDialog?.item?.documentNumber || 'Voucher'} for Changes`
+        }
+        message="Please provide a clear reason/comment (at least 3 characters)."
+        confirmLabel={commentDialog?.mode === 'reject' ? 'Reject' : 'Send Back'}
+        confirmVariant={commentDialog?.mode === 'reject' ? 'danger' : 'primary'}
         requireReason
       />
     </div>

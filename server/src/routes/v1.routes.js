@@ -19,6 +19,13 @@ const partyImportRoutes = require('./partyImport.routes');
 const partyRoutes = require('./party.routes');
 const lookupRoutes = require('./lookup.routes');
 const accountingRoutes = require('./accounting.routes');
+const purchaseRoutes = require('./purchase.routes');
+const purchaseReturnRoutes = require('./purchaseReturn.routes');
+const approvalRoutes = require('./approval.routes');
+const purchaseImportRoutes = require('./purchaseImport.routes');
+const purchaseController = require('../controllers/purchase.controller');
+const validate = require('../middlewares/validate');
+const { z } = require('zod');
 
 const router = express.Router();
 
@@ -45,5 +52,29 @@ router.use('/lookups', lookupRoutes);
 
 // M2 Accounting Core routes
 router.use('/accounting', accountingRoutes);
+
+// M3 Purchases, Returns, Approvals & History routes
+router.use('/purchases', purchaseRoutes);
+router.use('/purchase-returns', purchaseReturnRoutes);
+router.use('/approvals', approvalRoutes);
+
+// M4 Excel Automation routes
+router.use('/imports/purchases', purchaseImportRoutes);
+router.get(
+  '/vendors/:id/purchase-history',
+  authenticate,
+  requirePermission('purchases.history.view'),
+  validate({
+    params: z.object({ id: z.string().uuid('Invalid vendor ID') }),
+    query: z.object({
+      page: z.coerce.number().int().positive().optional(),
+      pageSize: z.coerce.number().int().positive().max(100).optional(),
+      from: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+      to: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+      status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED']).optional()),
+    }),
+  }),
+  purchaseController.getVendorPurchaseHistory
+);
 
 module.exports = router;

@@ -1,184 +1,215 @@
-import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { SEED_PURCHASES, SEED_PURCHASE_RETURNS } from '@/dummyData/purchases';
-import { SEED_PURCHASE_IMPORTS, SEED_MAPPING_TEMPLATES } from '@/dummyData/excelImports';
-import { purchaseService } from '@/services/purchaseService';
-import { formatVoucherNumber } from '@/utils/formatters';
-import { VOUCHER_PREFIXES } from '@/utils/constants';
+import { createSlice } from '@reduxjs/toolkit';
 import { resetDemoAction } from '@/store/actions';
 import {
-  approveImportRowsThunk,
+  calculatePurchaseTotalsThunk,
+  fetchPurchaseSummaryThunk,
+  fetchPurchasesThunk,
+  fetchPurchaseByIdThunk,
+  savePurchaseThunk,
+  submitPurchaseThunk,
   approvePurchaseThunk,
   rejectPurchaseThunk,
+  returnPurchaseForChangesThunk,
   cancelPurchaseThunk,
+  clonePurchaseThunk,
+  uploadPurchaseAttachmentThunk,
+  deletePurchaseAttachmentThunk,
+  fetchPurchaseReturnsThunk,
+  fetchPurchaseReturnByIdThunk,
+  savePurchaseReturnThunk,
+  submitPurchaseReturnThunk,
+  approvePurchaseReturnThunk,
+  rejectPurchaseReturnThunk,
+  returnPurchaseReturnForChangesThunk,
+  cancelPurchaseReturnThunk,
+  fetchVendorPurchaseHistoryThunk,
+  fetchProductPurchaseHistoryThunk,
 } from '@/store/thunks/purchaseThunks';
 
 const getInitialState = () => ({
-  purchases: SEED_PURCHASES,
-  purchaseReturns: SEED_PURCHASE_RETURNS,
-  excelImports: SEED_PURCHASE_IMPORTS,
-  mappingTemplates: SEED_MAPPING_TEMPLATES,
-  nextPurchaseSeq: SEED_PURCHASES.length + 1,
-  nextReturnSeq: SEED_PURCHASE_RETURNS.length + 1,
+  purchases: [],
+  purchasesMeta: { page: 1, pageSize: 50, total: 0 },
+  selectedPurchase: null,
+  purchaseSummary: null,
+  calculatedTotals: null,
+
+  purchaseReturns: [],
+  purchaseReturnsMeta: { page: 1, pageSize: 50, total: 0 },
+  selectedPurchaseReturn: null,
+
+  vendorHistory: null,
+  productHistory: null,
+
+  // Legacy array keys retained as safe empty arrays for existing selectors
+  excelImports: [],
+  mappingTemplates: [],
+
   loading: false,
+  saving: false,
   error: null,
 });
 
-export const savePurchaseThunk = createAsyncThunk('purchases/savePurchase', async (purchase, { getState }) => {
-  const seq = getState().purchases.nextPurchaseSeq;
-  const payload = {
-    ...purchase,
-    voucherNumber: purchase.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.purchase, seq),
-  };
-  return purchaseService.savePurchase(payload);
-});
+function upsertPurchase(state, purchase) {
+  if (!purchase) return;
+  const idx = state.purchases.findIndex((p) => p.id === purchase.id);
+  if (idx >= 0) state.purchases[idx] = { ...state.purchases[idx], ...purchase };
+  else state.purchases.unshift(purchase);
+  if (state.selectedPurchase?.id === purchase.id) {
+    state.selectedPurchase = { ...state.selectedPurchase, ...purchase };
+  }
+}
 
-export const savePurchaseReturnThunk = createAsyncThunk('purchases/savePurchaseReturn', async (ret, { getState }) => {
-  const seq = getState().purchases.nextReturnSeq;
-  const payload = {
-    ...ret,
-    returnNumber: ret.returnNumber || formatVoucherNumber(VOUCHER_PREFIXES.purchaseReturn, seq),
-  };
-  return purchaseService.savePurchaseReturn(payload);
-});
-
-export const processExcelUploadThunk = createAsyncThunk('purchases/processExcelUpload', async (payload, { getState }) => {
-  const state = getState();
-  return purchaseService.processExcelUpload({
-    ...payload,
-    vendors: Object.values(state.masters.vendors.entities),
-    products: Object.values(state.masters.products.entities),
-    templates: state.purchases.mappingTemplates,
-    existingPurchases: state.purchases.purchases,
-  });
-});
-
-export const saveMappingTemplateThunk = createAsyncThunk('purchases/saveTemplate', async (tpl) =>
-  purchaseService.saveMappingTemplate(tpl)
-);
+function upsertPurchaseReturn(state, ret) {
+  if (!ret) return;
+  const idx = state.purchaseReturns.findIndex((r) => r.id === ret.id);
+  if (idx >= 0) state.purchaseReturns[idx] = { ...state.purchaseReturns[idx], ...ret };
+  else state.purchaseReturns.unshift(ret);
+  if (state.selectedPurchaseReturn?.id === ret.id) {
+    state.selectedPurchaseReturn = { ...state.selectedPurchaseReturn, ...ret };
+  }
+}
 
 const purchasesSlice = createSlice({
   name: 'purchases',
   initialState: getInitialState(),
   reducers: {
-    updatePurchaseStatus(state, action) {
-      const { id, status, approvedBy, approvedAt, rejectReason, cancelReason } = action.payload;
-      const p = state.purchases.find((item) => item.id === id);
-      if (p) {
-        p.status = status;
-        if (approvedBy) p.approvedBy = approvedBy;
-        if (approvedAt) p.approvedAt = approvedAt;
-        if (rejectReason !== undefined) p.rejectReason = rejectReason;
-        if (cancelReason !== undefined) p.cancelReason = cancelReason;
-      }
+    clearSelectedPurchase: (state) => {
+      state.selectedPurchase = null;
+      state.calculatedTotals = null;
     },
-    updateExcelImport(state, action) {
-      const idx = state.excelImports.findIndex((imp) => imp.id === action.payload.id);
-      if (idx >= 0) {
-        state.excelImports[idx] = { ...state.excelImports[idx], ...action.payload };
-      }
-    },
-    addApprovedPurchasesBatch(state, action) {
-      const newPurchases = action.payload;
-      newPurchases.forEach((p) => {
-        const voucherNumber = p.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.purchase, state.nextPurchaseSeq);
-        state.nextPurchaseSeq += 1;
-        state.purchases.unshift({ ...p, voucherNumber });
-      });
-    },
-    deleteMappingTemplate(state, action) {
-      state.mappingTemplates = state.mappingTemplates.filter((t) => t.id !== action.payload);
+    clearPurchasesError: (state) => {
+      state.error = null;
     },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(savePurchaseThunk.pending, (state) => {
+      .addCase(resetDemoAction, () => getInitialState())
+      .addCase(calculatePurchaseTotalsThunk.fulfilled, (state, action) => {
+        state.calculatedTotals = action.payload;
+      })
+      .addCase(fetchPurchaseSummaryThunk.fulfilled, (state, action) => {
+        state.purchaseSummary = action.payload;
+      })
+      .addCase(fetchPurchasesThunk.pending, (state) => {
         state.loading = true;
         state.error = null;
       })
-      .addCase(savePurchaseThunk.fulfilled, (state, action) => {
+      .addCase(fetchPurchasesThunk.fulfilled, (state, action) => {
         state.loading = false;
-        const idx = state.purchases.findIndex((p) => p.id === action.payload.id);
-        if (idx >= 0) {
-          state.purchases[idx] = action.payload;
-        } else {
-          state.purchases.unshift(action.payload);
-          state.nextPurchaseSeq += 1;
-        }
+        state.purchases = action.payload.items || [];
+        state.purchasesMeta = action.payload.meta || state.purchasesMeta;
       })
-      .addCase(savePurchaseThunk.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.error.message;
-      })
-      .addCase(savePurchaseReturnThunk.fulfilled, (state, action) => {
-        state.purchaseReturns.unshift(action.payload);
-        state.nextReturnSeq += 1;
-        const p = state.purchases.find((item) => item.id === action.payload.purchaseId);
-        if (p && action.payload.status === 'Approved') {
-          p.status = 'Returned';
-        }
-      })
-      .addCase(processExcelUploadThunk.pending, (state) => {
+      .addCase(fetchPurchaseByIdThunk.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
-      .addCase(processExcelUploadThunk.fulfilled, (state, action) => {
+      .addCase(fetchPurchaseByIdThunk.fulfilled, (state, action) => {
         state.loading = false;
-        state.excelImports.unshift(action.payload);
+        state.selectedPurchase = action.payload;
+        upsertPurchase(state, action.payload);
       })
-      .addCase(processExcelUploadThunk.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.error.message;
+      .addCase(savePurchaseThunk.pending, (state) => {
+        state.saving = true;
+        state.error = null;
       })
-      .addCase(saveMappingTemplateThunk.fulfilled, (state, action) => {
-        const idx = state.mappingTemplates.findIndex((t) => t.id === action.payload.id);
-        if (idx >= 0) state.mappingTemplates[idx] = action.payload;
-        else state.mappingTemplates.unshift(action.payload);
+      .addCase(savePurchaseThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        state.selectedPurchase = action.payload;
+        upsertPurchase(state, action.payload);
       })
-      .addCase(approveImportRowsThunk.fulfilled, (state, action) => {
-        const { importId, updatedRows, importStatus, approvedPurchases } = action.payload;
-        const impIdx = state.excelImports.findIndex((imp) => imp.id === importId);
-        if (impIdx >= 0) {
-          state.excelImports[impIdx] = {
-            ...state.excelImports[impIdx],
-            rows: updatedRows,
-            approvalStatus: importStatus,
-          };
-        }
-        approvedPurchases.forEach((p) => {
-          const voucherNumber = p.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.purchase, state.nextPurchaseSeq);
-          state.nextPurchaseSeq += 1;
-          state.purchases.unshift({ ...p, voucherNumber });
-        });
+      .addCase(submitPurchaseThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchase(state, action.payload);
       })
       .addCase(approvePurchaseThunk.fulfilled, (state, action) => {
-        const { id, status, approvedBy, approvedAt } = action.payload;
-        const p = state.purchases.find((item) => item.id === id);
-        if (p) {
-          p.status = status;
-          p.approvedBy = approvedBy;
-          p.approvedAt = approvedAt;
-        }
+        state.saving = false;
+        upsertPurchase(state, action.payload);
       })
       .addCase(rejectPurchaseThunk.fulfilled, (state, action) => {
-        const { id, status, rejectReason } = action.payload;
-        const p = state.purchases.find((item) => item.id === id);
-        if (p) {
-          p.status = status;
-          p.rejectReason = rejectReason;
-        }
+        state.saving = false;
+        upsertPurchase(state, action.payload);
+      })
+      .addCase(returnPurchaseForChangesThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchase(state, action.payload);
       })
       .addCase(cancelPurchaseThunk.fulfilled, (state, action) => {
-        const { id, status, cancelReason } = action.payload;
-        const p = state.purchases.find((item) => item.id === id);
-        if (p) {
-          p.status = status;
-          p.cancelReason = cancelReason;
+        state.saving = false;
+        upsertPurchase(state, action.payload);
+      })
+      .addCase(clonePurchaseThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchase(state, action.payload);
+      })
+      .addCase(uploadPurchaseAttachmentThunk.fulfilled, (state, action) => {
+        const { purchaseId, attachment } = action.payload;
+        if (state.selectedPurchase?.id === purchaseId) {
+          const list = state.selectedPurchase.attachments || [];
+          state.selectedPurchase.attachments = [attachment, ...list];
         }
       })
-      .addCase(resetDemoAction, () => getInitialState());
+      .addCase(deletePurchaseAttachmentThunk.fulfilled, (state, action) => {
+        const { purchaseId, attachmentId } = action.payload;
+        if (state.selectedPurchase?.id === purchaseId) {
+          state.selectedPurchase.attachments = (state.selectedPurchase.attachments || []).filter(
+            (a) => a.id !== attachmentId
+          );
+        }
+      })
+      .addCase(fetchPurchaseReturnsThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchPurchaseReturnsThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.purchaseReturns = action.payload.items || [];
+        state.purchaseReturnsMeta = action.payload.meta || state.purchaseReturnsMeta;
+      })
+      .addCase(fetchPurchaseReturnByIdThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.selectedPurchaseReturn = action.payload;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(savePurchaseReturnThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(submitPurchaseReturnThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(approvePurchaseReturnThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(rejectPurchaseReturnThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(returnPurchaseReturnForChangesThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(cancelPurchaseReturnThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPurchaseReturn(state, action.payload);
+      })
+      .addCase(fetchVendorPurchaseHistoryThunk.fulfilled, (state, action) => {
+        state.vendorHistory = action.payload;
+      })
+      .addCase(fetchProductPurchaseHistoryThunk.fulfilled, (state, action) => {
+        state.productHistory = action.payload;
+      })
+      .addMatcher(
+        (action) => action.type.startsWith('purchases/') && action.type.endsWith('/rejected'),
+        (state, action) => {
+          state.loading = false;
+          state.saving = false;
+          state.error = action.payload?.message || action.error?.message || 'Request failed';
+        }
+      );
   },
 });
 
-export const { updatePurchaseStatus, updateExcelImport, addApprovedPurchasesBatch, deleteMappingTemplate } =
-  purchasesSlice.actions;
-
+export const { clearSelectedPurchase, clearPurchasesError } = purchasesSlice.actions;
 export default purchasesSlice.reducer;
