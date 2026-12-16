@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuStar, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuStar, LuPower, LuPowerOff } from 'react-icons/lu';
 import { masterService } from '@/services/masterService';
 import { pushToast } from '@/store/actions';
 import { isValidIFSC } from '@/utils/validators';
@@ -50,8 +50,17 @@ export default function PartyBankAccountsCard({
   }, [partyId]);
 
   useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
+    if (!partyId || !/^[0-9a-f-]{36}$/i.test(partyId)) return undefined;
+    let active = true;
+    masterService.listPartyBankAccounts(partyId)
+      .then((list) => {
+        if (active) setAccounts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [partyId]);
 
   const openModal = (acc = null) => {
     setError('');
@@ -135,6 +144,16 @@ export default function PartyBankAccountsCard({
     }
   };
 
+  const handleActivate = async (bankId) => {
+    try {
+      await masterService.activatePartyBankAccount(partyId, bankId);
+      dispatch(pushToast({ type: 'success', message: 'Bank account activated.' }));
+      await loadAccounts();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to activate account.' }));
+    }
+  };
+
   return (
     <>
       <Card
@@ -178,19 +197,27 @@ export default function PartyBankAccountsCard({
                     <span className="text-muted truncate">UPI: <strong className="text-main">{acc.upiId}</strong></span>
                   )}
                 </div>
-                {canEdit && /^[0-9a-f-]{36}$/i.test(partyId) && acc.isActive !== false && (
+                {canEdit && /^[0-9a-f-]{36}$/i.test(partyId) && (
                   <div className="flex items-center gap-1.5 pt-1">
-                    <Button size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(acc)}>
-                      Edit
-                    </Button>
-                    {!acc.isPrimary && (
-                      <Button size="xs" variant="outline" icon={LuStar} onClick={() => handleMakePrimary(acc.id)}>
-                        Make Primary
+                    {acc.isActive !== false ? (
+                      <>
+                        <Button size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(acc)}>
+                          Edit
+                        </Button>
+                        {!acc.isPrimary && (
+                          <Button size="xs" variant="outline" icon={LuStar} onClick={() => handleMakePrimary(acc.id)}>
+                            Make Primary
+                          </Button>
+                        )}
+                        <Button size="xs" variant="ghost" icon={LuPowerOff} onClick={() => handleDeactivate(acc.id)}>
+                          Deactivate
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="xs" variant="outline" icon={LuPower} onClick={() => handleActivate(acc.id)}>
+                        Activate
                       </Button>
                     )}
-                    <Button size="xs" variant="ghost" icon={LuPowerOff} onClick={() => handleDeactivate(acc.id)}>
-                      Deactivate
-                    </Button>
                   </div>
                 )}
               </div>

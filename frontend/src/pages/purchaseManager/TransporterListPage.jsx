@@ -156,6 +156,18 @@ export default function TransporterListPage() {
     }
   };
 
+  const handleActivateVehicle = async (vehicleId) => {
+    if (!vehiclesModalParty?.id) return;
+    try {
+      await masterService.activatePartyVehicle(vehiclesModalParty.id, vehicleId);
+      dispatch(pushToast({ type: 'success', message: 'Vehicle activated.' }));
+      await loadVehicles(vehiclesModalParty);
+      dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to activate vehicle.' }));
+    }
+  };
+
   const handleToggleStatus = async (r) => {
     const activate = r.status !== 'Active';
     try {
@@ -310,29 +322,42 @@ export default function TransporterListPage() {
                   </div>
                   <div className="flex items-center gap-1">
                     <Badge status={v.isActive === false ? 'Inactive' : 'Active'} />
-                    {v.id && v.isActive !== false && (
-                      <>
+                    {v.id && (
+                      v.isActive !== false ? (
+                        <>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            icon={LuPencil}
+                            onClick={() =>
+                              setVehForm({
+                                id: v.id,
+                                vehicleNumber: v.vehicleNumber || '',
+                                vehicleType: v.vehicleType || '12-Wheeler Truck',
+                                driverName: v.driverName || '',
+                                driverMobile: v.driverMobile || '',
+                              })
+                            }
+                          />
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            icon={LuPowerOff}
+                            title="Deactivate"
+                            onClick={() => handleDeactivateVehicle(v.id)}
+                          />
+                        </>
+                      ) : (
                         <Button
                           size="xs"
-                          variant="ghost"
-                          icon={LuPencil}
-                          onClick={() =>
-                            setVehForm({
-                              id: v.id,
-                              vehicleNumber: v.vehicleNumber || '',
-                              vehicleType: v.vehicleType || '12-Wheeler Truck',
-                              driverName: v.driverName || '',
-                              driverMobile: v.driverMobile || '',
-                            })
-                          }
-                        />
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          icon={LuPowerOff}
-                          onClick={() => handleDeactivateVehicle(v.id)}
-                        />
-                      </>
+                          variant="outline"
+                          icon={LuPower}
+                          title="Activate"
+                          onClick={() => handleActivateVehicle(v.id)}
+                        >
+                          Activate
+                        </Button>
+                      )
                     )}
                   </div>
                 </div>

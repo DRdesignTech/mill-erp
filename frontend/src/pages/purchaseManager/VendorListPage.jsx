@@ -1,11 +1,13 @@
-import { useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuTags } from 'react-icons/lu';
 import {
   vendorsSelectors,
   fetchPartiesThunk,
   fetchVendorTypesThunk,
+  createVendorTypeThunk,
+  updateVendorTypeThunk,
   togglePartyActiveThunk,
 } from '@/store/slices/mastersSlice';
 import { selectVendorBalances } from '@/store/selectors/erpSelectors';
@@ -19,6 +21,8 @@ import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
 import Select from '@/components/ui/Select';
+import Input from '@/components/ui/Input';
+import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 
@@ -30,6 +34,11 @@ export default function VendorListPage() {
   const vendorTypes = useSelector((state) => state.masters.vendorTypes) || [];
   const balances = useSelector(selectVendorBalances);
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
+
+  const [vtModalOpen, setVtModalOpen] = useState(false);
+  const [vtEditing, setVtEditing] = useState(null);
+  const [vtName, setVtName] = useState('');
+  const [vtSaving, setVtSaving] = useState(false);
 
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
@@ -154,6 +163,11 @@ export default function VendorListPage() {
         subtitle={`${vendors.length} registered grain suppliers, arhatiyas, and farmers`}
         actions={
           <div className="flex flex-wrap gap-2">
+            {can('vendors.edit') && (
+              <Button variant="outline" size="sm" icon={LuTags} onClick={() => { setVtEditing(null); setVtName(''); setVtModalOpen(true); }}>
+                Vendor Types
+              </Button>
+            )}
             {can('vendors.import') && (
               <Button variant="outline" size="sm" icon={LuUpload} onClick={() => navigate('/vendors/import')}>
                 Import Excel
@@ -203,6 +217,89 @@ export default function VendorListPage() {
         showTotals
         exportFileName="mill-erp-vendors"
       />
+
+      <Modal open={vtModalOpen} onClose={() => setVtModalOpen(false)} title="Manage Vendor Types" size="md">
+        <div className="space-y-4">
+          <div className="divide-y divide-border/60 text-xs max-h-60 overflow-y-auto">
+            {vendorTypes.map((vt) => (
+              <div key={vt.id} className="flex items-center justify-between py-2 gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-main">{vt.name}</span>
+                  <Badge status={vt.isActive === false ? 'Inactive' : 'Active'} />
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={LuPencil}
+                    onClick={() => {
+                      setVtEditing(vt);
+                      setVtName(vt.name);
+                    }}
+                  >
+                    Rename
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={vt.isActive === false ? LuPower : LuPowerOff}
+                    onClick={async () => {
+                      try {
+                        await dispatch(updateVendorTypeThunk({ id: vt.id, isActive: vt.isActive === false })).unwrap();
+                        dispatch(pushToast({ type: 'success', message: `${vt.name} updated.` }));
+                      } catch (err) {
+                        dispatch(pushToast({ type: 'error', message: err?.message || 'Update failed.' }));
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            className="flex items-end gap-2 border-t border-border pt-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!vtName.trim()) return;
+              setVtSaving(true);
+              try {
+                if (vtEditing) {
+                  await dispatch(updateVendorTypeThunk({ id: vtEditing.id, name: vtName.trim() })).unwrap();
+                  dispatch(pushToast({ type: 'success', message: 'Vendor type renamed.' }));
+                } else {
+                  await dispatch(createVendorTypeThunk({ name: vtName.trim() })).unwrap();
+                  dispatch(pushToast({ type: 'success', message: 'Vendor type created.' }));
+                }
+                setVtEditing(null);
+                setVtName('');
+              } catch (err) {
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Save failed.' }));
+              } finally {
+                setVtSaving(false);
+              }
+            }}
+          >
+            <div className="flex-1">
+              <Input
+                label={vtEditing ? `Rename "${vtEditing.name}"` : 'New Vendor Type'}
+                required
+                value={vtName}
+                onChange={(e) => setVtName(e.target.value)}
+                placeholder="e.g. Mandi Commission Agent"
+              />
+            </div>
+            {vtEditing && (
+              <Button type="button" variant="outline" onClick={() => { setVtEditing(null); setVtName(''); }}>
+                Cancel
+              </Button>
+            )}
+            <Button type="submit" loading={vtSaving}>
+              {vtEditing ? 'Update' : 'Add'}
+            </Button>
+          </form>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuStar, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuStar, LuPower, LuPowerOff } from 'react-icons/lu';
 import { masterService } from '@/services/masterService';
 import { pushToast } from '@/store/actions';
 import { isValidIFSC } from '@/utils/validators';
@@ -48,8 +48,16 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
   }, []);
 
   useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
+    let active = true;
+    masterService.listCompanyBankAccounts()
+      .then((list) => {
+        if (active) setAccounts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openModal = (acc = null) => {
     setError('');
@@ -141,6 +149,16 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
     }
   };
 
+  const handleActivate = async (id) => {
+    try {
+      await masterService.activateCompanyBankAccount(id);
+      dispatch(pushToast({ type: 'success', message: 'Company bank account activated.' }));
+      await loadAccounts();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to activate bank.' }));
+    }
+  };
+
   return (
     <div className="mt-4">
       <Card
@@ -187,19 +205,27 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
                   </span>
                   {acc.upiId && <span className="text-muted truncate">UPI: <strong className="text-main">{acc.upiId}</strong></span>}
                 </div>
-                {canEdit && acc.isActive !== false && (
+                {canEdit && (
                   <div className="flex items-center gap-1.5 pt-1">
-                    <Button type="button" size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(acc)}>
-                      Edit
-                    </Button>
-                    {!acc.isDefault && (
-                      <Button type="button" size="xs" variant="outline" icon={LuStar} onClick={() => handleMakeDefault(acc.id)}>
-                        Make Default
+                    {acc.isActive !== false ? (
+                      <>
+                        <Button type="button" size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(acc)}>
+                          Edit
+                        </Button>
+                        {!acc.isDefault && (
+                          <Button type="button" size="xs" variant="outline" icon={LuStar} onClick={() => handleMakeDefault(acc.id)}>
+                            Make Default
+                          </Button>
+                        )}
+                        <Button type="button" size="xs" variant="ghost" icon={LuPowerOff} onClick={() => handleDeactivate(acc.id)}>
+                          Deactivate
+                        </Button>
+                      </>
+                    ) : (
+                      <Button type="button" size="xs" variant="outline" icon={LuPower} onClick={() => handleActivate(acc.id)}>
+                        Activate
                       </Button>
                     )}
-                    <Button type="button" size="xs" variant="ghost" icon={LuPowerOff} onClick={() => handleDeactivate(acc.id)}>
-                      Deactivate
-                    </Button>
                   </div>
                 )}
               </div>

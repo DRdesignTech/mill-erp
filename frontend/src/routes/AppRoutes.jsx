@@ -57,7 +57,7 @@ export default function AppRoutes() {
             <Route
               path="/approvals"
               element={
-                <ProtectedRoute permissionsAny={['purchases.approve', 'receipts.approve', 'payments.approve']}>
+                <ProtectedRoute permissionsAny={['purchases.approve', 'purchases.return.approve', 'imports.purchases.approve', 'receipts.approve', 'payments.approve']}>
                   <ApprovalsInboxPage />
                 </ProtectedRoute>
               }
@@ -75,7 +75,7 @@ export default function AppRoutes() {
                   key={routeCfg.path}
                   path={routeCfg.path}
                   element={
-                    <ProtectedRoute permission={routeCfg.permission}>
+                    <ProtectedRoute permission={routeCfg.permission} permissionsAny={routeCfg.permissionsAny}>
                       <RouteComponent />
                     </ProtectedRoute>
                   }

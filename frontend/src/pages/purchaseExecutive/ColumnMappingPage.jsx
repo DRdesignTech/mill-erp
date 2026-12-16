@@ -1,237 +1,353 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuArrowRight, LuCircleCheck, LuTriangleAlert, LuSave } from 'react-icons/lu';
-import { vendorsSelectors, productsSelectors } from '@/store/slices/mastersSlice';
-import { updateExcelImport, saveMappingTemplateThunk } from '@/store/slices/purchasesSlice';
-import { autoMapHeaders } from '@/services/purchaseService';
-import { ERP_IMPORT_FIELDS } from '@/utils/constants';
-import { validateImportRow } from '@/utils/validators';
+import { LuArrowLeft, LuArrowRight, LuRefreshCw } from 'react-icons/lu';
+import { vendorsSelectors, fetchPartiesThunk } from '@/store/slices/mastersSlice';
+import {
+  fetchImportFileByIdThunk,
+  fetchImportFilePreviewThunk,
+  applyImportFileMappingThunk,
+} from '@/store/thunks/purchaseImportThunks';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
-import Stepper from '@/components/shared/Stepper';
 import Card from '@/components/ui/Card';
-import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
+import Select from '@/components/ui/Select';
+import Input from '@/components/ui/Input';
 import Badge from '@/components/ui/Badge';
+
+const FIELD_LABELS = {
+  vendorName: 'Vendor / Party Name',
+  date: 'Purchase Date',
+  billNumber: 'Bill / Invoice #',
+  productName: 'Product / Variety *',
+  category: 'Category',
+  quantity: 'Quantity',
+  unit: 'Unit',
+  weight: 'Weight (KG)',
+  rate: 'Rate (₹)',
+  rateUnit: 'Rate Unit',
+  amount: 'Goods Amount',
+  loading: 'Loading Charges',
+  transportation: 'Transportation',
+  labour: 'Labour Charges',
+  commission: 'Commission',
+  otherExpenses: 'Other Expenses',
+  netAmount: 'Net Payable',
+  remarks: 'Remarks',
+};
 
 export default function ColumnMappingPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  const imp = useSelector((state) => state.purchases.excelImports.find((i) => i.id === id));
-  const templates = useSelector((state) => state.purchases.mappingTemplates);
+  const file = useSelector((state) => state.purchaseImports.selectedFile);
+  const preview = useSelector((state) => state.purchaseImports.filePreview);
+  const previewLoading = useSelector((state) => state.purchaseImports.previewLoading);
+  const actionLoading = useSelector((state) => state.purchaseImports.actionLoading);
   const vendors = useSelector(vendorsSelectors.selectAll);
-  const products = useSelector(productsSelectors.selectAll);
-  const existingPurchases = useSelector((state) => state.purchases.purchases);
 
-  const [vendorId, setVendorId] = useState(() => imp?.vendorId || vendors[0]?.id || '');
-  const [mapping, setMapping] = useState(() =>
-    Object.keys(imp?.mapping || {}).length ? imp.mapping : autoMapHeaders(imp?.headers || [])
-  );
-  const [saveTemplate, setSaveTemplate] = useState(true);
+  const [selectedSheetName, setSelectedSheetName] = useState('');
+  const [headerRow, setHeaderRow] = useState(1);
+  const [mapping, setMapping] = useState({});
+  const [groupingMode, setGroupingMode] = useState('BY_BILL_NUMBER');
+  const [dateFormat, setDateFormat] = useState('DMY');
+  const [defaultVendorId, setDefaultVendorId] = useState('');
+  const [defaultUnit, setDefaultUnit] = useState('');
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [templateName, setTemplateName] = useState('');
 
-  const headers = useMemo(() => imp?.headers || [], [imp]);
-  const previewRows = useMemo(() => {
-    if (imp?.previewRows?.length) return imp.previewRows.slice(0, 5);
-    return (imp?.rows || []).slice(0, 5).map((r) => headers.map((h) => r.rawCells?.[h] ?? r[Object.keys(mapping).find((k) => mapping[k] === h)] ?? ''));
-  }, [imp, headers, mapping]);
+  const applySheetDefaults = (sheet, fallbackVendorId = '') => {
+    if (!sheet) return;
+    setSelectedSheetName(sheet.sheetName);
+    const det = sheet.detection || {};
+    setHeaderRow((det.headerRowIndex ?? 0) + 1);
+    const nextMap = {};
+    Object.entries(det.columnMapping || {}).forEach(([fieldKey, colIdx]) => {
+      if (colIdx !== null && colIdx !== undefined) nextMap[fieldKey] = String(colIdx);
+    });
+    setMapping(nextMap);
+    if (fallbackVendorId) setDefaultVendorId(fallbackVendorId);
+  };
 
-  if (!imp) {
-    return (
-      <div className="p-8 text-center">
-        <p className="text-sm text-muted">Import batch not found.</p>
-        <Button className="mt-3" onClick={() => navigate('/purchase-imports')}>Back to Upload History</Button>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!id) return;
+    dispatch(fetchImportFileByIdThunk(id));
+    dispatch(fetchPartiesThunk({ type: 'VENDOR', isActive: 'true', pageSize: 100 }));
+    dispatch(fetchImportFilePreviewThunk({ id }))
+      .unwrap()
+      .then((res) => {
+        const first = res?.sheets?.[0];
+        if (first) applySheetDefaults(first, res?.file?.vendorId || '');
+      })
+      .catch(() => {});
+  }, [dispatch, id]);
+
+  const sheets = useMemo(() => preview?.sheets || [], [preview]);
+  const activeSheet = useMemo(
+    () => sheets.find((s) => s.sheetName === selectedSheetName) || sheets[0] || null,
+    [sheets, selectedSheetName]
+  );
+
+  const headerCells = useMemo(() => {
+    if (!activeSheet) return [];
+    const row = activeSheet.previewRows?.find((r) => r.rowNumber === Number(headerRow));
+    if (row?.cells?.length) return row.cells;
+    return activeSheet.previewRows?.[0]?.cells || [];
+  }, [activeSheet, headerRow]);
+
+  const columnOptions = useMemo(
+    () =>
+      headerCells.map((text, idx) => ({
+        value: String(idx),
+        label: `Col ${idx + 1}: ${String(text || '(blank)')}`,
+      })),
+    [headerCells]
+  );
 
   const applySavedTemplate = (tplId) => {
-    const tpl = templates.find((t) => t.id === tplId);
-    if (tpl) {
-      setMapping({ ...tpl.mapping });
-      if (tpl.vendorId) setVendorId(tpl.vendorId);
-      dispatch(pushToast({ type: 'info', message: `Applied template "${tpl.name}".` }));
-    }
+    const tpl = (preview?.availableTemplates || []).find((t) => t.id === tplId);
+    if (!tpl) return;
+    if (tpl.headerRow) setHeaderRow(tpl.headerRow);
+    if (tpl.groupingMode) setGroupingMode(tpl.groupingMode);
+    const nextMap = {};
+    Object.entries(tpl.columnMap || {}).forEach(([fieldKey, headerName]) => {
+      const idx = headerCells.findIndex(
+        (c) => String(c || '').trim().toLowerCase() === String(headerName || '').trim().toLowerCase()
+      );
+      if (idx >= 0) nextMap[fieldKey] = String(idx);
+    });
+    setMapping(nextMap);
+    dispatch(pushToast({ type: 'info', message: `Loaded mapping from "${tpl.name}".` }));
   };
 
-  const missingRequired = ERP_IMPORT_FIELDS.filter((f) => f.required && !mapping[f.key]);
+  const handleApplyMapping = async () => {
+    const columnMapping = {};
+    Object.entries(mapping).forEach(([k, v]) => {
+      if (v !== '' && v !== null && v !== undefined) {
+        columnMapping[k] = Number.isNaN(Number(v)) ? v : Number(v);
+      }
+    });
 
-  const handleValidateAndContinue = async () => {
-    const vendor = vendors.find((v) => v.id === vendorId);
-    if (saveTemplate && vendor) {
+    const templateColumnMap = {};
+    Object.entries(columnMapping).forEach(([k, colIdx]) => {
+      if (typeof colIdx === 'number' && headerCells[colIdx]) {
+        templateColumnMap[k] = String(headerCells[colIdx]);
+      }
+    });
+
+    try {
       await dispatch(
-        saveMappingTemplateThunk({
-          name: templateName.trim() || `${vendor.name} Format`,
-          vendorId: vendor.id,
-          vendorName: vendor.name,
-          mapping,
-          usageCount: 1,
+        applyImportFileMappingThunk({
+          id,
+          payload: {
+            headerRow: Number(headerRow) || 1,
+            columnMapping,
+            groupingMode,
+            dateFormat,
+            defaultVendorId: defaultVendorId || null,
+            defaultUnit: defaultUnit || null,
+            saveAsTemplate,
+            templateName: saveAsTemplate ? templateName.trim() : undefined,
+            templateColumnMap: saveAsTemplate ? templateColumnMap : undefined,
+          },
         })
       ).unwrap();
+      navigate(`/purchase-imports/${id}/review`);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to apply mapping.' }));
     }
-
-    const fingerprints = existingPurchases.map((p) => {
-      const l = p.lines?.[0] || {};
-      const vn = vendors.find((v) => v.id === p.vendorId)?.name || '';
-      return `${p.date}|${vn.toLowerCase()}|${(l.productName || '').toLowerCase()}|${l.quantity}|${Math.round((l.ratePaise || 0) / 100)}`;
-    });
-
-    const rebuiltRows = (imp.rows || []).map((row, idx) => {
-      const cells = row.rawCells;
-      const getVal = (k, fallback) => (cells && mapping[k] ? cells[mapping[k]] : fallback);
-      const qty = Number(getVal('quantity', row.quantity)) || 0;
-      const updated = {
-        ...row,
-        rowNo: row.rowNo || idx + 1,
-        purchaseDate: String(getVal('purchaseDate', row.purchaseDate) || ''),
-        vendorName: String(getVal('vendorName', row.vendorName) || vendor?.name || ''),
-        productName: String(getVal('productName', row.productName) || ''),
-        quantity: qty,
-        unit: String(getVal('unit', row.unit || 'Quintal') || 'Quintal'),
-        weightKg: Number(getVal('weightKg', row.weightKg)) || qty * 100,
-        rate: Number(getVal('rate', row.rate)) || 0,
-        totalAmount: Number(getVal('totalAmount', row.totalAmount)) || 0,
-        commission: Number(getVal('commission', row.commission)) || 0,
-        transportation: Number(getVal('transportation', row.transportation)) || 0,
-        otherExpenses: Number(getVal('otherExpenses', row.otherExpenses)) || 0,
-        netAmount: Number(getVal('netAmount', row.netAmount)) || 0,
-      };
-      const { errors, status, fingerprint } = validateImportRow(updated, fingerprints, vendors, products);
-      fingerprints.push(fingerprint);
-      return { ...updated, errors, status };
-    });
-
-    dispatch(
-      updateExcelImport({
-        id: imp.id,
-        vendorId,
-        mapping,
-        rows: rebuiltRows,
-        status: 'Ready for Review',
-      })
-    );
-    dispatch(pushToast({ type: 'success', message: `Validated ${rebuiltRows.length} rows.` }));
-    navigate(`/purchase-imports/${imp.id}/review`);
   };
+
+  if (previewLoading && !preview) {
+    return <div className="p-8 text-center text-xs text-muted">Inspecting Excel sheets &amp; auto-detecting headers...</div>;
+  }
 
   return (
     <div>
       <PageHeader
-        title={`Preview & Column Mapping — ${imp.fileName}`}
-        subtitle="Verify identified vendor, map Excel columns to ERP fields, and validate rows."
-        badge={<Badge status={imp.status} />}
+        title={`Column Mapping — ${file?.fileName || preview?.file?.originalName || ''}`}
+        subtitle="Confirm header row, assign spreadsheet columns to ERP fields, and optionally save as a reusable template"
+        badge={file?.status ? <Badge status={file.status} /> : null}
         actions={
-          <Button disabled={missingRequired.length > 0} icon={LuArrowRight} onClick={handleValidateAndContinue}>
-            Validate &amp; Review Rows
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/purchase-imports')}>
+              Back
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              loading={previewLoading}
+              onClick={() => dispatch(fetchImportFilePreviewThunk({ id }))}
+            >
+              Re-scan Sheet
+            </Button>
+            <Button size="sm" icon={LuArrowRight} loading={actionLoading} onClick={handleApplyMapping}>
+              Apply &amp; Extract Purchases
+            </Button>
+          </div>
         }
       />
 
-      <Stepper steps={['Upload', 'Preview', 'Map Columns', 'Validate', 'Review', 'Result']} currentStep={2} />
+      {sheets.length > 1 && (
+        <div className="flex flex-wrap gap-2 mb-4">
+          {sheets.map((s) => (
+            <Button
+              key={s.sheetName}
+              size="xs"
+              variant={s.sheetName === activeSheet?.sheetName ? 'primary' : 'outline'}
+              onClick={() => applySheetDefaults(s, file?.vendorId || '')}
+            >
+              {s.sheetName}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-        <Card title="1. Identified Vendor & Template">
-          <div className="space-y-3">
+        <Card title="Extraction & Grouping Settings" className="lg:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Input
+              label="Header Row # (1-based)"
+              type="number"
+              min="1"
+              max="30"
+              value={headerRow}
+              onChange={(e) => setHeaderRow(Number(e.target.value) || 1)}
+            />
             <Select
-              label="Market Vendor (Auto-detected)"
-              value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
+              label="Purchase Grouping Mode"
+              value={groupingMode}
+              onChange={(e) => setGroupingMode(e.target.value)}
+              options={[
+                { value: 'BY_BILL_NUMBER', label: 'Group by Vendor + Bill #' },
+                { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date' },
+                { value: 'PER_ROW', label: 'One Purchase per Row' },
+              ]}
+            />
+            <Select
+              label="Date Format in Sheet"
+              value={dateFormat}
+              onChange={(e) => setDateFormat(e.target.value)}
+              options={[
+                { value: 'DMY', label: 'DD/MM/YYYY (India)' },
+                { value: 'MDY', label: 'MM/DD/YYYY' },
+                { value: 'ISO', label: 'YYYY-MM-DD' },
+              ]}
+            />
+            <Select
+              label="Default Vendor (if not in column)"
+              placeholder="Detect from rows"
+              value={defaultVendorId}
+              onChange={(e) => setDefaultVendorId(e.target.value)}
               options={vendors.map((v) => ({ value: v.id, label: v.name }))}
             />
             <Select
-              label="Apply Saved Vendor Template"
-              placeholder="Choose a saved template..."
+              label="Default Unit (if blank)"
+              placeholder="Auto / Quintal"
+              value={defaultUnit}
+              onChange={(e) => setDefaultUnit(e.target.value)}
+              options={[
+                { value: 'QUINTAL', label: 'Quintal' },
+                { value: 'KG', label: 'KG' },
+                { value: 'TON', label: 'Ton' },
+                { value: 'BAG', label: 'Bag' },
+              ]}
+            />
+            <Select
+              label="Load Saved Template"
+              placeholder="Select template..."
               value=""
               onChange={(e) => applySavedTemplate(e.target.value)}
-              options={templates.map((t) => ({ value: t.id, label: `${t.name} (${t.vendorName})` }))}
+              options={(preview?.availableTemplates || []).map((t) => ({ value: t.id, label: t.name }))}
             />
-            <label className="flex items-center gap-2 text-xs text-main cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={saveTemplate}
-                onChange={(e) => setSaveTemplate(e.target.checked)}
-                className="h-4 w-4 accent-truffle"
-              />
-              <span className="inline-flex items-center gap-1">
-                <LuSave className="h-3.5 w-3.5 text-muted" /> Save mapping template for next upload
-              </span>
-            </label>
-            {saveTemplate && (
-              <input
-                type="text"
-                value={templateName}
-                onChange={(e) => setTemplateName(e.target.value)}
-                placeholder="Template name (optional)"
-                className="w-full h-8 rounded-lg border border-border bg-surface px-2.5 text-xs text-main"
-              />
-            )}
           </div>
         </Card>
 
-        <Card title="2. Raw Excel Preview (First 5 Rows)" className="lg:col-span-2">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-surface-alt border-b border-border">
-                  {headers.map((h) => (
-                    <th key={h} className="px-2 py-1.5 text-left whitespace-nowrap font-bold">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/50">
-                {previewRows.map((row, rIdx) => (
-                  <tr key={rIdx}>
-                    {row.map((cell, cIdx) => (
-                      <td key={cIdx} className="px-2 py-1.5 whitespace-nowrap text-main">
-                        {String(cell ?? '—')}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <Card title="Save Mapping Template">
+          <div className="space-y-3 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={saveAsTemplate}
+                onChange={(e) => setSaveAsTemplate(e.target.checked)}
+                className="h-4 w-4 accent-truffle"
+              />
+              <span className="font-medium text-main">Save this column layout for future uploads</span>
+            </label>
+            {saveAsTemplate && (
+              <Input
+                label="Template Name"
+                required
+                placeholder="e.g. Narmada Mandi Daily Register"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+              />
+            )}
+            <p className="text-muted">
+              Auto-detection score: <span className="font-bold text-main">{activeSheet?.detection?.headerScore ?? 0}</span>
+              {activeSheet?.detection?.missingFields?.length > 0 && (
+                <span className="block text-warning mt-1">
+                  Missing auto-detected fields: {activeSheet.detection.missingFields.join(', ')}
+                </span>
+              )}
+            </p>
           </div>
         </Card>
       </div>
 
-      <Card
-        title="3. Intelligent Column Mapping"
-        subtitle="Matched automatically using mandi synonyms (Party Name = Vendor Name, Rate/Qtl = Purchase Rate, etc.)"
-      >
+      <Card title="Field-to-Column Mapping" className="mb-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {ERP_IMPORT_FIELDS.map((field) => {
-            const matchedCol = mapping[field.key] || '';
-            return (
-              <div key={field.key} className="rounded-lg border border-border bg-surface-alt/30 p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-main">
-                    {field.label} {field.required && <span className="text-danger">*</span>}
-                  </span>
-                  {matchedCol ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-success font-medium">
-                      <LuCircleCheck className="h-3.5 w-3.5" /> Matched
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-warning font-medium">
-                      <LuTriangleAlert className="h-3.5 w-3.5" /> Unmatched
-                    </span>
-                  )}
-                </div>
-                <Select
-                  size="sm"
-                  placeholder="-- Not Mapped --"
-                  value={matchedCol}
-                  options={headers.map((h) => ({ value: h, label: h }))}
-                  onChange={(e) => setMapping({ ...mapping, [field.key]: e.target.value })}
-                />
-              </div>
-            );
-          })}
+          {(preview?.availableFields || Object.keys(FIELD_LABELS)).map((fieldKey) => (
+            <Select
+              key={fieldKey}
+              label={FIELD_LABELS[fieldKey] || fieldKey}
+              placeholder="— Not mapped —"
+              value={mapping[fieldKey] ?? ''}
+              onChange={(e) => setMapping((prev) => ({ ...prev, [fieldKey]: e.target.value }))}
+              options={columnOptions}
+            />
+          ))}
         </div>
       </Card>
+
+      {activeSheet?.previewRows?.length > 0 && (
+        <Card title={`Raw Sheet Preview (${activeSheet.sheetName})`} subtitle="Click a row number on the left to mark it as the Header Row">
+          <div className="overflow-x-auto max-h-80 rounded border border-border">
+            <table className="w-full text-xs border-collapse">
+              <tbody>
+                {activeSheet.previewRows.slice(0, 20).map((row) => {
+                  const isHdr = row.rowNumber === Number(headerRow);
+                  return (
+                    <tr
+                      key={row.rowNumber}
+                      className={isHdr ? 'bg-flame/25 font-bold' : 'border-b border-border/60 hover:bg-surface-alt'}
+                    >
+                      <td className="p-1.5 w-12 border-r border-border text-center">
+                        <button
+                          type="button"
+                          onClick={() => setHeaderRow(row.rowNumber)}
+                          className="underline text-accent cursor-pointer"
+                          title="Use as header row"
+                        >
+                          #{row.rowNumber}
+                        </button>
+                      </td>
+                      {(row.cells || []).map((cell, ci) => (
+                        <td key={ci} className="p-1.5 border-r border-border/50 whitespace-nowrap max-w-[180px] truncate">
+                          {cell ?? ''}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { formatBytes } from '@/utils/formatters';
 import { openDocumentInNewTab } from '@/utils/documentViewer';
 import { fileService } from '@/services/fileService';
 
-export default function AttachmentViewer({ attachments = [], emptyText = 'No attachments uploaded.', onDelete }) {
+export default function AttachmentViewer({ attachments = [], emptyText = 'No attachments uploaded.', onDelete, customGetUrl }) {
   const [busyId, setBusyId] = useState(null);
 
   if (!attachments.length) {
@@ -14,16 +14,26 @@ export default function AttachmentViewer({ attachments = [], emptyText = 'No att
 
   const resolveUrl = async (item) => {
     if (item.dataUrl) return item.dataUrl;
-    if (item.isServerFile && item.id) {
+    if (customGetUrl && item.id) {
       setBusyId(item.id);
       try {
-        const res = await fileService.getFileSignedUrl(item.id);
-        return res.absoluteUrl;
+        const res = await customGetUrl(item);
+        return res?.url || res?.absoluteUrl || null;
       } finally {
         setBusyId(null);
       }
     }
-    return null;
+    if (item.isServerFile && item.id) {
+      setBusyId(item.id);
+      try {
+        await fileService.getFile(item.id).catch(() => null);
+        const res = await fileService.getFileSignedUrl(item.id);
+        return res.absoluteUrl || res.url;
+      } finally {
+        setBusyId(null);
+      }
+    }
+    return item.url || null;
   };
 
   const handleDownload = async (item) => {
@@ -60,7 +70,7 @@ export default function AttachmentViewer({ attachments = [], emptyText = 'No att
         const size = att.size ?? att.sizeBytes ?? 0;
         const mime = att.type || att.mimeType || '';
         const isImg = att.dataUrl && (String(mime).startsWith('image/') || name.match(/\.(png|jpe?g|svg)$/i));
-        const hasSource = Boolean(att.dataUrl || (att.isServerFile && att.id));
+        const hasSource = Boolean(att.dataUrl || att.url || customGetUrl || (att.isServerFile && att.id));
         return (
           <div key={att.id || idx} className="rounded-lg border border-border bg-surface p-2.5 flex flex-col gap-2.5 min-w-0">
             <div
@@ -89,7 +99,7 @@ export default function AttachmentViewer({ attachments = [], emptyText = 'No att
                 {hasSource && (
                   <Button size="xs" variant="ghost" icon={LuDownload} onClick={() => handleDownload(att)} aria-label="Download" />
                 )}
-                {onDelete && att.isServerFile && att.id && (
+                {onDelete && att.id && (att.isServerFile || customGetUrl) && (
                   <Button size="xs" variant="ghost" icon={LuTrash2} onClick={() => onDelete(att)} aria-label="Delete" />
                 )}
               </div>

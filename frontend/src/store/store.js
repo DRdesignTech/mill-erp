@@ -7,6 +7,8 @@ import pickupsReducer from '@/store/slices/pickupsSlice';
 import inventoryReducer from '@/store/slices/inventorySlice';
 import salesFinanceReducer from '@/store/slices/salesFinanceSlice';
 import accountingReducer from '@/store/slices/accountingSlice';
+import approvalsReducer from '@/store/slices/approvalsSlice';
+import purchaseImportsReducer from '@/store/slices/purchaseImportsSlice';
 import { getStoredSession, setStoredSession, clearStoredSession } from '@/services/apiClient';
 
 const STORAGE_KEY = 'mill_erp_state_v1';
@@ -20,6 +22,8 @@ const rootReducer = combineReducers({
   inventory: inventoryReducer,
   salesFinance: salesFinanceReducer,
   accounting: accountingReducer,
+  approvals: approvalsReducer,
+  purchaseImports: purchaseImportsReducer,
 });
 
 function loadPersistedState() {
@@ -71,6 +75,29 @@ function loadPersistedState() {
       parsed.accounting.journalEntries = Array.isArray(parsed.accounting.journalEntries) ? parsed.accounting.journalEntries : [];
       parsed.accounting.journalMeta = parsed.accounting.journalMeta || { page: 1, pageSize: 25, total: 0 };
       parsed.accounting.ledgerReportMeta = parsed.accounting.ledgerReportMeta || { page: 1, pageSize: 50, total: 0 };
+    }
+    if (parsed.purchases) {
+      parsed.purchases.purchases = Array.isArray(parsed.purchases.purchases) ? parsed.purchases.purchases : [];
+      parsed.purchases.purchaseReturns = Array.isArray(parsed.purchases.purchaseReturns) ? parsed.purchases.purchaseReturns : [];
+      parsed.purchases.excelImports = Array.isArray(parsed.purchases.excelImports) ? parsed.purchases.excelImports : [];
+      parsed.purchases.mappingTemplates = Array.isArray(parsed.purchases.mappingTemplates) ? parsed.purchases.mappingTemplates : [];
+      parsed.purchases.loading = false;
+      parsed.purchases.saving = false;
+    }
+    if (parsed.approvals) {
+      parsed.approvals.inbox = Array.isArray(parsed.approvals.inbox) ? parsed.approvals.inbox : [];
+      parsed.approvals.policies = Array.isArray(parsed.approvals.policies) ? parsed.approvals.policies : [];
+      parsed.approvals.loading = false;
+      parsed.approvals.policiesLoading = false;
+      parsed.approvals.saving = false;
+    }
+    if (parsed.purchaseImports) {
+      parsed.purchaseImports.batches = Array.isArray(parsed.purchaseImports.batches) ? parsed.purchaseImports.batches : [];
+      parsed.purchaseImports.filePreview = null;
+      parsed.purchaseImports.loading = false;
+      parsed.purchaseImports.previewLoading = false;
+      parsed.purchaseImports.uploading = false;
+      parsed.purchaseImports.actionLoading = false;
     }
     // Restore active login session only from sessionStorage
     parsed.auth = {
@@ -126,6 +153,12 @@ function sanitizeForStorage(state) {
     },
     admin: { ...state.admin, toasts: [] },
     salesFinance: { ...state.salesFinance, receipts },
+    purchaseImports: {
+      ...state.purchaseImports,
+      filePreview: null,
+      groups: [],
+      selectedGroup: null,
+    },
   };
 }
 

@@ -5,6 +5,7 @@ import {
   fetchRolesAndPermissionsThunk,
   saveRolePermissionsThunk,
 } from '@/store/slices/adminSlice';
+import { adminService } from '@/services/adminService';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -13,8 +14,10 @@ import Modal from '@/components/ui/Modal';
 
 export default function RolesPage() {
   const dispatch = useDispatch();
-  const roles = useSelector((state) => state.admin.roles) || [];
-  const permissionsList = useSelector((state) => state.admin.permissionsList) || [];
+  const rawRoles = useSelector((state) => state.admin.roles);
+  const rawPermsList = useSelector((state) => state.admin.permissionsList);
+  const roles = useMemo(() => (Array.isArray(rawRoles) ? rawRoles : []), [rawRoles]);
+  const permissionsList = useMemo(() => (Array.isArray(rawPermsList) ? rawPermsList : []), [rawPermsList]);
   const rolesLoading = useSelector((state) => state.admin.rolesLoading);
   const rolesError = useSelector((state) => state.admin.rolesError);
   const rolesSaving = useSelector((state) => state.admin.rolesSaving);
@@ -64,6 +67,13 @@ export default function RolesPage() {
     setSelectedRoleId(role.id);
     setDraftPerms(null);
     setSaveError('');
+    if (/^[0-9a-f-]{36}$/i.test(role.id)) {
+      adminService.getRole(role.id)
+        .then((fresh) => {
+          if (Array.isArray(fresh?.permissions)) setDraftPerms(fresh.permissions);
+        })
+        .catch(() => {});
+    }
   };
 
   const togglePerm = (permObj) => {

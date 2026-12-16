@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router';
 import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
 import { vendorsSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
+import { fetchVendorPurchaseHistoryThunk } from '@/store/thunks/purchaseThunks';
 import { selectVendorBalances, selectLedgerPostings, selectAllDocuments } from '@/store/selectors/erpSelectors';
 import { formatINR, formatDate, maskSensitive } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
@@ -26,12 +27,18 @@ export default function VendorDetailPage() {
   const [summary, setSummary] = useState(null);
   const vendor = summary?.party || storeVendor;
 
+  const vendorHistory = useSelector((state) => state.purchases.vendorHistory);
+  const storePurchases = useSelector((state) => state.purchases.purchases.filter((p) => p.vendorId === id));
+  const purchases = vendorHistory?.summary?.vendor?.id === id && Array.isArray(vendorHistory?.items)
+    ? vendorHistory.items
+    : storePurchases;
+
   useEffect(() => {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
-  }, [id]);
+    dispatch(fetchVendorPurchaseHistoryThunk({ vendorId: id, params: { pageSize: 50 } }));
+  }, [dispatch, id]);
   const balances = useSelector(selectVendorBalances);
-  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.vendorId === id));
   const postings = useSelector(selectLedgerPostings);
   const allDocs = useSelector(selectAllDocuments);
   const [tab, setTab] = useState('overview');

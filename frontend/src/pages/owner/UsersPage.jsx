@@ -7,6 +7,7 @@ import {
   toggleUserStatusThunk,
   resetUserPasswordThunk,
 } from '@/store/slices/adminSlice';
+import { adminService } from '@/services/adminService';
 import { pushToast } from '@/store/actions';
 import { ROLES } from '@/utils/constants';
 import { isValidMobile } from '@/utils/validators';
@@ -96,19 +97,27 @@ export default function UsersPage() {
 
   const getFieldErr = (name) => fieldErrors.find((f) => f.field === name)?.message || '';
 
-  const openModal = (user = null) => {
+  const openModal = async (user = null) => {
     setErr('');
     setFieldErrors([]);
     if (user) {
-      setEditing(user);
+      let fresh = user;
+      if (/^[0-9a-f-]{36}$/i.test(user.id)) {
+        try {
+          fresh = await adminService.getUser(user.id);
+        } catch {
+          fresh = user;
+        }
+      }
+      setEditing(fresh);
       setForm({
-        id: user.id,
-        version: user.version,
-        name: user.name || '',
-        email: user.email || '',
-        mobile: user.mobile || '',
-        roleCode: user.roleCode || 'PE',
-        designation: user.designation || '',
+        id: fresh.id,
+        version: fresh.version,
+        name: fresh.name || '',
+        email: fresh.email || '',
+        mobile: fresh.mobile || '',
+        roleCode: fresh.roleCode || 'PE',
+        designation: fresh.designation || '',
         password: '',
       });
     } else {

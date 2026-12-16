@@ -13,8 +13,11 @@ import {
   saveTransporterThunk,
   togglePartyActiveThunk,
   fetchVendorTypesThunk,
+  createVendorTypeThunk,
+  updateVendorTypeThunk,
   fetchProductCategoriesThunk,
   createProductCategoryThunk,
+  updateProductCategoryThunk,
   fetchProductsThunk,
   saveProductThunk,
   toggleProductActiveThunk,
@@ -119,6 +122,17 @@ const mastersSlice = createSlice({
       .addCase(fetchVendorTypesThunk.fulfilled, (state, action) => {
         state.vendorTypes = Array.isArray(action.payload) ? action.payload : [];
       })
+      .addCase(createVendorTypeThunk.fulfilled, (state, action) => {
+        if (action.payload) state.vendorTypes.push(action.payload);
+      })
+      .addCase(updateVendorTypeThunk.fulfilled, (state, action) => {
+        const updated = action.payload;
+        if (updated) {
+          const idx = state.vendorTypes.findIndex((t) => t.id === updated.id);
+          if (idx >= 0) state.vendorTypes[idx] = updated;
+          else state.vendorTypes.push(updated);
+        }
+      })
       .addCase(fetchProductCategoriesThunk.fulfilled, (state, action) => {
         const items = Array.isArray(action.payload) ? action.payload : [];
         state.categoryItems = items;
@@ -133,6 +147,14 @@ const mastersSlice = createSlice({
           if (created.name && !state.categories.includes(created.name)) {
             state.categories.push(created.name);
           }
+        }
+      })
+      .addCase(updateProductCategoryThunk.fulfilled, (state, action) => {
+        const updated = action.payload;
+        if (updated) {
+          const idx = state.categoryItems.findIndex((c) => c.id === updated.id);
+          if (idx >= 0) state.categoryItems[idx] = updated;
+          state.categories = state.categoryItems.map((c) => c.name);
         }
       })
       .addCase(fetchProductsThunk.pending, (state) => {
@@ -194,8 +216,11 @@ export {
   saveTransporterThunk,
   togglePartyActiveThunk,
   fetchVendorTypesThunk,
+  createVendorTypeThunk,
+  updateVendorTypeThunk,
   fetchProductCategoriesThunk,
   createProductCategoryThunk,
+  updateProductCategoryThunk,
   fetchProductsThunk,
   saveProductThunk,
   toggleProductActiveThunk,

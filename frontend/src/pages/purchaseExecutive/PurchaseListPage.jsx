@@ -1,16 +1,18 @@
-import { useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useEffect, useMemo } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuFileSpreadsheet, LuEye, LuPencil } from 'react-icons/lu';
-import { vendorsSelectors } from '@/store/slices/mastersSlice';
+import { LuPlus, LuFileSpreadsheet, LuEye, LuPencil, LuRefreshCw, LuShoppingCart, LuClock, LuCircleCheck } from 'react-icons/lu';
+import { vendorsSelectors, fetchPartiesThunk } from '@/store/slices/mastersSlice';
+import { fetchPurchasesThunk, fetchPurchaseSummaryThunk } from '@/store/thunks/purchaseThunks';
 import { PURCHASE_STATUSES, PAYMENT_STATUSES } from '@/utils/constants';
-import { formatINR, formatDate } from '@/utils/formatters';
+import { formatINR, formatCompactINR, formatDate, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
+import StatCard from '@/components/shared/StatCard';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
@@ -22,10 +24,33 @@ const COL_OPTS = {
 const COMPACT_BADGE = '!px-1 !py-0.5 !text-[10px] !gap-0.5 [&>svg]:h-2.5 [&>svg]:w-2.5';
 const purchaseCol = (col) => alignCol(col, COL_OPTS);
 
+const STATUS_TO_API = {
+  Draft: 'DRAFT',
+  'Pending Approval': 'PENDING_APPROVAL',
+  Approved: 'APPROVED',
+  Rejected: 'REJECTED',
+  Returned: 'RETURNED',
+  Cancelled: 'CANCELLED',
+};
+
+const PAYMENT_TO_API = {
+  Unpaid: 'UNPAID',
+  'Partially Paid': 'PARTIAL',
+  Paid: 'PAID',
+};
+
+const SOURCE_TO_API = {
+  Manual: 'MANUAL',
+  Excel: 'EXCEL_IMPORT',
+};
+
 export default function PurchaseListPage() {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
   const purchases = useSelector((state) => state.purchases.purchases);
+  const summary = useSelector((state) => state.purchases.purchaseSummary);
+  const loading = useSelector((state) => state.purchases.loading);
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({
     status: 'ALL',
@@ -33,33 +58,81 @@ export default function PurchaseListPage() {
     source: 'ALL',
     sortBy: 'date',
     sortDir: 'desc',
-    pageSize: 8,
+    pageSize: 12,
   });
+
+  const loadData = () => {
+    const query = { pageSize: 100 };
+    if (filters.status !== 'ALL' && STATUS_TO_API[filters.status]) query.status = STATUS_TO_API[filters.status];
+    if (filters.paymentStatus !== 'ALL' && PAYMENT_TO_API[filters.paymentStatus]) {
+      query.paymentStatus = PAYMENT_TO_API[filters.paymentStatus];
+    }
+    if (filters.source !== 'ALL' && SOURCE_TO_API[filters.source]) query.source = SOURCE_TO_API[filters.source];
+    if (filters.q.trim()) query.q = filters.q.trim();
+    dispatch(fetchPurchasesThunk(query));
+    dispatch(fetchPurchaseSummaryThunk());
+  };
+
+  useEffect(() => {
+    dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
+  }, [dispatch]);
+
+  useEffect(() => {
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.status, filters.paymentStatus, filters.source]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
     return purchases
-      .map((p) => ({
-        ...p,
-        vendorName: vendorsMap[p.vendorId]?.name || p.vendorId,
-        primaryProduct: p.lines?.[0]?.productName || '—',
-        totalWeightKg: (p.lines || []).reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
-      }))
+      .map((p) => {
+        const firstLine = p.lines?.[0];
+        return {
+          ...p,
+          vendorName: p.vendor?.name || vendorsMap[p.vendorId]?.name || p.vendorId,
+          primaryProduct: firstLine?.product?.name || firstLine?.productName || '—',
+          totalWeightKg: (p.lines || []).reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
+        };
+      })
       .filter((p) => {
         if (filters.status !== 'ALL' && p.status !== filters.status) return false;
         if (filters.paymentStatus !== 'ALL' && p.paymentStatus !== filters.paymentStatus) return false;
         if (filters.source !== 'ALL' && p.source !== filters.source) return false;
         if (
           q &&
-          !p.voucherNumber.toLowerCase().includes(q) &&
-          !p.vendorName.toLowerCase().includes(q) &&
-          !p.primaryProduct.toLowerCase().includes(q)
+          !String(p.voucherNumber || '').toLowerCase().includes(q) &&
+          !String(p.vendorName || '').toLowerCase().includes(q) &&
+          !String(p.primaryProduct || '').toLowerCase().includes(q) &&
+          !String(p.billNumber || '').toLowerCase().includes(q)
         ) {
           return false;
         }
         return true;
       });
   }, [purchases, vendorsMap, filters]);
+
+  const kpi = useMemo(() => {
+    if (summary?.byStatus) {
+      const byStatus = summary.byStatus;
+      const approved = byStatus.APPROVED || {};
+      const pending = byStatus.PENDING_APPROVAL || {};
+      const draft = byStatus.DRAFT || {};
+      return {
+        approvedCount: Number(approved.count || 0),
+        approvedPaise: toPaise(approved.netPayable || 0),
+        pendingCount: Number(pending.count || 0),
+        pendingPaise: toPaise(pending.netPayable || 0),
+        draftCount: Number(draft.count || 0),
+      };
+    }
+    return {
+      approvedCount: purchases.filter((p) => p.status === 'Approved').length,
+      approvedPaise: purchases.filter((p) => p.status === 'Approved').reduce((s, p) => s + (p.finalAmountPaise || 0), 0),
+      pendingCount: purchases.filter((p) => p.status === 'Pending Approval').length,
+      pendingPaise: purchases.filter((p) => p.status === 'Pending Approval').reduce((s, p) => s + (p.finalAmountPaise || 0), 0),
+      draftCount: purchases.filter((p) => p.status === 'Draft').length,
+    };
+  }, [summary, purchases]);
 
   const columns = [
     purchaseCol({
@@ -105,7 +178,7 @@ export default function PurchaseListPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className="font-bold">{formatINR(r.finalAmountPaise)}</span>,
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.finalAmountPaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.finalAmountPaise || 0), 0)),
     }),
     purchaseCol({ key: 'source', label: 'Source', render: (r) => <Badge status={r.source} className={COMPACT_BADGE} /> }),
     purchaseCol({ key: 'status', label: 'Approval', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
@@ -126,7 +199,7 @@ export default function PurchaseListPage() {
             title="View"
             onClick={() => navigate(`/purchases/${r.id}`)}
           />
-          {can('purchases.edit') && (r.status === 'Draft' || r.status === 'Pending Approval') && (
+          {canAny(['purchases.edit', 'purchases.update']) && (r.status === 'Draft' || r.status === 'Returned') && (
             <Button
               size="xs"
               variant="ghost"
@@ -149,7 +222,10 @@ export default function PurchaseListPage() {
         subtitle="Mandi & vendor procurement entries from manual entry and Excel automation"
         actions={
           <div className="flex flex-wrap gap-2">
-            {can('imports.create') && (
+            <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadData}>
+              Refresh
+            </Button>
+            {canAny(['imports.create', 'imports.purchases.upload']) && (
               <Button variant="outline" size="sm" icon={LuFileSpreadsheet} onClick={() => navigate('/purchase-imports/new')}>
                 Upload Excel
               </Button>
@@ -163,7 +239,31 @@ export default function PurchaseListPage() {
         }
       />
 
-      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher #, vendor, variety..." onReset={resetFilters}>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        <StatCard
+          label="Approved Purchases"
+          value={formatCompactINR(kpi.approvedPaise)}
+          subtext={`${kpi.approvedCount} voucher(s) • ${formatINR(kpi.approvedPaise)}`}
+          icon={LuCircleCheck}
+          tone="success"
+        />
+        <StatCard
+          label="Pending Approval"
+          value={kpi.pendingCount}
+          subtext={formatINR(kpi.pendingPaise)}
+          icon={LuClock}
+          tone="warning"
+        />
+        <StatCard
+          label="Draft Vouchers"
+          value={kpi.draftCount}
+          subtext="Saved, not yet submitted"
+          icon={LuShoppingCart}
+          tone="info"
+        />
+      </div>
+
+      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher #, bill #, vendor, variety..." onReset={resetFilters}>
         <Select
           value={filters.status}
           onChange={(e) => setFilter('status', e.target.value)}
