@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuBuilding2, LuStar, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuBuilding2, LuStar, LuPower, LuPowerOff, LuRefreshCw } from 'react-icons/lu';
 import {
   warehousesSelectors,
   fetchWarehousesThunk,
@@ -76,16 +76,26 @@ export default function WarehousesPage() {
         title="Warehouses & Godowns"
         subtitle="Manage mill godowns, storage capacity, and current occupancy"
         actions={
-          <Button
-            size="sm"
-            icon={LuPlus}
-            onClick={() => {
-              setForm({ code: `GDN-${String.fromCharCode(65 + warehouses.length)}`, name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
-              setOpen(true);
-            }}
-          >
-            Add Godown
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchWarehousesThunk())}
+            >
+              Refresh
+            </Button>
+            <Button
+              size="sm"
+              icon={LuPlus}
+              onClick={() => {
+                setForm({ code: `GDN-${String.fromCharCode(65 + warehouses.length)}`, name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
+                setOpen(true);
+              }}
+            >
+              Add Godown
+            </Button>
+          </div>
         }
       />
 

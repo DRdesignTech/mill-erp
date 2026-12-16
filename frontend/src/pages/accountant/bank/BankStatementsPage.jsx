@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuUpload, LuEye, LuSparkles } from 'react-icons/lu';
+import { LuUpload, LuEye, LuSparkles, LuRefreshCw } from 'react-icons/lu';
 import { uploadBankStatementThunk } from '@/store/slices/accountingSlice';
 import { ACCOUNT_IDS } from '@/utils/accounting';
 import { formatDateTime } from '@/utils/formatters';
@@ -114,6 +114,16 @@ export default function BankStatementsPage() {
       <PageHeader
         title="Bank Statement Upload & Reconciliation"
         subtitle="Upload Excel, CSV, or PDF bank statements to match UTR/RRN transfers against invoices, receipts, and payments"
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={LuRefreshCw}
+            onClick={() => dispatch(pushToast({ type: 'info', message: 'Bank statements refreshed.' }))}
+          >
+            Refresh
+          </Button>
+        }
       />
 
       <Card title="Upload New Bank Statement" subtitle="Supports .xlsx, .xls, .csv, and .pdf (simulated extraction)">

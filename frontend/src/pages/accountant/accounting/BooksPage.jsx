@@ -1,5 +1,7 @@
 import { useState, useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
+import { LuRefreshCw } from 'react-icons/lu';
+import { pushToast } from '@/store/actions';
 import { selectLedgerPostings } from '@/store/selectors/erpSelectors';
 import { ACCOUNT_IDS } from '@/utils/accounting';
 import { formatINR, formatDate } from '@/utils/formatters';
@@ -10,8 +12,10 @@ import Tabs from '@/components/ui/Tabs';
 import Select from '@/components/ui/Select';
 import DataTable from '@/components/shared/DataTable';
 import DateRangePicker from '@/components/shared/DateRangePicker';
+import Button from '@/components/ui/Button';
 
 export default function BooksPage() {
+  const dispatch = useDispatch();
   const postings = useSelector(selectLedgerPostings);
   const accounts = useSelector((state) => state.accounting.accounts);
 
@@ -49,7 +53,23 @@ export default function BooksPage() {
 
   return (
     <div>
-      <PageHeader title="Day Book, Cash Book, Bank Book & Account Statements" subtitle="Chronological accounting books filtered by date range and account" />
+      <PageHeader
+        title="Day Book, Cash Book, Bank Book & Account Statements"
+        subtitle="Chronological accounting books filtered by date range and account"
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={LuRefreshCw}
+            onClick={() => {
+              resetFilters();
+              dispatch(pushToast({ type: 'info', message: 'Books & statements refreshed.' }));
+            }}
+          >
+            Refresh
+          </Button>
+        }
+      />
 
       <Tabs
         activeTab={tab}

@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuPower, LuPowerOff, LuRefreshCw } from 'react-icons/lu';
 import {
   productsSelectors,
   fetchProductsThunk,
@@ -135,7 +135,22 @@ export default function ProductCatalogPage() {
       <PageHeader
         title="Product Categories & Varieties"
         subtitle={`${products.length} varieties across ${categories.length} editable categories`}
-        actions={<Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>Add Variety</Button>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                dispatch(fetchProductCategoriesThunk());
+                dispatch(fetchProductsThunk());
+              }}
+            >
+              Refresh
+            </Button>
+            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>Add Variety</Button>
+          </div>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3">

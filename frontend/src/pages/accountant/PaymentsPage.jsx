@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuCircleCheck, LuBan, LuPrinter } from 'react-icons/lu';
+import { LuPlus, LuCircleCheck, LuBan, LuPrinter, LuRefreshCw } from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
 import { savePaymentThunk } from '@/store/slices/salesFinanceSlice';
 import { approvePaymentThunk, cancelPaymentThunk } from '@/store/thunks/salesFinanceThunks';
@@ -181,7 +181,22 @@ export default function PaymentsPage() {
       <PageHeader
         title="Vendor Payments, Advances & Customer Refunds"
         subtitle="Manage outgoing vendor settlements, mandi advances, and excess-credit customer refunds"
-        actions={can('payments.create') && <Button size="sm" icon={LuPlus} onClick={() => setOpen(true)}>New Payment Voucher</Button>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                resetFilters();
+                dispatch(pushToast({ type: 'info', message: 'Payments list refreshed.' }));
+              }}
+            >
+              Refresh
+            </Button>
+            {can('payments.create') && <Button size="sm" icon={LuPlus} onClick={() => setOpen(true)}>New Payment Voucher</Button>}
+          </div>
+        }
       />
 
       <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher # or party..." onReset={resetFilters}>

@@ -1,7 +1,7 @@
 import { useMemo, useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuRefreshCw } from 'react-icons/lu';
 import { customersSelectors, fetchPartiesThunk, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { selectCustomerBalances } from '@/store/selectors/erpSelectors';
 import { formatINR } from '@/utils/formatters';
@@ -167,6 +167,14 @@ export default function CustomerListPage() {
         subtitle={`${customers.length} active customers across Maharashtra, MP, CG, TS & GJ`}
         actions={
           <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchPartiesThunk({ type: 'CUSTOMER' }))}
+            >
+              Refresh
+            </Button>
             {can('customers.import') && (
               <Button variant="outline" size="sm" icon={LuUpload} onClick={() => navigate('/customers/import')}>
                 Import Excel

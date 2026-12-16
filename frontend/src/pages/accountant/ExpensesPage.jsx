@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuCircleCheck, LuPrinter } from 'react-icons/lu';
+import { LuPlus, LuCircleCheck, LuPrinter, LuRefreshCw } from 'react-icons/lu';
 import { saveExpenseThunk } from '@/store/slices/salesFinanceSlice';
 import { approveExpenseThunk } from '@/store/thunks/salesFinanceThunks';
 import { EXPENSE_CATEGORIES, TODAY_ISO } from '@/utils/constants';
@@ -145,7 +145,22 @@ export default function ExpensesPage() {
       <PageHeader
         title="Mill & Operational Expenses"
         subtitle="Track electricity, labour, loading, machinery maintenance, packaging, and warehouse expenses"
-        actions={can('expenses.create') && <Button size="sm" icon={LuPlus} onClick={() => setOpen(true)}>New Expense</Button>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                resetFilters();
+                dispatch(pushToast({ type: 'info', message: 'Expenses list refreshed.' }));
+              }}
+            >
+              Refresh
+            </Button>
+            {can('expenses.create') && <Button size="sm" icon={LuPlus} onClick={() => setOpen(true)}>New Expense</Button>}
+          </div>
+        }
       />
 
       <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search expense # or payee..." onReset={resetFilters}>

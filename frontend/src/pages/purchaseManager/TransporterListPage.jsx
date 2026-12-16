@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff, LuLoader, LuRefreshCw } from 'react-icons/lu';
 import {
   transportersSelectors,
   fetchPartiesThunk,
@@ -35,6 +35,7 @@ export default function TransporterListPage() {
   // Vehicles management modal
   const [vehiclesModalParty, setVehiclesModalParty] = useState(null);
   const [vehiclesByParty, setVehiclesByParty] = useState({});
+  const [listVehiclesLoading, setListVehiclesLoading] = useState(false);
   const [vehiclesList, setVehiclesList] = useState([]);
   const [vehiclesLoading, setVehiclesLoading] = useState(false);
   const [vehForm, setVehForm] = useState({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
@@ -47,6 +48,7 @@ export default function TransporterListPage() {
   useEffect(() => {
     if (!transporters.length) return;
     let cancelled = false;
+    setListVehiclesLoading(true);
     Promise.all(
       transporters.map((t) =>
         masterService
@@ -54,11 +56,17 @@ export default function TransporterListPage() {
           .then((list) => [t.id, Array.isArray(list) ? list : []])
           .catch(() => [t.id, t.vehicles || []])
       )
-    ).then((entries) => {
-      if (!cancelled) {
-        setVehiclesByParty(Object.fromEntries(entries));
-      }
-    });
+    )
+      .then((entries) => {
+        if (!cancelled) {
+          setVehiclesByParty(Object.fromEntries(entries));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setListVehiclesLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -223,6 +231,9 @@ export default function TransporterListPage() {
       key: 'vehicles',
       label: 'Vehicles & Drivers',
       render: (r) => {
+        if (listVehiclesLoading && !(r.id in vehiclesByParty)) {
+          return <LuLoader className="h-3.5 w-3.5 animate-spin text-muted" />;
+        }
         const list = vehiclesByParty[r.id] ?? r.vehicles ?? [];
         if (!list.length) return <span className="text-xs text-muted">—</span>;
         const summary = list
@@ -292,11 +303,21 @@ export default function TransporterListPage() {
         title="Transporters & Fleet"
         subtitle="Manage transport agencies, vehicles, and assigned drivers"
         actions={
-          can('vendors.create') && (
-            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
-              Add Transporter
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }))}
+            >
+              Refresh
             </Button>
-          )
+            {can('vendors.create') && (
+              <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
+                Add Transporter
+              </Button>
+            )}
+          </div>
         }
       />
 

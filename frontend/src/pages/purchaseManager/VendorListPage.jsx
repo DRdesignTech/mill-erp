@@ -1,7 +1,7 @@
 import { useMemo, useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuRefreshCw } from 'react-icons/lu';
 import {
   vendorsSelectors,
   fetchPartiesThunk,
@@ -173,6 +173,17 @@ export default function VendorListPage() {
         subtitle={`${vendors.length} registered grain suppliers, arhatiyas, and farmers`}
         actions={
           <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
+                dispatch(fetchVendorTypesThunk());
+              }}
+            >
+              Refresh
+            </Button>
             {can('vendors.import') && (
               <Button variant="outline" size="sm" icon={LuUpload} onClick={() => navigate('/vendors/import')}>
                 Import Excel
