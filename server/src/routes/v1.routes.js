@@ -23,6 +23,11 @@ const purchaseRoutes = require('./purchase.routes');
 const purchaseReturnRoutes = require('./purchaseReturn.routes');
 const approvalRoutes = require('./approval.routes');
 const purchaseImportRoutes = require('./purchaseImport.routes');
+const pickupRoutes = require('./pickup.routes');
+const inventoryRoutes = require('./inventory.routes');
+// Register M5 inventory/pickup hooks on M3 approval/cancellation pipelines and M4 job queue
+require('../services/inventory/m5PurchaseHooks');
+require('../services/inventory/inventoryJobWorker');
 const purchaseController = require('../controllers/purchase.controller');
 const validate = require('../middlewares/validate');
 const { z } = require('zod');
@@ -60,6 +65,10 @@ router.use('/approvals', approvalRoutes);
 
 // M4 Excel Automation routes
 router.use('/imports/purchases', purchaseImportRoutes);
+
+// M5 Pickup & Inventory routes
+router.use('/pickups', pickupRoutes);
+router.use('/stock', inventoryRoutes);
 router.get(
   '/vendors/:id/purchase-history',
   authenticate,

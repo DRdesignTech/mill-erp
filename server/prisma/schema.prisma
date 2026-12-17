@@ -97,6 +97,18 @@ model User {
   importRowEdits           PurchaseImportRowEdit[] @relation("PurchaseImportRowEditActor")
   vendorAliasesCreated     VendorAlias[]          @relation("VendorAliasCreatedBy")
   productAliasesCreated    ProductAlias[]         @relation("ProductAliasCreatedBy")
+  stockMovementsCreated    StockMovement[]        @relation("StockMovementCreatedBy")
+  pickupsDelivered         Pickup[]               @relation("PickupDeliveredBy")
+  pickupsCancelled         Pickup[]               @relation("PickupCancelledBy")
+  pickupsCreated           Pickup[]               @relation("PickupCreatedBy")
+  pickupsUpdated           Pickup[]               @relation("PickupUpdatedBy")
+  pickupStatusChanges      PickupStatusHistory[]  @relation("PickupStatusChangedBy")
+  stockDocumentsCreated    StockDocument[]        @relation("StockDocCreatedBy")
+  stockDocumentsSubmitted  StockDocument[]        @relation("StockDocSubmittedBy")
+  stockDocumentsApproved   StockDocument[]        @relation("StockDocApprovedBy")
+  stockDocumentsReversed   StockDocument[]        @relation("StockDocReversedBy")
+  stockThresholdsUpdated   StockThreshold[]       @relation("StockThresholdUpdatedBy")
+  stockAlertsAcknowledged  StockAlert[]           @relation("StockAlertAcknowledgedBy")
 
   @@index([roleId], map: "idx_users_role_id")
   @@map("users")
@@ -284,6 +296,12 @@ model Product {
   purchaseLines       PurchaseLine[]
   purchaseReturnLines PurchaseReturnLine[]
   productAliases      ProductAlias[]
+  stockMovements      StockMovement[]
+  stockBalances       StockBalance[]
+  pickupLines         PickupLine[]
+  stockDocumentLines  StockDocumentLine[]
+  stockThresholds     StockThreshold[]
+  stockAlerts         StockAlert[]
 
   @@unique([categoryId, name], map: "uq_products_category_name")
   @@index([categoryId], map: "idx_products_category_id")
@@ -302,6 +320,16 @@ model Warehouse {
   createdById String?  @map("created_by_id") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById String?  @map("updated_by_id") @db.Uuid
+
+  purchaseReturnLines       PurchaseReturnLine[]
+  stockMovements            StockMovement[]
+  stockBalances             StockBalance[]
+  pickups                   Pickup[]
+  stockDocumentsPrimary     StockDocument[]      @relation("StockDocWarehouse")
+  stockDocumentsFrom        StockDocument[]      @relation("StockDocFromWarehouse")
+  stockDocumentsTo          StockDocument[]      @relation("StockDocToWarehouse")
+  stockThresholds           StockThreshold[]
+  stockAlerts               StockAlert[]
 
   @@map("warehouses")
 }
@@ -349,6 +377,8 @@ model Party {
   purchaseImportGroups   PurchaseImportGroup[]
   importMappingTemplates ImportMappingTemplate[]
   vendorAliases          VendorAlias[]
+  pickupsAsVendor        Pickup[]                @relation("PickupVendor")
+  pickupsAsTransporter   Pickup[]                @relation("PickupTransporter")
 
   @@index([type, isActive], map: "idx_parties_type_active")
   @@index([mobile], map: "idx_parties_mobile")
@@ -396,7 +426,8 @@ model PartyVehicle {
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById   String?  @map("updated_by_id") @db.Uuid
 
-  party Party @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  party   Party    @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  pickups Pickup[]
 
   @@unique([partyId, vehicleNumber], map: "uq_party_vehicles_party_number")
   @@map("party_vehicles")
@@ -646,6 +677,7 @@ model Purchase {
   charges             PurchaseCharge[]
   returns             PurchaseReturn[]
   purchaseImportGroup PurchaseImportGroup?
+  pickups             Pickup[]
 
   @@index([vendorId, purchaseDate], map: "idx_purchases_vendor_date")
   @@index([status, purchaseDate], map: "idx_purchases_status_date")
@@ -672,6 +704,7 @@ model PurchaseLine {
   purchase    Purchase             @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
   product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
   returnLines PurchaseReturnLine[]
+  pickupLines PickupLine[]
 
   @@unique([purchaseId, lineNo], map: "uq_purchase_lines_purchase_line_no")
   @@index([productId], map: "idx_purchase_lines_product_id")
@@ -741,6 +774,7 @@ model PurchaseReturnLine {
   lineNo           Int      @map("line_no")
   purchaseLineId   String   @map("purchase_line_id") @db.Uuid
   productId        String   @map("product_id") @db.Uuid
+  warehouseId      String?  @map("warehouse_id") @db.Uuid
   quantity         Decimal  @db.Decimal(14, 3)
   unit             String   @db.VarChar(20)
   bagWeightKg      Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
@@ -754,9 +788,11 @@ model PurchaseReturnLine {
   purchaseReturn PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
   purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
   product        Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouse      Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
 
   @@unique([purchaseReturnId, lineNo], map: "uq_purchase_return_lines_line_no")
   @@index([purchaseLineId], map: "idx_purchase_return_lines_purchase_line_id")
+  @@index([warehouseId], map: "idx_purchase_return_lines_warehouse_id")
   @@map("purchase_return_lines")
 }
 
@@ -1115,4 +1151,249 @@ model BackgroundJob {
 
   @@index([status, runAfter], map: "idx_background_jobs_status_run_after")
   @@map("background_jobs")
+}
+
+model StockMovement {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  movementDate       DateTime @map("movement_date") @db.Date
+  warehouseId        String   @map("warehouse_id") @db.Uuid
+  productId          String   @map("product_id") @db.Uuid
+  quantityKg         Decimal  @map("quantity_kg") @db.Decimal(14, 3)
+  movementType       String   @map("movement_type") @db.VarChar(30)
+  enteredQuantity    Decimal  @map("entered_quantity") @db.Decimal(14, 3)
+  enteredUnit        String   @map("entered_unit") @db.VarChar(20)
+  sourceType         String   @map("source_type") @db.VarChar(30)
+  sourceId           String   @map("source_id") @db.Uuid
+  sourceLineId       String?  @map("source_line_id") @db.Uuid
+  sourceNumber       String?  @map("source_number") @db.VarChar(40)
+  postingKey         String   @unique @map("posting_key") @db.VarChar(180)
+  reversesMovementId String?  @unique @map("reverses_movement_id") @db.Uuid
+  reason             String?
+  createdById        String?  @map("created_by_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  warehouse        Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product          Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdBy        User?           @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  reversesMovement StockMovement?  @relation("StockMovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
+  reversedBy       StockMovement?  @relation("StockMovementReversal")
+  lastBalanceRefs  StockBalance[]  @relation("StockBalanceLastMovement")
+
+  @@index([warehouseId, productId, movementDate, id], map: "idx_stock_movements_wh_prod_date_id")
+  @@index([productId, movementDate], map: "idx_stock_movements_prod_date")
+  @@index([sourceType, sourceId], map: "idx_stock_movements_source")
+  @@map("stock_movements")
+}
+
+model StockBalance {
+  warehouseId    String   @map("warehouse_id") @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  quantityKg     Decimal  @default(0) @map("quantity_kg") @db.Decimal(14, 3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastMovementId String?  @map("last_movement_id") @db.Uuid
+
+  warehouse    Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product      Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  lastMovement StockMovement? @relation("StockBalanceLastMovement", fields: [lastMovementId], references: [id], onDelete: SetNull)
+
+  @@id([warehouseId, productId])
+  @@index([productId], map: "idx_stock_balances_product_id")
+  @@map("stock_balances")
+}
+
+model Pickup {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pickupNumber          String    @unique @map("pickup_number") @db.VarChar(40)
+  purchaseId            String    @map("purchase_id") @db.Uuid
+  vendorId              String    @map("vendor_id") @db.Uuid
+  warehouseId           String    @map("warehouse_id") @db.Uuid
+  pickupDate            DateTime  @map("pickup_date") @db.Date
+  expectedDeliveryDate  DateTime? @map("expected_delivery_date") @db.Date
+  status                String    @default("PENDING") @db.VarChar(20)
+  pickupPersonName      String    @map("pickup_person_name") @db.VarChar(120)
+  pickupPersonMobile    String?   @map("pickup_person_mobile") @db.VarChar(20)
+  transporterId         String?   @map("transporter_id") @db.Uuid
+  vehicleId             String?   @map("vehicle_id") @db.Uuid
+  vehicleNumber         String?   @map("vehicle_number") @db.VarChar(30)
+  driverName            String?   @map("driver_name") @db.VarChar(120)
+  driverMobile          String?   @map("driver_mobile") @db.VarChar(20)
+  orderedWeightKg       Decimal   @map("ordered_weight_kg") @db.Decimal(14, 3)
+  actualWeightKg        Decimal?  @map("actual_weight_kg") @db.Decimal(14, 3)
+  varianceKg            Decimal?  @map("variance_kg") @db.Decimal(14, 3)
+  variancePercent       Decimal?  @map("variance_percent") @db.Decimal(6, 2)
+  varianceFlag          Boolean   @default(false) @map("variance_flag")
+  weighbridgeSlipNumber String?   @map("weighbridge_slip_number") @db.VarChar(60)
+  grossWeightKg         Decimal?  @map("gross_weight_kg") @db.Decimal(14, 3)
+  tareWeightKg          Decimal?  @map("tare_weight_kg") @db.Decimal(14, 3)
+  remarks               String?
+  pickedUpAt            DateTime? @map("picked_up_at") @db.Timestamptz(6)
+  inTransitAt           DateTime? @map("in_transit_at") @db.Timestamptz(6)
+  deliveredAt           DateTime? @map("delivered_at") @db.Timestamptz(6)
+  deliveredById         String?   @map("delivered_by_id") @db.Uuid
+  cancelledAt           DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelledById         String?   @map("cancelled_by_id") @db.Uuid
+  cancelReason          String?   @map("cancel_reason")
+  createdById           String?   @map("created_by_id") @db.Uuid
+  updatedById           String?   @map("updated_by_id") @db.Uuid
+  version               Int       @default(1)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purchase      Purchase              @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  vendor        Party                 @relation("PickupVendor", fields: [vendorId], references: [id], onDelete: Restrict)
+  warehouse     Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  transporter   Party?                @relation("PickupTransporter", fields: [transporterId], references: [id], onDelete: Restrict)
+  vehicle       PartyVehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  createdBy     User?                 @relation("PickupCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     User?                 @relation("PickupUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deliveredBy   User?                 @relation("PickupDeliveredBy", fields: [deliveredById], references: [id], onDelete: Restrict)
+  cancelledBy   User?                 @relation("PickupCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  lines         PickupLine[]
+  statusHistory PickupStatusHistory[]
+
+  @@index([purchaseId, status], map: "idx_pickups_purchase_status")
+  @@index([status, pickupDate], map: "idx_pickups_status_date")
+  @@index([vendorId, pickupDate], map: "idx_pickups_vendor_date")
+  @@index([transporterId], map: "idx_pickups_transporter")
+  @@index([vehicleNumber], map: "idx_pickups_vehicle_number")
+  @@map("pickups")
+}
+
+model PickupLine {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pickupId        String   @map("pickup_id") @db.Uuid
+  lineNo          Int      @map("line_no")
+  purchaseLineId  String   @map("purchase_line_id") @db.Uuid
+  productId       String   @map("product_id") @db.Uuid
+  orderedQuantity Decimal  @map("ordered_quantity") @db.Decimal(14, 3)
+  unit            String   @db.VarChar(20)
+  bagWeightKg     Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
+  orderedWeightKg Decimal  @map("ordered_weight_kg") @db.Decimal(14, 3)
+  actualQuantity  Decimal? @map("actual_quantity") @db.Decimal(14, 3)
+  actualWeightKg  Decimal? @map("actual_weight_kg") @db.Decimal(14, 3)
+  varianceKg      Decimal? @map("variance_kg") @db.Decimal(14, 3)
+  varianceReason  String?  @map("variance_reason")
+
+  pickup       Pickup       @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  purchaseLine PurchaseLine @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([pickupId, lineNo], map: "uq_pickup_lines_pickup_line_no")
+  @@index([purchaseLineId], map: "idx_pickup_lines_purchase_line_id")
+  @@map("pickup_lines")
+}
+
+model PickupStatusHistory {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pickupId    String   @map("pickup_id") @db.Uuid
+  fromStatus  String?  @map("from_status") @db.VarChar(20)
+  toStatus    String   @map("to_status") @db.VarChar(20)
+  changedById String?  @map("changed_by_id") @db.Uuid
+  changedAt   DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+  note        String?
+
+  pickup    Pickup @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  changedBy User?  @relation("PickupStatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([pickupId, changedAt], map: "idx_pickup_status_history_pickup_at")
+  @@map("pickup_status_history")
+}
+
+model StockDocument {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentNumber  String?   @unique @map("document_number") @db.VarChar(40)
+  type            String    @db.VarChar(20)
+  documentDate    DateTime  @map("document_date") @db.Date
+  warehouseId     String?   @map("warehouse_id") @db.Uuid
+  fromWarehouseId String?   @map("from_warehouse_id") @db.Uuid
+  toWarehouseId   String?   @map("to_warehouse_id") @db.Uuid
+  direction       String?   @db.VarChar(10)
+  status          String    @default("DRAFT") @db.VarChar(30)
+  reason          String
+  reference       String?   @db.VarChar(120)
+  totalWeightKg   Decimal   @default(0) @map("total_weight_kg") @db.Decimal(14, 3)
+  createdById     String?   @map("created_by_id") @db.Uuid
+  submittedById   String?   @map("submitted_by_id") @db.Uuid
+  submittedAt     DateTime? @map("submitted_at") @db.Timestamptz(6)
+  approvedById    String?   @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime? @map("approved_at") @db.Timestamptz(6)
+  postedAt        DateTime? @map("posted_at") @db.Timestamptz(6)
+  reversedById    String?   @map("reversed_by_id") @db.Uuid
+  reversedAt      DateTime? @map("reversed_at") @db.Timestamptz(6)
+  reverseReason   String?   @map("reverse_reason")
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  warehouse     Warehouse?          @relation("StockDocWarehouse", fields: [warehouseId], references: [id], onDelete: Restrict)
+  fromWarehouse Warehouse?          @relation("StockDocFromWarehouse", fields: [fromWarehouseId], references: [id], onDelete: Restrict)
+  toWarehouse   Warehouse?          @relation("StockDocToWarehouse", fields: [toWarehouseId], references: [id], onDelete: Restrict)
+  createdBy     User?               @relation("StockDocCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  submittedBy   User?               @relation("StockDocSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  approvedBy    User?               @relation("StockDocApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  reversedBy    User?               @relation("StockDocReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  lines         StockDocumentLine[]
+
+  @@index([type, status, documentDate], map: "idx_stock_documents_type_status_date")
+  @@index([warehouseId], map: "idx_stock_documents_warehouse_id")
+  @@index([fromWarehouseId], map: "idx_stock_documents_from_warehouse_id")
+  @@index([toWarehouseId], map: "idx_stock_documents_to_warehouse_id")
+  @@map("stock_documents")
+}
+
+model StockDocumentLine {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentId  String   @map("document_id") @db.Uuid
+  lineNo      Int      @map("line_no")
+  productId   String   @map("product_id") @db.Uuid
+  quantity    Decimal  @db.Decimal(14, 3)
+  unit        String   @db.VarChar(20)
+  bagWeightKg Decimal? @map("bag_weight_kg") @db.Decimal(14, 3)
+  weightKg    Decimal  @map("weight_kg") @db.Decimal(14, 3)
+  remarks     String?
+
+  document StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  product  Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([documentId, lineNo], map: "uq_stock_document_lines_line_no")
+  @@index([productId], map: "idx_stock_document_lines_product_id")
+  @@map("stock_document_lines")
+}
+
+model StockThreshold {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  warehouseId String?  @map("warehouse_id") @db.Uuid
+  productId   String   @map("product_id") @db.Uuid
+  minStockKg  Decimal  @map("min_stock_kg") @db.Decimal(14, 3)
+  isActive    Boolean  @default(true) @map("is_active")
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  updatedBy User?      @relation("StockThresholdUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([productId], map: "idx_stock_thresholds_product_id")
+  @@map("stock_thresholds")
+}
+
+model StockAlert {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  warehouseId      String?   @map("warehouse_id") @db.Uuid
+  productId        String    @map("product_id") @db.Uuid
+  currentKg        Decimal   @map("current_kg") @db.Decimal(14, 3)
+  thresholdKg      Decimal   @map("threshold_kg") @db.Decimal(14, 3)
+  status           String    @default("OPEN") @db.VarChar(20)
+  firstTriggeredAt DateTime  @default(now()) @map("first_triggered_at") @db.Timestamptz(6)
+  lastCheckedAt    DateTime  @default(now()) @map("last_checked_at") @db.Timestamptz(6)
+  acknowledgedById String?   @map("acknowledged_by_id") @db.Uuid
+  acknowledgedAt   DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
+
+  warehouse      Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product        Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  acknowledgedBy User?      @relation("StockAlertAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+
+  @@index([status, productId], map: "idx_stock_alerts_status_product")
+  @@map("stock_alerts")
 }

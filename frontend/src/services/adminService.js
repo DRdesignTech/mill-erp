@@ -1,4 +1,4 @@
-import { apiRequest, simulateApi } from '@/services/apiClient';
+import { apiRequest } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 function buildQuery(params = {}) {
@@ -78,6 +78,4 @@ export const adminService = {
 
   checkHealthReady: () =>
     apiRequest(API_ENDPOINTS.HEALTH_READY, { method: 'GET', auth: false }),
-
-  saveApprovalRules: (rules) => simulateApi(() => rules),
 };

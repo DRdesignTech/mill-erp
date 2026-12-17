@@ -91,6 +91,17 @@ const STATUS_CONFIG = {
   UNPAID: { variant: 'danger', icon: LuTriangleAlert },
   MANUAL: { variant: 'neutral', icon: LuFileText },
   EXCEL_IMPORT: { variant: 'info', icon: LuFileText },
+
+  // Backend M5 Enums (Pickups & Stock)
+  PENDING: { variant: 'warning', icon: LuClock },
+  PICKED_UP: { variant: 'info', icon: LuTruck },
+  IN_TRANSIT: { variant: 'info', icon: LuTruck },
+  DELIVERED: { variant: 'success', icon: LuPackageCheck },
+  POSTED: { variant: 'success', icon: LuCircleCheck },
+  REVERSED: { variant: 'danger', icon: LuRotateCcw },
+  OPEN: { variant: 'danger', icon: LuTriangleAlert },
+  ACKNOWLEDGED: { variant: 'warning', icon: LuClock },
+  RESOLVED: { variant: 'success', icon: LuCircleCheck },
 };
 
 export default function Badge({ status, variant, icon, children, className = '' }) {

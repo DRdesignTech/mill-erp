@@ -9,6 +9,7 @@ async function getSettings(_req, res) {
 async function updateSettings(req, res) {
   const updated = await settingsService.updateSettings(req.body, {
     actorUserId: req.user.id,
+    actorRoleCode: req.user.roleCode,
     ip: req.ip,
     requestId: req.requestId,
   });

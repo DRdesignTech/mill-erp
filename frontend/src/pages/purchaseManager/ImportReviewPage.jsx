@@ -277,6 +277,17 @@ export default function ImportReviewPage() {
         }
       />
 
+      {file && (
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-4 text-xs">
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Total Rows</span><span className="text-base font-bold tabular-nums-slashed">{file.totalRows ?? 0}</span></div>
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Valid</span><span className="text-base font-bold text-success tabular-nums-slashed">{file.validRows ?? 0}</span></div>
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Warnings</span><span className="text-base font-bold text-warning tabular-nums-slashed">{file.warningRows ?? 0}</span></div>
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Errors</span><span className="text-base font-bold text-danger tabular-nums-slashed">{file.errorRows ?? 0}</span></div>
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Duplicates</span><span className="text-base font-bold tabular-nums-slashed">{file.duplicateRows ?? 0}</span></div>
+          <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Imported</span><span className="text-base font-bold text-accent tabular-nums-slashed">{file.importedRows ?? 0}</span></div>
+        </div>
+      )}
+
       <Tabs
         className="mb-4"
         activeTab={statusTab}

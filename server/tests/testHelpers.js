@@ -44,9 +44,20 @@ async function resetAndSeedTestDb(options = {}) {
     await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" DISABLE TRIGGER trg_journal_entries_no_truncate;');
     await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" DISABLE TRIGGER trg_approval_actions_no_truncate;');
     await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" DISABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "stock_movements" DISABLE TRIGGER trg_stock_movements_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "pickup_status_history" DISABLE TRIGGER trg_pickup_status_history_no_truncate;');
     try {
       await tx.$executeRawUnsafe(`
         TRUNCATE TABLE
+          "stock_alerts",
+          "stock_thresholds",
+          "stock_document_lines",
+          "stock_documents",
+          "pickup_status_history",
+          "pickup_lines",
+          "pickups",
+          "stock_balances",
+          "stock_movements",
           "background_jobs",
           "vendor_aliases",
           "product_aliases",
@@ -99,6 +110,8 @@ async function resetAndSeedTestDb(options = {}) {
         RESTART IDENTITY CASCADE;
       `);
     } finally {
+      await tx.$executeRawUnsafe('ALTER TABLE "pickup_status_history" ENABLE TRIGGER trg_pickup_status_history_no_truncate;');
+      await tx.$executeRawUnsafe('ALTER TABLE "stock_movements" ENABLE TRIGGER trg_stock_movements_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" ENABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" ENABLE TRIGGER trg_approval_actions_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');

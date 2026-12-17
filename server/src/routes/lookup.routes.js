@@ -20,6 +20,11 @@ const productLookupQuery = z.object({
   categoryId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
 });
 
+const vehicleLookupQuery = z.object({
+  transporterId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  q: z.string().optional(),
+});
+
 async function guardPartyLookup(req, _res, next) {
   try {
     if (!req.userPermissions) {
@@ -65,6 +70,12 @@ router.get(
   '/warehouses',
   requireAnyPermission(['inventory.view', 'purchases.view', 'sales.view', 'pickups.view']),
   lookupController.lookupWarehouses
+);
+router.get(
+  '/vehicles',
+  requireAnyPermission(['pickups.view', 'pickups.create', 'vendors.view', 'inventory.view']),
+  validate({ query: vehicleLookupQuery }),
+  lookupController.lookupVehicles
 );
 router.get(
   '/vendor-types',

@@ -36,10 +36,10 @@ export const downloadSampleImportTemplateThunk = createAsyncThunk(
 
 export const uploadPurchaseImportBatchThunk = createAsyncThunk(
   'purchaseImports/uploadBatch',
-  async ({ files, vendorId, templateId, note, confirmDuplicateFile, idempotencyKey }, { dispatch, rejectWithValue }) => {
+  async ({ files, vendorId, templateId, defaultDate, groupingMode, note, confirmDuplicateFile, idempotencyKey }, { dispatch, rejectWithValue }) => {
     try {
       const batch = await importService.uploadPurchaseImportBatch(
-        { files, vendorId, templateId, note, confirmDuplicateFile },
+        { files, vendorId, templateId, defaultDate, groupingMode, note, confirmDuplicateFile },
         idempotencyKey
       );
       dispatch(addActivityLog({

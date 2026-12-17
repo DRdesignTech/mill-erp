@@ -126,3 +126,25 @@ Inspected `frontend/src/dummyData/excelImports.js`, `ExcelUploadPage.jsx`, `Colu
 2. **Capabilities & Client Check**: Call `GET /api/v1/imports/purchases/limits` on page load to display max upload limits and disable `.xls` in the file picker notice when `xlsSupported === false`.
 3. **Approval Confirmation Flags**: `POST /groups/:groupId/approve` returns structured `422` errors when `CALCULATION_MISMATCH` (`useCalculated: true` needed) or warning flags (`acknowledgeWarnings: true` / `confirmDuplicate: true`) require explicit confirmation checkboxes in `ImportReviewPage`.
 4. **Provenance Attachment**: Approved purchases (`source='EXCEL_IMPORT'`) expose the original uploaded spreadsheet directly in `PurchaseDetailPage`'s attachments list (`kind: 'excel_import_source'`).
+
+---
+
+## M5 — Pickup & Inventory Alignment (Read-Only Inspection)
+
+Inspected (read-only) `frontend/src/dummyData/pickups.js`, `frontend/src/dummyData/inventoryOps.js`, `PickupListPage.jsx`, `PickupDetailPage.jsx`, `StockOverviewPage.jsx`, `StockMovementsPage.jsx`, and `StockAdjustmentsPage.jsx`. Nothing outside `server/` was modified.
+
+### M5 Matches
+- **Pickup Lifecycle Concepts**: Frontend `PICKUP_STATUSES` and backend both model `Pending -> Picked Up -> In Transit -> Delivered` (plus `Cancelled`), pickup person, transporter/vehicle details, destination warehouse, weighbridge slip attachment, and ordered vs actual weight difference.
+- **Inventory Operations**: Frontend screens cover Stock Overview (with KG, Quintal, and low-stock indicators), Stock Movements Ledger, Transfers, Adjustments, and Opening Stock matching `/api/v1/stock`, `/stock/ledger`, `/stock/transfers`, `/stock/adjustments`, and `/stock/opening-stock`.
+
+### M5 Differences & Integration Notes
+1. **Enum & Weight Serialization**: Frontend uses Title Case statuses (`'Pending'`, `'In Transit'`, `'Delivered'`, `'Quintal'`) and floating numbers for `qtyKg`; M5 backend uses canonical UPPERCASE enums (`PENDING`, `PICKED_UP`, `IN_TRANSIT`, `DELIVERED`, `CANCELLED`, `QUINTAL`, `TRANSFER_IN`, etc.) and strict 3-decimal strings (`"5800.000"`).
+2. **Multi-Line Pickups**: Frontend dummy data stores single aggregated weights on the pickup header, whereas M5 API models line-level `PickupLine[]` linked to `purchaseLineId` (supporting multi-product purchases, partial pickups, and per-line `actualQuantity` / `varianceReason`).
+3. **Sequential Transitions & RBAC**: Frontend `PickupDetailPage` / `PickupListPage` must use `POST /pickups/:id/mark-picked-up`, `mark-in-transit`, and `POST /pickups/:id/deliver` (Store Manager / `pickups.receive` only); Purchase Executive (`PE`) cannot call `deliver`, and only Owner (`OW`) can call `POST /pickups/:id/correct-receipt`.
+4. **Stock Adjustments Approval**: Frontend `StockAdjustmentsPage` currently posts adjustments directly, whereas M5 routes `STOCK_ADJUSTMENT` through M3 approvals (`<= 100 kg` PM; `> 100 kg` PM -> OW) and stock moves only when `POSTED`.
+5. **Reversals instead of Deletes**: Any posted `StockDocument` must be undone via `POST /api/v1/stock/documents/:id/reverse` with a `reason`.
+6. **Transporter Vehicles Lookup**: Added `GET /api/v1/lookups/vehicles?transporterId=...` to populate pickup vehicle dropdowns cleanly.
+
+### Questions for Frontend / Client Confirmation
+- Should `PickupListPage` show both active-vehicle conflicts and overdue badges using backend `isOverdue` and `varianceFlag` booleans directly?
+- Confirm unit display preference on `StockOverviewPage` (KG + Quintal + Bag equivalents are all returned as strings by `GET /api/v1/stock`).

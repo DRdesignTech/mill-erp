@@ -1,43 +1,4 @@
-import { SEED_USERS } from '@/dummyData/users';
-import { dateDaysAgo } from '@/dummyData/seedRandom';
-
-function buildActivityLogs() {
-  const actions = [
-    ['Purchase', 'Approved', 'Approved purchase voucher PUR/26-27/0065 (₹38,420.00)', 'usr-pm'],
-    ['Excel Import', 'Uploaded', 'Uploaded ganesh_mandi_dec02_review.xlsx (3 rows)', 'usr-pe'],
-    ['Pickup', 'Delivered', 'Marked pickup PKP/26-27/0020 delivered — 1,200.000 KG at Godown A', 'usr-pe'],
-    ['Receipt', 'Created', 'Recorded receipt RCT/26-27/0045 (₹50,000.00) with payment screenshot', 'usr-ac'],
-    ['Sales Invoice', 'Issued', 'Issued invoice INV/26-27/0054 for Golden Harvest Exports', 'usr-se'],
-    ['Bank Reconciliation', 'Matched', 'Matched HDFC statement row UTR26HDFC20000 with RCT/26-27/0001', 'usr-ac'],
-    ['Expense', 'Approved', 'Approved expense EXP/26-27/0034 (Electricity)', 'usr-ow'],
-    ['Production', 'Completed', 'Completed milling batch MILL/26-27/0015 (73.0% yield)', 'usr-sm'],
-    ['Purchase', 'Cancelled', 'Cancelled duplicate entry PUR/26-27/0079 with authorization', 'usr-ow'],
-    ['Roles', 'Updated', 'Reviewed role permission matrix for Purchase Manager', 'usr-ow'],
-    ['Payment', 'Approved', 'Approved vendor payment PAY/26-27/0031 (₹40,000.00 advance)', 'usr-ow'],
-    ['Stock', 'Adjusted', 'Posted stock adjustment ADJ/26-27/0001 (-145.000 KG shrinkage)', 'usr-sm'],
-  ];
-
-  const logs = [];
-  for (let i = 0; i < 32; i++) {
-    const [module, action, details, userId] = actions[i % actions.length];
-    const user = SEED_USERS.find((u) => u.id === userId) || SEED_USERS[0];
-    const d = dateDaysAgo(Math.floor(i / 2));
-    logs.push({
-      id: `act-${i + 1}`,
-      timestamp: `${d}T${String(9 + (i % 9)).padStart(2, '0')}:${String((i * 11) % 60).padStart(2, '0')}:00+05:30`,
-      userId: user.id,
-      userName: user.name,
-      roleCode: user.roleCode,
-      module,
-      action,
-      details,
-    });
-  }
-  return logs;
-}
-
-export const SEED_ACTIVITY_LOGS = buildActivityLogs();
-
+// Retained only for unbuilt M8 Notifications module
 export const SEED_NOTIFICATIONS = [
   {
     id: 'ntf-1',

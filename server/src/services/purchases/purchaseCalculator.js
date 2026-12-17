@@ -379,6 +379,7 @@ function calculatePurchaseReturn(lines, options = {}) {
       lineNo: idx + 1,
       purchaseLineId: line.purchaseLineId,
       productId: line.productId,
+      ...(line.warehouseId ? { warehouseId: line.warehouseId } : {}),
       quantity: formatQty(qty),
       unit: weightInfo.unit,
       bagWeightKg: weightInfo.bagWeightKg ? formatQty(weightInfo.bagWeightKg) : null,

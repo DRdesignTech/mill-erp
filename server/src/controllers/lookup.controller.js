@@ -19,6 +19,11 @@ async function lookupWarehouses(_req, res) {
   return sendSuccess(res, items);
 }
 
+async function lookupVehicles(req, res) {
+  const items = await lookupService.lookupVehicles(req.validatedQuery || req.query);
+  return sendSuccess(res, items);
+}
+
 async function lookupVendorTypes(_req, res) {
   const items = await lookupService.lookupVendorTypes();
   return sendSuccess(res, items);
@@ -28,5 +33,6 @@ module.exports = {
   lookupParties,
   lookupProducts,
   lookupWarehouses,
+  lookupVehicles,
   lookupVendorTypes,
 };

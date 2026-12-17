@@ -3,6 +3,7 @@ const multer = require('multer');
 const { z } = require('zod');
 const env = require('../configs/env');
 const purchaseController = require('../controllers/purchase.controller');
+const pickupController = require('../controllers/pickup.controller');
 const authenticate = require('../middlewares/authenticate');
 const { requirePermission, requireAnyPermission } = require('../middlewares/requirePermission');
 const validate = require('../middlewares/validate');
@@ -145,6 +146,7 @@ router.get('/summary', requirePermission('purchases.view'), validate({ query: su
 router.post('/', idempotency, requirePermission('purchases.create'), validate({ body: createPurchaseSchema }), purchaseController.createPurchase);
 router.get('/', requirePermission('purchases.view'), validate({ query: listQuerySchema }), purchaseController.listPurchases);
 router.get('/:id', requirePermission('purchases.view'), validate({ params: idParamSchema }), purchaseController.getPurchase);
+router.get('/:id/receipt-summary', requireAnyPermission(['purchases.view', 'pickups.view', 'inventory.view']), validate({ params: idParamSchema }), pickupController.getPurchaseReceiptSummary);
 router.patch('/:id', requireAnyPermission(['purchases.update', 'purchases.edit']), validate({ params: idParamSchema, body: updatePurchaseSchema }), purchaseController.updatePurchase);
 
 // Lifecycle actions

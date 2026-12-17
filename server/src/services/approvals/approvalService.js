@@ -8,13 +8,25 @@ const { getPermissionsForRole } = require('../../middlewares/requirePermission')
 const { findMatchingPolicy } = require('./approvalPolicyService');
 
 const entityHandlers = new Map();
+const postApprovalHooks = new Map();
 
 /**
  * Registers callbacks and permission/summary resolvers for an entityType
- * (e.g. 'PURCHASE', 'PURCHASE_RETURN', and future M6 'RECEIPT'/'PAYMENT'/'SALES_INVOICE').
+ * (e.g. 'PURCHASE', 'PURCHASE_RETURN', 'STOCK_ADJUSTMENT', and future M6 entities).
  */
 function registerApprovalHandler(entityType, handler) {
   entityHandlers.set(entityType, handler);
+}
+
+/**
+ * Registers additional in-transaction listeners executed right after handler.onApproved succeeds.
+ */
+function registerPostApprovalHook(entityType, fn) {
+  if (typeof fn !== 'function') return;
+  if (!postApprovalHooks.has(entityType)) {
+    postApprovalHooks.set(entityType, []);
+  }
+  postApprovalHooks.get(entityType).push(fn);
 }
 
 function getApprovalHandler(entityType) {
@@ -526,6 +538,15 @@ async function actOnApproval(
     );
   }
 
+  const hooks = postApprovalHooks.get(entityType) || [];
+  for (const hook of hooks) {
+    await hook(
+      tx,
+      { entityId, request, actorUserId, comment: actionComment, isOwnerOverride, callbackResult },
+      context
+    );
+  }
+
   await logActivity(tx, {
     userId: actorUserId,
     action: 'APPROVAL_FINAL_APPROVED',
@@ -567,8 +588,8 @@ async function actOnApproval(
   };
 }
 
-async function getApprovalHistoryForEntity(entityType, entityId) {
-  const requests = await prisma.approvalRequest.findMany({
+async function getApprovalHistoryForEntity(entityType, entityId, client = prisma) {
+  const requests = await client.approvalRequest.findMany({
     where: { entityType, entityId },
     include: REQUEST_INCLUDE,
     orderBy: { roundNo: 'asc' },
@@ -787,6 +808,7 @@ async function getApprovalActionHistory(callerUserId, query = {}) {
 
 module.exports = {
   registerApprovalHandler,
+  registerPostApprovalHook,
   getApprovalHandler,
   submitForApproval,
   actOnApproval,

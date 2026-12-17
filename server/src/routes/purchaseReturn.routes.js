@@ -15,6 +15,7 @@ const idParamSchema = z.object({ id: z.string().uuid('Invalid purchase return ID
 
 const returnLineSchema = z.object({
   purchaseLineId: z.string().uuid('Invalid purchaseLineId'),
+  warehouseId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid warehouseId').nullable().optional()),
   quantity: decimalOrNumber,
   rate: decimalOrNumber.optional(),
   remarks: z.string().trim().max(500).nullable().optional(),

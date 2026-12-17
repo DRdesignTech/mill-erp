@@ -17,7 +17,7 @@ import Modal from '@/components/ui/Modal';
 import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
-const ENTITY_TYPES = ['PURCHASE', 'PURCHASE_RETURN', 'RECEIPT', 'PAYMENT', 'SALES_INVOICE', 'EXPENSE'];
+const ENTITY_TYPES = ['PURCHASE', 'PURCHASE_RETURN', 'STOCK_ADJUSTMENT', 'RECEIPT', 'PAYMENT', 'SALES_INVOICE', 'EXPENSE'];
 
 export default function ApprovalSettingsPage() {
   const dispatch = useDispatch();

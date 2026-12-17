@@ -16,6 +16,11 @@ import {
   rejectPurchaseReturnThunk,
   returnPurchaseReturnForChangesThunk,
 } from '@/store/thunks/purchaseThunks';
+import {
+  approveAdjustmentThunk,
+  rejectAdjustmentThunk,
+  returnAdjustmentThunk,
+} from '@/store/thunks/inventoryThunks';
 import { fetchImportBatchesThunk } from '@/store/thunks/purchaseImportThunks';
 import {
   approveReceiptThunk,
@@ -80,6 +85,7 @@ export default function ApprovalsInboxPage() {
 
   const purchaseItems = useMemo(() => inbox.filter((i) => i.entityType === 'PURCHASE'), [inbox]);
   const returnItems = useMemo(() => inbox.filter((i) => i.entityType === 'PURCHASE_RETURN'), [inbox]);
+  const adjustmentItems = useMemo(() => inbox.filter((i) => i.entityType === 'STOCK_ADJUSTMENT'), [inbox]);
   const importReviewFiles = useMemo(() => {
     const out = [];
     (batches || []).forEach((b) => {
@@ -108,6 +114,13 @@ export default function ApprovalsInboxPage() {
         count: inboxCount?.byEntityType?.PURCHASE_RETURN ?? returnItems.length,
       });
     }
+    if (can('inventory.adjustment.approve')) {
+      items.push({
+        key: 'adjustments',
+        label: 'Stock Adjustments',
+        count: inboxCount?.byEntityType?.STOCK_ADJUSTMENT ?? adjustmentItems.length,
+      });
+    }
     if (canAny(['imports.approve', 'imports.purchases.approve'])) {
       items.push({ key: 'imports', label: 'Excel Batches', count: importReviewFiles.length });
     }
@@ -116,7 +129,7 @@ export default function ApprovalsInboxPage() {
     if (can('expenses.approve')) items.push({ key: 'expenses', label: 'Expenses', count: expenses.length });
     items.push({ key: 'history', label: 'Decision History', count: history.length });
     return items;
-  }, [can, canAny, inboxCount, purchaseItems.length, returnItems.length, importReviewFiles.length, receipts.length, payments.length, expenses.length, history.length]);
+  }, [can, canAny, inboxCount, purchaseItems.length, returnItems.length, adjustmentItems.length, importReviewFiles.length, receipts.length, payments.length, expenses.length, history.length]);
 
   const activeTab = tabItems.some((t) => t.key === tab) ? tab : tabItems[0]?.key;
 
@@ -127,6 +140,8 @@ export default function ApprovalsInboxPage() {
         await dispatch(approvePurchaseThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
       } else if (item.entityType === 'PURCHASE_RETURN') {
         await dispatch(approvePurchaseReturnThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+      } else if (item.entityType === 'STOCK_ADJUSTMENT') {
+        await dispatch(approveAdjustmentThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
       }
       refreshInbox();
     } catch (err) {
@@ -152,6 +167,12 @@ export default function ApprovalsInboxPage() {
           await dispatch(rejectPurchaseReturnThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
         } else {
           await dispatch(returnPurchaseReturnForChangesThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        }
+      } else if (item.entityType === 'STOCK_ADJUSTMENT') {
+        if (mode === 'reject') {
+          await dispatch(rejectAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        } else {
+          await dispatch(returnAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
         }
       }
       setCommentDialog(null);
@@ -221,6 +242,35 @@ export default function ApprovalsInboxPage() {
               align: 'right',
               render: (r) => (
                 <div className="inline-flex items-center justify-end gap-1">
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
+                  <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
+                </div>
+              ),
+            }),
+          ]}
+        />
+      )}
+
+      {activeTab === 'adjustments' && (
+        <DataTable
+          data={adjustmentItems}
+          scrollClassName={TABLE_SCROLL_CLASS}
+          columns={[
+            inboxCol({ key: 'documentNumber', label: 'Adj #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.documentDate || r.submittedAt) }),
+            inboxCol({ key: 'warehouse', label: 'Godown', render: (r) => r.entity?.warehouseName || '—' }),
+            inboxCol({ key: 'direction', label: 'Dir', render: (r) => r.entity?.direction || '—' }),
+            inboxCol({ key: 'weight', label: 'Weight (KG)', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => `${r.entity?.totalWeightKg || r.amount || '0'} KG` }),
+            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({
+              key: 'actions',
+              label: 'Action',
+              align: 'right',
+              render: (r) => (
+                <div className="inline-flex items-center justify-end gap-1">
+                  <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate('/inventory/adjustments')}>View</Button>
                   <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
                   <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
                   <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>

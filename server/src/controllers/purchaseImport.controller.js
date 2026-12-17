@@ -39,6 +39,8 @@ async function uploadBatch(req, res) {
     files: uploadedFiles,
     vendorId: body.vendorId || null,
     templateId: body.templateId || null,
+    defaultDate: body.defaultDate || null,
+    groupingMode: body.groupingMode || null,
     note: body.note || null,
     confirmDuplicateFile: parseBool(body.confirmDuplicateFile),
     ...buildCtx(req),

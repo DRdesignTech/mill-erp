@@ -84,9 +84,40 @@ async function lookupVendorTypes() {
   });
 }
 
+async function lookupVehicles({ transporterId, q = '' } = {}) {
+  const where = {
+    isActive: true,
+    party: { isActive: true, type: 'TRANSPORTER' },
+  };
+  if (transporterId) where.partyId = transporterId;
+  if (q && q.trim()) {
+    const term = q.trim();
+    where.OR = [
+      { vehicleNumber: { contains: term, mode: 'insensitive' } },
+      { driverName: { contains: term, mode: 'insensitive' } },
+    ];
+  }
+
+  return prisma.partyVehicle.findMany({
+    where,
+    take: 100,
+    orderBy: [{ vehicleNumber: 'asc' }],
+    select: {
+      id: true,
+      partyId: true,
+      vehicleNumber: true,
+      vehicleType: true,
+      driverName: true,
+      driverMobile: true,
+      party: { select: { id: true, code: true, name: true } },
+    },
+  });
+}
+
 module.exports = {
   lookupParties,
   lookupProducts,
   lookupWarehouses,
+  lookupVehicles,
   lookupVendorTypes,
 };

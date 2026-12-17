@@ -8,7 +8,7 @@ export const purchaseExecutiveRouteConfigs = [
   { path: '/purchases/new', permission: 'purchases.create', Component: lazy(() => import('@/pages/purchaseExecutive/PurchaseFormPage')) },
   { path: '/purchases/:id', permission: 'purchases.view', Component: lazy(() => import('@/pages/purchaseExecutive/PurchaseDetailPage')) },
   { path: '/purchases/:id/edit', permissionsAny: ['purchases.edit', 'purchases.update'], Component: lazy(() => import('@/pages/purchaseExecutive/PurchaseFormPage')) },
-  { path: '/pickups', permission: 'pickups.view', Component: lazy(() => import('@/pages/purchaseExecutive/PickupListPage')) },
+  { path: '/pickups', permissionsAny: ['pickups.view', 'pickups.view.all'], Component: lazy(() => import('@/pages/purchaseExecutive/PickupListPage')) },
   { path: '/pickups/new', permission: 'pickups.create', Component: lazy(() => import('@/pages/purchaseExecutive/PickupDetailPage')) },
-  { path: '/pickups/:id', permission: 'pickups.view', Component: lazy(() => import('@/pages/purchaseExecutive/PickupDetailPage')) },
+  { path: '/pickups/:id', permissionsAny: ['pickups.view', 'pickups.view.all'], Component: lazy(() => import('@/pages/purchaseExecutive/PickupDetailPage')) },
 ];
