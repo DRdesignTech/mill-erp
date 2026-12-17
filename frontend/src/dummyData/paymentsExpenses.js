@@ -1,10 +1,21 @@
-import { SEED_PURCHASES } from '@/dummyData/purchases';
 import { EXPENSE_CATEGORIES, PAYMENT_MODES, VOUCHER_PREFIXES } from '@/utils/constants';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { createSeededRng, seededInt, dateDaysAgo } from '@/dummyData/seedRandom';
 
+// Minimal local purchase fixtures for unbuilt M6 Payments dummy seed generation
+function buildApprovedPurchaseFixtures() {
+  return Array.from({ length: 40 }, (_, i) => ({
+    id: `pur-${i + 1}`,
+    voucherNumber: formatVoucherNumber(VOUCHER_PREFIXES.purchase, i + 1),
+    date: dateDaysAgo(Math.floor(((39 - i) / 39) * 165) + 1),
+    vendorId: `vnd-${(i % 10) + 1}`,
+    finalAmountPaise: 3200000 + (i % 7) * 450000,
+    status: 'Approved',
+  }));
+}
+
 function buildPayments() {
-  const approvedPurchases = SEED_PURCHASES.filter((p) => p.status === 'Approved');
+  const approvedPurchases = buildApprovedPurchaseFixtures();
   const payments = [];
 
   // 40 payments:

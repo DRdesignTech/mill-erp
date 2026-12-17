@@ -1,6 +1,7 @@
 const env = require('./configs/env');
 const app = require('./app');
 const { testDbConnection, disconnectDb } = require('./lib/prisma');
+const { triggerInlineWorker } = require('./services/jobs/jobQueueService');
 const logger = require('./lib/logger');
 
 let server;
@@ -12,6 +13,9 @@ async function startServer() {
 
     server = app.listen(env.PORT, () => {
       logger.info(`Mill ERP API running on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+      if (env.WORKER_INLINE) {
+        triggerInlineWorker();
+      }
     });
   } catch (err) {
     logger.error('Failed to start Mill ERP server', { errorMessage: err.message });

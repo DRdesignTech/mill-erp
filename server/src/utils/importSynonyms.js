@@ -53,7 +53,7 @@ const DEFAULT_IMPORT_SYNONYMS = [
     .map((s) => ({ fieldKey: 'billNumber', synonym: s, language: 'HINGLISH' })),
 
   // productName
-  ...['item', 'item name', 'product', 'product name', 'description', 'particulars', 'variety', 'commodity', 'goods', 'grain variety', 'grain']
+  ...['item', 'item name', 'product', 'product name', 'product variety', 'item variety', 'product or variety', 'description', 'particulars', 'variety', 'commodity', 'goods', 'grain variety', 'grain']
     .map((s) => ({ fieldKey: 'productName', synonym: s, language: 'EN' })),
   ...['maal', 'jins', 'anaj']
     .map((s) => ({ fieldKey: 'productName', synonym: s, language: 'HINGLISH' })),
@@ -79,7 +79,7 @@ const DEFAULT_IMPORT_SYNONYMS = [
     .map((s) => ({ fieldKey: 'weight', synonym: s, language: 'HINGLISH' })),
 
   // rate
-  ...['rate', 'price', 'unit rate', 'rate qtl', 'rate per quintal', 'rate per kg', 'rate kg', 'rate bag']
+  ...['rate', 'purchase rate', 'price', 'unit rate', 'unit price', 'rate qtl', 'rate per quintal', 'rate per kg', 'rate kg', 'rate bag']
     .map((s) => ({ fieldKey: 'rate', synonym: s, language: 'EN' })),
   ...['bhav', 'bhaav', 'dar']
     .map((s) => ({ fieldKey: 'rate', synonym: s, language: 'HINGLISH' })),
@@ -89,7 +89,7 @@ const DEFAULT_IMPORT_SYNONYMS = [
     .map((s) => ({ fieldKey: 'rateUnit', synonym: s, language: 'EN' })),
 
   // amount
-  ...['amount', 'total', 'total amount', 'value', 'basic amount', 'basic amt', 'gross amt', 'gross amount', 'taxable amount', 'goods value']
+  ...['amount', 'total', 'total amount', 'total purchase amount', 'purchase amount', 'value', 'basic amount', 'basic amt', 'gross amt', 'gross amount', 'taxable amount', 'goods value']
     .map((s) => ({ fieldKey: 'amount', synonym: s, language: 'EN' })),
   ...['rakam', 'kul rakam']
     .map((s) => ({ fieldKey: 'amount', synonym: s, language: 'HINGLISH' })),
@@ -101,7 +101,7 @@ const DEFAULT_IMPORT_SYNONYMS = [
     .map((s) => ({ fieldKey: 'loading', synonym: s, language: 'HINGLISH' })),
 
   // transportation
-  ...['transport', 'freight', 'transportation', 'transport charges', 'truck charge', 'cartage']
+  ...['transport', 'freight', 'transportation', 'transportation charges', 'transport charges', 'truck charge', 'cartage']
     .map((s) => ({ fieldKey: 'transportation', synonym: s, language: 'EN' })),
   ...['bhada', 'gadi bhada', 'kiraya']
     .map((s) => ({ fieldKey: 'transportation', synonym: s, language: 'HINGLISH' })),
@@ -125,7 +125,7 @@ const DEFAULT_IMPORT_SYNONYMS = [
     .map((s) => ({ fieldKey: 'otherExpenses', synonym: s, language: 'HINGLISH' })),
 
   // netAmount
-  ...['net amount', 'net payable', 'final amount', 'grand total', 'payable', 'net total']
+  ...['net amount', 'net payable', 'final amount', 'final purchase amount', 'final amt', 'grand total', 'payable', 'net total']
     .map((s) => ({ fieldKey: 'netAmount', synonym: s, language: 'EN' })),
   ...['kul bhugtan', 'shuddh rakam']
     .map((s) => ({ fieldKey: 'netAmount', synonym: s, language: 'HINGLISH' })),

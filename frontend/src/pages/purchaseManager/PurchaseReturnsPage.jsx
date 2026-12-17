@@ -11,7 +11,12 @@ import {
   LuBan,
   LuRefreshCw,
 } from 'react-icons/lu';
-import { vendorsSelectors, fetchPartiesThunk } from '@/store/slices/mastersSlice';
+import {
+  vendorsSelectors,
+  warehousesSelectors,
+  fetchPartiesThunk,
+  fetchWarehousesThunk,
+} from '@/store/slices/mastersSlice';
 import {
   fetchPurchaseReturnsThunk,
   fetchPurchaseReturnByIdThunk,
@@ -49,6 +54,7 @@ export default function PurchaseReturnsPage() {
     state.purchases.purchases.filter((p) => p.status === 'Approved')
   );
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
+  const warehouses = useSelector(warehousesSelectors.selectAll);
   const { filters, setFilter } = useTableFilters({ pageSize: 10 });
 
   const [formOpen, setFormOpen] = useState(false);
@@ -57,6 +63,7 @@ export default function PurchaseReturnsPage() {
   const [purchaseId, setPurchaseId] = useState('');
   const [returnDate, setReturnDate] = useState(TODAY_ISO);
   const [lineQtyMap, setLineQtyMap] = useState({});
+  const [lineWhMap, setLineWhMap] = useState({});
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [actionDialog, setActionDialog] = useState(null); // { action: 'submit'|'approve'|'reject'|'return'|'cancel', item }
@@ -68,6 +75,7 @@ export default function PurchaseReturnsPage() {
 
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
+    dispatch(fetchWarehousesThunk());
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
@@ -102,10 +110,13 @@ export default function PurchaseReturnsPage() {
     setReturnDate(full.returnDate || TODAY_ISO);
     setReason(full.reason || '');
     const map = {};
+    const whMap = {};
     (full.lines || []).forEach((l) => {
       map[l.purchaseLineId] = String(l.quantity);
+      if (l.warehouseId) whMap[l.purchaseLineId] = l.warehouseId;
     });
     setLineQtyMap(map);
+    setLineWhMap(whMap);
     setFormOpen(true);
   };
 
@@ -142,6 +153,7 @@ export default function PurchaseReturnsPage() {
         if (q <= 0) return null;
         return {
           purchaseLineId: l.id,
+          warehouseId: lineWhMap[l.id] || warehouses.find((w) => w.isDefault)?.id || null,
           quantity: q,
           rate: ((Number(l.ratePaise) || 0) / 100).toFixed(2),
           taxRate: Number(l.taxRate) || 0,
@@ -308,6 +320,7 @@ export default function PurchaseReturnsPage() {
                   <tr>
                     <th className="p-2 text-left">Product</th>
                     <th className="p-2 text-right">Purchased Qty</th>
+                    <th className="p-2 text-left w-40">Return From Godown</th>
                     <th className="p-2 text-right">Rate</th>
                     <th className="p-2 text-right w-36">Return Qty</th>
                   </tr>
@@ -317,6 +330,18 @@ export default function PurchaseReturnsPage() {
                     <tr key={l.id}>
                       <td className="p-2 font-medium">{l.product?.name || l.productName}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
+                      <td className="p-2">
+                        <select
+                          value={lineWhMap[l.id] ?? warehouses.find((w) => w.isDefault)?.id ?? ''}
+                          onChange={(e) => setLineWhMap((prev) => ({ ...prev, [l.id]: e.target.value }))}
+                          className="h-7 w-full rounded border border-border bg-surface px-1.5 text-xs"
+                        >
+                          <option value="">None (Unreceived)</option>
+                          {warehouses.map((w) => (
+                            <option key={w.id} value={w.id}>{w.name}</option>
+                          ))}
+                        </select>
+                      </td>
                       <td className="p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
                       <td className="p-2 text-right">
                         <input

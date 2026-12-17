@@ -24,6 +24,17 @@ const {
 
 const TX_OPTS = { maxWait: 10000, timeout: 30000 };
 
+const purchaseReturnSubmitHooks = [];
+const purchaseReturnCancelledHooks = [];
+
+function registerPurchaseReturnSubmitHook(fn) {
+  if (typeof fn === 'function') purchaseReturnSubmitHooks.push(fn);
+}
+
+function registerPurchaseReturnCancelledHook(fn) {
+  if (typeof fn === 'function') purchaseReturnCancelledHooks.push(fn);
+}
+
 const RETURN_LIST_INCLUDE = {
   purchase: { select: { id: true, voucherNumber: true, purchaseDate: true, netPayable: true } },
   vendor: { select: { id: true, code: true, name: true } },
@@ -44,6 +55,7 @@ const RETURN_DETAIL_INCLUDE = {
     orderBy: { lineNo: 'asc' },
     include: {
       product: { select: { id: true, code: true, name: true, unit: true } },
+      warehouse: { select: { id: true, code: true, name: true } },
       purchaseLine: { select: { id: true, lineNo: true, quantity: true, unit: true, rate: true } },
     },
   },
@@ -102,6 +114,8 @@ function serializePurchaseReturn(r, extra = {}) {
       purchaseLineId: l.purchaseLineId,
       productId: l.productId,
       product: l.product || null,
+      warehouseId: l.warehouseId || null,
+      warehouse: l.warehouse || null,
       quantity: formatQty(l.quantity),
       unit: l.unit,
       bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? formatQty(l.bagWeightKg) : null,
@@ -184,9 +198,19 @@ async function validateAndBuildReturnLines(tx, { purchaseId, rawLines, excludeRe
     }
     incomingQtyByLine.set(orig.id, prevIncoming.plus(reqQty));
 
+    if (raw.warehouseId) {
+      const wh = await tx.warehouse.findUnique({ where: { id: raw.warehouseId }, select: { id: true, isActive: true } });
+      if (!wh || !wh.isActive) {
+        throw new AppError('VALIDATION_ERROR', `Return line ${i + 1}: warehouse not found or inactive`, [
+          { field: `lines.${i}.warehouseId`, message: 'Valid active warehouse is required' },
+        ]);
+      }
+    }
+
     normalized.push({
       purchaseLineId: orig.id,
       productId: orig.productId,
+      warehouseId: raw.warehouseId || null,
       quantity: raw.quantity,
       unit: orig.unit,
       bagWeightKg: orig.bagWeightKg ? String(orig.bagWeightKg) : null,
@@ -460,11 +484,16 @@ async function submitPurchaseReturn(id, body = {}, { actorUserId, canViewAll = t
       purchaseId: existing.purchaseId,
       rawLines: existing.lines.map((l) => ({
         purchaseLineId: l.purchaseLineId,
+        warehouseId: l.warehouseId || null,
         quantity: String(l.quantity),
         rate: String(l.rate),
       })),
       excludeReturnId: id,
     });
+
+    for (const hook of purchaseReturnSubmitHooks) {
+      await hook(tx, existing, { actorUserId, ip, requestId });
+    }
 
     const warnings = await computeVendorBalanceWarnings(tx, purchase, existing.netAmount);
     const voucherNumber = existing.voucherNumber
@@ -750,6 +779,15 @@ async function cancelPurchaseReturn(
           version: { increment: 1 },
         },
       });
+      for (const hook of purchaseReturnCancelledHooks) {
+        await hook(tx, existing, {
+          actorUserId,
+          reason: trimmedReason,
+          reversalDate: reversalDate || formatCalendarDate(existing.returnDate),
+          ip,
+          requestId,
+        });
+      }
     } else {
       throw new AppError('INVALID_STATE_TRANSITION', `Cannot cancel purchase return in status ${existing.status}`);
     }
@@ -783,6 +821,8 @@ async function cancelPurchaseReturn(
 }
 
 module.exports = {
+  registerPurchaseReturnSubmitHook,
+  registerPurchaseReturnCancelledHook,
   createPurchaseReturn,
   listPurchaseReturns,
   getPurchaseReturnById,

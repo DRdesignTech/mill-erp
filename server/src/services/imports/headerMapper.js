@@ -15,8 +15,11 @@ function columnIndexToLetter(colIndex) {
 
 function buildSynonymMap(dbSynonyms = []) {
   const map = new Map();
-  const list = Array.isArray(dbSynonyms) && dbSynonyms.length > 0 ? dbSynonyms : DEFAULT_IMPORT_SYNONYMS;
-  for (const item of list) {
+  const combined = [
+    ...(Array.isArray(dbSynonyms) ? dbSynonyms : []),
+    ...DEFAULT_IMPORT_SYNONYMS,
+  ];
+  for (const item of combined) {
     const norm = normalizeHeaderText(item.synonym);
     if (!norm) continue;
     if (!map.has(norm)) {
@@ -236,6 +239,7 @@ function detectHeaderAndMapping(
     headerBlockLabels = {},
     template = null,
     fileVendorId = null,
+    defaultDate = null,
     explicitMapping = null,
   } = {}
 ) {
@@ -415,6 +419,7 @@ function detectHeaderAndMapping(
     activeMapping.date !== undefined
     || headerBlock.dateRaw
     || explicitMapping?.defaultDate
+    || defaultDate
   );
   const hasProduct = activeMapping.productName !== undefined;
   const hasQtyOrWeight = activeMapping.quantity !== undefined || activeMapping.weight !== undefined;

@@ -293,3 +293,43 @@ DROP TABLE IF EXISTS "purchase_import_batches";
 DELETE FROM "_prisma_migrations" WHERE migration_name = '20261215104650_m4_excel_automation';
 ```
 *(Restore `next_voucher_number` from `20261215062500_m3_prt_number_series/migration.sql` if removing `'IMP'`.)*
+
+---
+
+## M5 — Pickup & Inventory Tables (`20261217115850_m5_pickup_and_inventory`)
+
+| Table | Purpose | Key Constraints, Triggers & Indexes |
+| --- | --- | --- |
+| `stock_movements` | Append-only KG stock ledger (`Decimal(14,3)`) | Unique `posting_key`, unique `reverses_movement_id`, `CHECK` on nonzero qty / direction / units / types, triggers `trg_stock_movements_immutable` (`UPDATE`/`DELETE`), `trg_stock_movements_no_truncate`, `trg_stock_movements_sync_balance`; indexes `(warehouse_id, product_id, movement_date, id)`, `(product_id, movement_date)`, `(source_type, source_id)` |
+| `stock_balances` | Transactional cache per `(warehouse_id, product_id)` | Composite PK `(warehouse_id, product_id)`, trigger `trg_stock_balances_non_negative` blocks negative balance unless `app.allow_negative_stock = 'on'` |
+| `pickups` | Planned/executed vendor pickups (`PKP/26-27/XXXX`) | Unique `pickup_number`, `CHECK` on statuses/weights, trigger `trg_pickups_unique_active_vehicle` enforces single active pickup per normalized vehicle when setting enabled |
+| `pickup_lines` | Line-level ordered vs actual weights | Unique `(pickup_id, line_no)`, `CHECK` on positive ordered & non-negative actuals |
+| `pickup_status_history` | Append-only status transition audit | Protected by `trg_pickup_status_history_immutable` & `trg_pickup_status_history_no_truncate` |
+| `stock_documents` | Header for `DISPATCH`, `TRANSFER`, `ADJUSTMENT`, `OPENING_STOCK` | Unique `document_number` (`DSP`/`TRF`/`ADJ`/`OPS`), `CHECK` on type/status/direction & `from_warehouse_id <> to_warehouse_id` |
+| `stock_document_lines` | Line weights & units for stock documents | Unique `(document_id, line_no)`, `CHECK` on positive qty/weight |
+| `stock_thresholds` | Global (`warehouse_id IS NULL`) & per-godown minimums | Partial unique indexes `uq_stock_thresholds_global_prod` and `uq_stock_thresholds_wh_prod` |
+| `stock_alerts` | Active (`OPEN`/`ACKNOWLEDGED`) & `RESOLVED` low-stock alerts | Partial unique indexes `uq_stock_alerts_active_global` & `uq_stock_alerts_active_wh` prevent duplicate active alerts |
+| `purchase_return_lines` *(altered)* | Added nullable `warehouse_id` FK -> `warehouses` | Required on submit when inventory enabled and purchase line already has received stock |
+
+### Manual Rollback (`20261217115850_m5_pickup_and_inventory`)
+```sql
+DROP TRIGGER IF EXISTS "trg_pickup_status_history_no_truncate" ON "pickup_status_history";
+DROP TRIGGER IF EXISTS "trg_pickup_status_history_immutable" ON "pickup_status_history";
+DROP TRIGGER IF EXISTS "trg_pickups_unique_active_vehicle" ON "pickups";
+DROP TRIGGER IF EXISTS "trg_stock_balances_non_negative" ON "stock_balances";
+DROP TRIGGER IF EXISTS "trg_stock_movements_sync_balance" ON "stock_movements";
+DROP TRIGGER IF EXISTS "trg_stock_movements_no_truncate" ON "stock_movements";
+DROP TRIGGER IF EXISTS "trg_stock_movements_immutable" ON "stock_movements";
+DROP TABLE IF EXISTS "stock_alerts";
+DROP TABLE IF EXISTS "stock_thresholds";
+DROP TABLE IF EXISTS "stock_document_lines";
+DROP TABLE IF EXISTS "stock_documents";
+DROP TABLE IF EXISTS "pickup_status_history";
+DROP TABLE IF EXISTS "pickup_lines";
+DROP TABLE IF EXISTS "pickups";
+DROP TABLE IF EXISTS "stock_balances";
+DROP TABLE IF EXISTS "stock_movements";
+ALTER TABLE "purchase_return_lines" DROP COLUMN IF EXISTS "warehouse_id";
+DELETE FROM "_prisma_migrations" WHERE migration_name IN ('20261217122000_m5_fix_balance_and_vehicle_triggers', '20261217115850_m5_pickup_and_inventory');
+```
+*(Restore `next_voucher_number` from `20261215104650_m4_excel_automation/migration.sql` if removing `'DSP'`, `'TRF'`, `'ADJ'`, `'OPS'`.)*

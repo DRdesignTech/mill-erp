@@ -141,6 +141,18 @@ async function setWarehouseActive(id, isActive, { actorUserId, ip = null, reques
   if (!isActive && existing.isDefault) {
     throw new AppError('VALIDATION_ERROR', 'Cannot deactivate the default warehouse; mark another warehouse default first');
   }
+  if (!isActive) {
+    const positiveBal = await prisma.stockBalance.findFirst({
+      where: { warehouseId: id, quantityKg: { gt: 0 } },
+      select: { productId: true, quantityKg: true },
+    });
+    if (positiveBal) {
+      throw new AppError(
+        'WAREHOUSE_HAS_STOCK',
+        `Cannot deactivate warehouse "${existing.name}" because it currently holds stock (${positiveBal.quantityKg} KG). Transfer stock out first.`
+      );
+    }
+  }
 
   return prisma.$transaction(async (tx) => {
     const updated = await tx.warehouse.update({

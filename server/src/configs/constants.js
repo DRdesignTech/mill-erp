@@ -62,8 +62,39 @@ const PERMISSION_MODULES = [
       'approvals.policy.manage',
     ],
   },
-  { key: 'pickups', permissions: ['pickups.view', 'pickups.create', 'pickups.edit'] },
-  { key: 'inventory', permissions: ['inventory.view', 'inventory.create', 'inventory.edit', 'production.view', 'production.edit'] },
+  {
+    key: 'pickups',
+    permissions: [
+      'pickups.view',
+      'pickups.view.all',
+      'pickups.create',
+      'pickups.edit',
+      'pickups.update',
+      'pickups.receive',
+      'pickups.cancel',
+      'pickups.receipt.correct',
+      'pickups.history.view',
+    ],
+  },
+  {
+    key: 'inventory',
+    permissions: [
+      'inventory.view',
+      'inventory.create',
+      'inventory.edit',
+      'inventory.ledger.view',
+      'inventory.dispatch',
+      'inventory.transfer',
+      'inventory.adjustment.create',
+      'inventory.adjustment.approve',
+      'inventory.document.reverse',
+      'inventory.openingstock.post',
+      'inventory.thresholds.manage',
+      'inventory.settings.manage',
+      'production.view',
+      'production.edit',
+    ],
+  },
   { key: 'sales', permissions: ['sales.view', 'sales.create', 'sales.edit', 'sales.cancel', 'sales.notes', 'sales.export'] },
   { key: 'receipts', permissions: ['receipts.view', 'receipts.create', 'receipts.edit', 'receipts.approve', 'receipts.cancel', 'receipts.screenshots'] },
   { key: 'payments', permissions: ['payments.view', 'payments.create', 'payments.edit', 'payments.approve', 'payments.cancel', 'expenses.view', 'expenses.create', 'expenses.approve'] },
@@ -102,7 +133,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'imports.view', 'imports.purchases.view', 'imports.purchases.view.all', 'imports.purchases.download',
     'purchases.view', 'purchases.view.all', 'purchases.approve', 'purchases.export',
     'purchases.return.view', 'purchases.return.approve', 'purchases.history.view',
-    'pickups.view', 'inventory.view',
+    'pickups.view', 'pickups.view.all', 'pickups.history.view',
+    'inventory.view', 'inventory.ledger.view',
     'sales.view', 'sales.create', 'sales.edit', 'sales.notes', 'sales.export',
     'receipts.view', 'receipts.create', 'receipts.edit', 'receipts.approve', 'receipts.screenshots',
     'payments.view', 'payments.create', 'payments.edit', 'payments.approve',
@@ -123,7 +155,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'imports.templates.manage', 'imports.aliases.manage',
     'purchases.view', 'purchases.view.all', 'purchases.create', 'purchases.edit', 'purchases.update', 'purchases.submit', 'purchases.approve', 'purchases.export',
     'purchases.return.view', 'purchases.return.create', 'purchases.return.approve', 'purchases.history.view',
-    'pickups.view', 'pickups.create', 'pickups.edit', 'inventory.view', 'payments.view',
+    'pickups.view', 'pickups.view.all', 'pickups.create', 'pickups.edit', 'pickups.update', 'pickups.cancel', 'pickups.history.view',
+    'inventory.view', 'inventory.ledger.view', 'inventory.adjustment.approve', 'inventory.thresholds.manage', 'inventory.settings.manage',
+    'payments.view',
     'reports.view', 'reports.purchase', 'reports.export', 'documents.view',
   ],
   PE: [
@@ -132,12 +166,16 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'imports.purchases.upload', 'imports.purchases.view', 'imports.purchases.review', 'imports.purchases.download',
     'purchases.view', 'purchases.create', 'purchases.edit', 'purchases.update', 'purchases.submit',
     'purchases.return.view', 'purchases.return.create', 'purchases.history.view',
-    'pickups.view', 'pickups.create', 'pickups.edit',
+    'pickups.view', 'pickups.create', 'pickups.edit', 'pickups.update', 'pickups.history.view',
     'reports.view', 'reports.pickup', 'documents.view',
   ],
   SM: [
-    'purchases.view', 'purchases.view.all', 'purchases.return.view', 'pickups.view',
-    'inventory.view', 'inventory.create', 'inventory.edit', 'production.view', 'production.edit',
+    'purchases.view', 'purchases.view.all', 'purchases.return.view',
+    'pickups.view', 'pickups.view.all', 'pickups.receive', 'pickups.history.view',
+    'inventory.view', 'inventory.create', 'inventory.edit', 'inventory.ledger.view',
+    'inventory.dispatch', 'inventory.transfer', 'inventory.adjustment.create',
+    'inventory.document.reverse', 'inventory.openingstock.post', 'inventory.thresholds.manage',
+    'production.view', 'production.edit',
     'sales.view', 'reports.view', 'reports.stock', 'documents.view',
   ],
   SE: [
@@ -147,7 +185,11 @@ const DEFAULT_ROLE_PERMISSIONS = {
   ],
 };
 
-const DEFAULT_NUMBER_SERIES_CODES = ['JRN', 'PUR', 'PRT', 'IMP', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CV', 'CN', 'DN'];
+const DEFAULT_NUMBER_SERIES_CODES = [
+  'JRN', 'PUR', 'PRT', 'IMP', 'INV', 'RCT', 'PAY', 'EXP', 'PKP',
+  'DSP', 'TRF', 'ADJ', 'OPS',
+  'JV', 'CV', 'CN', 'DN',
+];
 
 const DEFAULT_MASTER_SERIES = [
   { code: 'VND', prefix: 'VND-', padding: 4 },
@@ -225,6 +267,20 @@ const DEFAULT_SETTINGS = {
       date: ['date', 'bill date', 'purchase date', 'dated', 'tarikh', 'dinank'],
       billNumber: ['bill no', 'bill number', 'invoice no', 'inv no', 'voucher no', 'vch no', 'challan no'],
     },
+  },
+  pickups: {
+    varianceFlagPercent: 2,
+    varianceFlagKg: 100,
+    weighbridgeToleranceKg: 25,
+    overdueAfterDays: 2,
+    enforceVehicleSingleActive: true,
+    attachmentMaxMb: 10,
+  },
+  inventory: {
+    enabled: true,
+    allowNegativeStock: false,
+    lowStockCheckIntervalMinutes: 15,
+    overdueCheckIntervalMinutes: 60,
   },
 };
 

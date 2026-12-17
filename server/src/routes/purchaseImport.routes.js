@@ -25,6 +25,8 @@ const uuidParam = (name = 'id') => z.object({ [name]: z.string().uuid(`Invalid $
 const uploadBodySchema = z.object({
   vendorId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid vendorId').optional()),
   templateId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid templateId').optional()),
+  defaultDate: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'defaultDate must be YYYY-MM-DD').optional()),
+  groupingMode: z.preprocess(emptyToUndefined, z.enum(['PER_ROW', 'BY_BILL_NUMBER', 'BY_VENDOR_DATE']).optional()),
   note: z.string().trim().max(500).optional(),
   confirmDuplicateFile: z.union([z.boolean(), z.enum(['true', 'false', '1', '0'])]).optional(),
 });
@@ -41,6 +43,7 @@ const applyMappingSchema = z.object({
   defaultDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   defaultUnit: z.enum(['KG', 'QUINTAL', 'TON', 'BAG']).nullable().optional(),
   rateUnitDefault: z.enum(['KG', 'QUINTAL', 'TON', 'BAG']).nullable().optional(),
+  rowOverrides: z.record(z.string(), z.record(z.string(), z.array(z.any()))).optional(),
   saveAsTemplate: z.boolean().optional(),
   templateName: z.string().trim().min(2).max(160).optional(),
   templateColumnMap: z.record(z.string(), z.string()).optional(),

@@ -1,5 +1,4 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { SEED_APPROVAL_RULES } from '@/dummyData/company';
 import { SEED_NOTIFICATIONS } from '@/dummyData/auditNotifications';
 import { adminService } from '@/services/adminService';
 import { extractErrorInfo, generateId } from '@/services/apiClient';
@@ -16,7 +15,7 @@ const getInitialState = () => ({
   rolesError: null,
   rolesSaving: false,
   rolePermissions: {},
-  approvalRules: SEED_APPROVAL_RULES,
+  approvalRules: [],
   companySettings: null,
   settingsLoading: false,
   settingsError: null,
@@ -113,9 +112,6 @@ export const saveRolePermissionsThunk = createAsyncThunk(
       return rejectWithValue(extractErrorInfo(err, 'Failed to save role permissions'));
     }
   },
-);
-export const saveApprovalRulesThunk = createAsyncThunk('admin/saveApprovalRules', async (rules) =>
-  adminService.saveApprovalRules(rules)
 );
 
 export const fetchActivityLogsThunk = createAsyncThunk(
@@ -244,9 +240,6 @@ const adminSlice = createSlice({
       })
       .addCase(saveRolePermissionsThunk.rejected, (state) => {
         state.rolesSaving = false;
-      })
-      .addCase(saveApprovalRulesThunk.fulfilled, (state, action) => {
-        state.approvalRules = action.payload;
       })
       .addCase(fetchActivityLogsThunk.pending, (state) => {
         state.activityLoading = true;

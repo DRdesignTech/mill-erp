@@ -392,3 +392,57 @@ Written inside the committing transaction:
 
 ### Domain Events (M4)
 `IMPORT_UPLOADED`, `IMPORT_PROCESSING_COMPLETED`, `IMPORT_PROCESSING_FAILED`, `IMPORT_NEEDS_MAPPING`, `IMPORT_DUPLICATE_DETECTED`, `IMPORT_APPROVED`.
+
+---
+
+## M5 — Pickup & Inventory Management (`/api/v1/pickups`, `/api/v1/stock`)
+
+### Pickups (`/api/v1/pickups`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /pickups` | `pickups.create` | Schedule pickup against `APPROVED` purchase (`PKP/26-27/XXXX`); blocks over-allocation (`422 PICKUP_QTY_EXCEEDED`) and double-booked active vehicles (`409 VEHICLE_ALREADY_ON_ACTIVE_PICKUP`) |
+| `GET /pickups`, `GET /pickups/:id` | `pickups.view` (`pickups.view.all` for all creators) | List/detail pickups with filters (`status`, `vendorId`, `warehouseId`, `pickupPerson`, `vehicleNumber`, `varianceOnly`, `overdueOnly`, date range), `statusHistory`, `attachments`, and `stockMovements` |
+| `PATCH /pickups/:id` | `pickups.update` / `pickups.edit` | Edit `PENDING`/`PICKED_UP` pickup (lines editable only while `PENDING`), optimistic `version` check |
+| `POST /pickups/:id/mark-picked-up` | `pickups.update` / `pickups.edit` | Transition `PENDING -> PICKED_UP` |
+| `POST /pickups/:id/mark-in-transit` | `pickups.update` / `pickups.edit` | Transition `PICKED_UP -> IN_TRANSIT` |
+| `POST /pickups/:id/status` | Role-gated per target status | Dispatches `PICKED_UP`, `IN_TRANSIT`, `DELIVERED` (`pickups.receive`), or `CANCELLED` (`pickups.cancel`) |
+| `POST /pickups/:id/deliver` | `pickups.receive` | Transition `IN_TRANSIT -> DELIVERED`, record line actual weights, check weighbridge tolerance (`422 WEIGHBRIDGE_MISMATCH`), compute variance & `varianceFlag`, post `PICKUP_RECEIPT` stock movements atomically |
+| `POST /pickups/:id/cancel` | `pickups.cancel` | Cancel active pickup (`PENDING`/`PICKED_UP`/`IN_TRANSIT`), releasing purchase line quantity and vehicle |
+| `POST /pickups/:id/correct-receipt` | `pickups.receipt.correct` (Owner) | Correct a `DELIVERED` pickup's weights atomically using `PICKUP_RECEIPT` + `REVERSAL` movements (`409 INSUFFICIENT_STOCK_TO_REVERSE` if stock already consumed) |
+| `POST /pickups/:id/attachments`, `DELETE /pickups/:id/attachments/:attId` | `pickups.update` / `pickups.receive` | Upload/soft-delete weighbridge slips & delivery challans (magic-byte verified PDF/JPG/PNG) |
+| `GET /pickups/summary`, `/pickups/history/by-{person,vehicle,vendor,product}` | `pickups.history.view` | Aggregate pickup volume, variance totals & overdue counts |
+| `GET /purchases/:id/receipt-summary` | `purchases.view` / `pickups.view` / `inventory.view` | Per purchase line ordered vs allocated vs delivered vs returned vs remaining-to-pick quantities |
+
+### Stock & Inventory (`/api/v1/stock`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /stock` | `inventory.view` | Product-level stock overview across active godowns (KG, quintals, tons, bags, minStock, low-stock flags) |
+| `GET /stock/by-warehouse` | `inventory.view` | Per-godown & per-product stock balance breakdown |
+| `GET /stock/:productId` | `inventory.view` | Warehouse breakdown, thresholds, active alerts & recent movements for one product |
+| `GET /stock/ledger` | `inventory.ledger.view` | Chronological stock ledger; includes SQL window-function `runningBalanceKg` when filtered by `warehouseId` & `productId` |
+| `GET /stock/movements/summary` | `inventory.ledger.view` | Aggregated inward/outward weight totals grouped by `movementType` |
+| `GET /stock/verify` | `inventory.ledger.view` / `inventory.view` | Reconciles `SUM(stock_movements.quantity_kg)` against `stock_balances` cache |
+| `POST /stock/dispatches` | `inventory.dispatch` | Immediate outward dispatch (`DSP/26-27/XXXX`) |
+| `POST /stock/transfers` | `inventory.transfer` | Atomic paired `TRANSFER_OUT` + `TRANSFER_IN` (`TRF/26-27/XXXX`) |
+| `POST /stock/opening-stock` | `inventory.openingstock.post` | Post `OPENING` stock balance (`OPS/26-27/XXXX`), guarded against duplicate active opening per `(warehouseId, productId)` (`409 ALREADY_POSTED`) |
+| `POST /stock/adjustments`, `/adjustments/:id/{submit,approve,reject,return}` | `inventory.adjustment.create` / `.approve` | Stock adjustment workflow (`ADJ/26-27/XXXX`) routed through M3 approval policies (`<= 100` kg PM; `> 100` kg PM -> OW) |
+| `GET /stock/documents`, `GET /stock/documents/:id` | `inventory.view` | List/inspect stock documents with lines, movements & approval history |
+| `POST /stock/documents/:id/reverse` | `inventory.document.reverse` | Reverse any `POSTED` stock document by appending `REVERSAL` movements |
+| `GET /stock/thresholds`, `PUT /stock/thresholds` | `inventory.view` / `inventory.thresholds.manage` | View & upsert per-warehouse or global minimum stock thresholds (re-evaluates alerts synchronously) |
+| `GET /stock/alerts`, `POST /stock/alerts/check`, `POST /stock/alerts/:id/acknowledge` | `inventory.view` / `inventory.thresholds.manage` | List/acknowledge low-stock alerts & trigger manual sweep |
+| `GET /stock/settings`, `PUT /stock/settings` | `inventory.settings.manage` | View/update `inventory` & `pickups` settings (`allowNegativeStock` restricted to Owner `OW`) |
+
+### Error Codes (M5)
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `PURCHASE_NOT_APPROVED` | 409 | Pickup creation attempted on non-`APPROVED` purchase |
+| `ALREADY_DELIVERED` | 409 | Double-delivery, cancel, or edit attempted on `DELIVERED` pickup |
+| `VEHICLE_ALREADY_ON_ACTIVE_PICKUP` | 409 | Vehicle is currently assigned to a `PENDING`, `PICKED_UP`, or `IN_TRANSIT` pickup |
+| `WAREHOUSE_HAS_STOCK` | 409 | Deactivation blocked because warehouse holds positive stock balance |
+| `INSUFFICIENT_STOCK_TO_REVERSE` | 409 | Receipt correction, document reversal, or purchase cancellation blocked because stock was consumed |
+| `PICKUP_QTY_EXCEEDED` | 422 | Pickup line ordered quantity exceeds remaining unpicked purchase line quantity |
+| `WEIGHBRIDGE_MISMATCH` | 422 | Weighbridge net (`gross - tare`) differs from line actual sum beyond tolerance |
+| `INSUFFICIENT_STOCK` | 422 | Outward stock movement would drop balance below zero when `allowNegativeStock` is `false` |
+
+### Domain Events (M5)
+`PICKUP_CREATED`, `PICKUP_STATUS_CHANGED`, `PICKUP_DELIVERED`, `PICKUP_VARIANCE_FLAGGED`, `PICKUP_CANCELLED`, `PICKUP_RECEIPT_CORRECTED`, `PICKUP_OVERDUE`, `STOCK_LOW_ALERT_TRIGGERED`, `STOCK_LOW_ALERT_RESOLVED`, `STOCK_ADJUSTMENT_SUBMITTED`, `STOCK_ADJUSTMENT_APPROVAL_PENDING`, `STOCK_ADJUSTMENT_APPROVED`, `STOCK_ADJUSTMENT_REJECTED`, `STOCK_ADJUSTMENT_RETURNED_FOR_CHANGES`, `STOCK_DOCUMENT_REVERSED`.
