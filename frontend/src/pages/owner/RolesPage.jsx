@@ -1,6 +1,25 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuSave, LuRefreshCw, LuCircleAlert, LuShieldAlert } from 'react-icons/lu';
+import {
+  LuSave,
+  LuRefreshCw,
+  LuCircleAlert,
+  LuShieldAlert,
+  LuEye,
+  LuPlus,
+  LuPencil,
+  LuCircleCheck,
+  LuRotateCcw,
+  LuUpload,
+  LuDownload,
+  LuUsers,
+  LuShieldCheck,
+  LuSettings,
+  LuActivity,
+  LuClipboardCheck,
+  LuSlidersHorizontal,
+  LuKeyRound,
+} from 'react-icons/lu';
 import {
   fetchRolesAndPermissionsThunk,
   saveRolePermissionsThunk,
@@ -11,6 +30,154 @@ import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
+
+const PERMISSION_LABELS = {
+  // Accounting
+  'accounting.view': 'View Accounting & Ledgers',
+  'accounting.create': 'Create Accounting Entries',
+  'accounting.edit': 'Edit Accounting Entries',
+  'accounting.accounts.view': 'View Chart of Accounts',
+  'accounting.accounts.manage': 'Create & Manage Chart of Accounts',
+  'accounting.journal.view': 'View Journal & Contra Vouchers',
+  'accounting.journal.create': 'Post New Journal / Contra Vouchers',
+  'accounting.journal.control': 'Use Party Control Accounts in Journals',
+  'accounting.journal.reverse': 'Reverse Posted Journal Vouchers',
+  'accounting.openingbalances.post': 'Post Opening Balances',
+  'accounting.periods.view': 'View Financial Years & Period Lock',
+  'accounting.periods.manage': 'Manage Financial Years & Lock Dates',
+  'accounting.reports.view': 'View Trial Balance, P&L & Balance Sheet',
+  // Admin
+  'admin.activity': 'View System Activity Log',
+  'admin.approvals': 'Configure Approval Rules',
+  'admin.roles': 'Manage Roles & Permissions',
+  'admin.settings': 'Manage Company & Mill Settings',
+  'admin.users': 'Create, Edit & Manage Users',
+  // Approvals
+  'approvals.policy.manage': 'Manage Approval Policies',
+  // Bank
+  'bank.view': 'View Company Bank Accounts & Statements',
+  'bank.create': 'Add & Edit Company Bank Accounts',
+  'bank.approve': 'Approve & Reconcile Bank Transactions',
+  // Customers
+  'customers.view': 'View Customers List & Details',
+  'customers.create': 'Create New Customers',
+  'customers.edit': 'Edit & Activate/Deactivate Customers',
+  'customers.import': 'Bulk Import Customers (Excel/CSV)',
+  // Vendors
+  'vendors.view': 'View Vendors & Transporters',
+  'vendors.create': 'Create New Vendors & Transporters',
+  'vendors.edit': 'Edit & Activate/Deactivate Vendors',
+  'vendors.import': 'Bulk Import Vendors (Excel/CSV)',
+  'vendors.sensitive': 'View Unmasked Vendor Bank & PAN Details',
+  // Purchases & Imports
+  'purchases.view': 'View Purchase Bills',
+  'purchases.create': 'Create New Purchase Bills',
+  'purchases.edit': 'Edit Purchase Bills & Returns',
+  'purchases.approve': 'Approve Purchase Bills',
+  'imports.view': 'View Excel Purchase Upload History',
+  'imports.create': 'Upload Excel Purchase Files',
+  'imports.edit': 'Map Columns in Excel Imports',
+  'imports.approve': 'Approve & Commit Excel Imports',
+  'pickups.view': 'View Material Pickups',
+  'pickups.create': 'Create & Update Material Pickups',
+  // Inventory & Production
+  'inventory.view': 'View Stock, Products & Warehouses',
+  'inventory.create': 'Create Products & Warehouses',
+  'inventory.edit': 'Manage Products, Warehouses & Stock Movements',
+  'production.view': 'View Production Batches',
+  // Sales, Receipts, Payments, Expenses
+  'sales.view': 'View Sales Invoices',
+  'sales.create': 'Create Sales Invoices',
+  'sales.notes': 'Manage Sales Returns & Credit/Debit Notes',
+  'receipts.view': 'View Customer Receipts',
+  'receipts.create': 'Create Customer Receipts',
+  'receipts.edit': 'Edit Customer Receipts',
+  'receipts.approve': 'Approve Customer Receipts',
+  'receipts.screenshots': 'View Customer Payment Screenshots',
+  'payments.view': 'View Vendor Payments & Advances',
+  'payments.create': 'Create Vendor Payments & Refunds',
+  'payments.edit': 'Edit Vendor Payments',
+  'payments.approve': 'Approve Vendor Payments',
+  'expenses.view': 'View Mill & Operational Expenses',
+  'expenses.create': 'Create Expense Entries',
+  'expenses.approve': 'Approve Expense Entries',
+  // Documents & Reports
+  'documents.view': 'View Document Centre',
+  'documents.financial': 'View & Delete Financial Documents',
+  'reports.view': 'View Reports Hub',
+  'reports.purchase': 'View Purchase Reports',
+  'reports.sales': 'View Sales Reports',
+  'reports.pickup': 'View Pickup Reports',
+  'reports.stock': 'View Stock & Inventory Reports',
+  'reports.finance': 'View Financial Reports',
+  'reports.export': 'Export Reports to Excel / PDF',
+};
+
+const WORD_OVERRIDES = {
+  openingbalances: 'Opening Balances',
+  gst: 'GST',
+  pnl: 'P&L',
+};
+
+function formatPermissionLabel(perm) {
+  const key = String(perm?.key || '');
+  if (PERMISSION_LABELS[key]) return PERMISSION_LABELS[key];
+  if (perm?.label) return perm.label;
+  const parts = key.split('.').filter(Boolean);
+  if (!parts.length) return '';
+  const words = parts.map((p) => {
+    const lower = p.toLowerCase();
+    if (WORD_OVERRIDES[lower]) return WORD_OVERRIDES[lower];
+    return lower.charAt(0).toUpperCase() + lower.slice(1).replace(/[_-]+/g, ' ');
+  });
+  if (words.length === 1) return words[0];
+  const [moduleName, ...rest] = words;
+  return `${rest.join(' ')} (${moduleName})`;
+}
+
+function getPermissionMeta(key = '') {
+  const k = key.toLowerCase();
+  if (k.includes('reverse') || k.includes('cancel') || k.includes('delete')) {
+    return { Icon: LuRotateCcw, color: 'text-red-600 bg-red-50 border-red-200' };
+  }
+  if (k.includes('approve')) {
+    return { Icon: LuCircleCheck, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
+  }
+  if (k.includes('create') || k.includes('post')) {
+    return { Icon: LuPlus, color: 'text-green-700 bg-green-50 border-green-200' };
+  }
+  if (k.includes('edit') || k.includes('manage')) {
+    return { Icon: LuPencil, color: 'text-amber-700 bg-amber-50 border-amber-200' };
+  }
+  if (k.includes('import') || k.includes('upload')) {
+    return { Icon: LuUpload, color: 'text-indigo-700 bg-indigo-50 border-indigo-200' };
+  }
+  if (k.includes('export')) {
+    return { Icon: LuDownload, color: 'text-teal-700 bg-teal-50 border-teal-200' };
+  }
+  if (k.includes('users')) {
+    return { Icon: LuUsers, color: 'text-sky-700 bg-sky-50 border-sky-200' };
+  }
+  if (k.includes('roles')) {
+    return { Icon: LuShieldCheck, color: 'text-purple-700 bg-purple-50 border-purple-200' };
+  }
+  if (k.includes('settings')) {
+    return { Icon: LuSettings, color: 'text-slate-700 bg-slate-100 border-slate-200' };
+  }
+  if (k.includes('activity')) {
+    return { Icon: LuActivity, color: 'text-orange-700 bg-orange-50 border-orange-200' };
+  }
+  if (k.includes('approvals')) {
+    return { Icon: LuClipboardCheck, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
+  }
+  if (k.includes('control')) {
+    return { Icon: LuSlidersHorizontal, color: 'text-amber-700 bg-amber-50 border-amber-200' };
+  }
+  if (k.includes('view')) {
+    return { Icon: LuEye, color: 'text-blue-700 bg-blue-50 border-blue-200' };
+  }
+  return { Icon: LuKeyRound, color: 'text-muted bg-surface-alt border-border' };
+}
 
 export default function RolesPage() {
   const dispatch = useDispatch();
@@ -205,9 +372,18 @@ export default function RolesPage() {
                 <div className="space-y-2">
                   {mod.permissions.map((perm) => {
                     const checked = permsForRole.includes(perm.key);
+                    const { Icon, color } = getPermissionMeta(perm.key);
                     return (
-                      <label key={perm.id || perm.key} className="flex items-center justify-between gap-2 text-xs cursor-pointer py-1">
-                        <span className="text-main font-mono">{perm.key}</span>
+                      <label key={perm.id || perm.key} className="flex items-center justify-between gap-2 text-xs cursor-pointer py-1.5 border-b border-border/40 last:border-b-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${color}`}>
+                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0">
+                            <span className="text-main font-medium block truncate">{formatPermissionLabel(perm)}</span>
+                            <span className="text-[10px] text-muted font-mono block truncate">{perm.key}</span>
+                          </div>
+                        </div>
                         <input
                           type="checkbox"
                           checked={checked}

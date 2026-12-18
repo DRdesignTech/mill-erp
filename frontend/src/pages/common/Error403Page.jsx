@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router';
+import { FaHandPointRight } from 'react-icons/fa';
 import Button from '@/components/ui/Button';
 
 export default function Error403Page() {
@@ -74,8 +75,23 @@ export default function Error403Page() {
 
           <div className="space-y-1.5">
             <p className="text-sm font-semibold text-main">What you want to do next?</p>
-            <p className="text-xs text-muted leading-relaxed max-w-sm md:ml-auto">
-              *Your current role does not have permission for this resource. If you are certain you need access, please contact your Mill Owner / Administrator.
+            <style>{`
+              @keyframes pointNudge {
+                0%, 100% { transform: translateX(0); }
+                50% { transform: translateX(6px); }
+              }
+            `}</style>
+            <p className="text-xs font-semibold text-[#B45309] leading-relaxed max-w-sm md:ml-auto flex items-start justify-center md:justify-end gap-2">
+              <span
+                style={{ animation: 'pointNudge 1s ease-in-out infinite' }}
+                className="inline-flex shrink-0 mt-0.5 text-[#B71C1C]"
+                aria-hidden="true"
+              >
+                <FaHandPointRight className="h-4 w-4" />
+              </span>
+              <span>
+                Your current role does not have permission for this resource. If you are certain you need access, please contact your <span className="text-[#92400E] font-bold">Mill Owner / Administrator</span>.
+              </span>
             </p>
           </div>
 

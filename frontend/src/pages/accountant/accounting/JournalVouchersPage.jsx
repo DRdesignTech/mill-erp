@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router';
 import {
   LuPlus,
   LuTrash2,
@@ -33,6 +34,7 @@ import PageHeader from '@/components/shared/PageHeader';
 import DataTable from '@/components/shared/DataTable';
 import Card from '@/components/ui/Card';
 import Modal from '@/components/ui/Modal';
+import ModalLoader from '@/components/ui/ModalLoader';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
@@ -58,6 +60,7 @@ const VOUCHER_TYPE_OPTIONS = [
 
 export default function JournalVouchersPage() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const { can } = usePermission();
 
   const journalEntries = useSelector((state) => state.accounting.journalEntries) ?? EMPTY_LIST;
@@ -277,8 +280,12 @@ export default function JournalVouchersPage() {
     try {
       await dispatch(fetchJournalDetailThunk(id)).unwrap();
     } catch (err) {
-      dispatch(pushToast({ type: 'error', title: 'Error', message: err.message }));
       setDetailOpen(false);
+      if (err?.status === 403 || err?.code === 'FORBIDDEN' || /Missing required permission/i.test(err?.message || '')) {
+        navigate('/403');
+        return;
+      }
+      dispatch(pushToast({ type: 'error', title: 'Error', message: err.message }));
     } finally {
       setDetailLoading(false);
     }
@@ -346,7 +353,7 @@ export default function JournalVouchersPage() {
     jvCol({
       key: 'sourceNumber',
       label: 'Voucher #',
-      render: (r) => <span className="tabular-nums-slashed text-muted">{r.sourceNumber || '—'}</span>,
+      render: (r) => renderTruncated(r.sourceNumber || '—', 'max-w-[75px] xl:max-w-[120px] 2xl:max-w-[160px] text-muted tabular-nums-slashed'),
     }),
     jvCol({
       key: 'voucherType',
@@ -366,7 +373,7 @@ export default function JournalVouchersPage() {
     jvCol({
       key: 'narration',
       label: 'Narration',
-      render: (r) => renderTruncated(r.narration, 'max-w-[180px] lg:max-w-[240px] xl:max-w-[380px]'),
+      render: (r) => renderTruncated(r.narration, 'max-w-[95px] xl:max-w-[200px] 2xl:max-w-[340px]'),
     }),
     jvCol({
       key: 'totalAmount',
@@ -380,7 +387,7 @@ export default function JournalVouchersPage() {
       label: 'Status',
       render: (r) =>
         r.isReversed ? (
-          <Badge tone="danger" className={COMPACT_BADGE}>
+          <Badge tone="danger" className={`${COMPACT_BADGE} max-w-[95px] xl:max-w-[160px] truncate`} title={`Reversed${r.reversedByEntryNumber ? ` (${r.reversedByEntryNumber})` : ''}`}>
             Reversed{r.reversedByEntryNumber ? ` (${r.reversedByEntryNumber})` : ''}
           </Badge>
         ) : r.reversesEntryId ? (
@@ -544,7 +551,7 @@ export default function JournalVouchersPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Post Manual Journal / Contra Voucher"
-        size="lg"
+        size="xl"
       >
         <form onSubmit={handleSave} className="space-y-3">
           {formError && (
@@ -583,8 +590,9 @@ export default function JournalVouchersPage() {
             <table className="w-full text-xs border-collapse">
               <thead className="bg-surface-alt border-b border-border">
                 <tr>
-                  <th className="p-2 text-left min-w-[210px]">Account Ledger</th>
-                  <th className="p-2 text-left min-w-[160px]">Party (if Control A/c)</th>
+                  <th className="p-2 text-left min-w-[200px]">Account Ledger</th>
+                  <th className="p-2 text-left min-w-[150px]">Party (if Control A/c)</th>
+                  <th className="p-2 text-left min-w-[140px]">Narration</th>
                   <th className="p-2 text-right w-28">Debit (₹)</th>
                   <th className="p-2 text-right w-28">Credit (₹)</th>
                   <th className="p-2 w-10"></th>
@@ -643,6 +651,19 @@ export default function JournalVouchersPage() {
                       </td>
                       <td className="p-2">
                         <input
+                          type="text"
+                          value={l.narration || ''}
+                          placeholder="Optional note..."
+                          onChange={(e) =>
+                            setLines((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, narration: e.target.value } : x))
+                            )
+                          }
+                          className="w-full h-8 rounded border border-border bg-surface px-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
                           type="number"
                           step="0.01"
                           min="0"
@@ -689,7 +710,7 @@ export default function JournalVouchersPage() {
               </tbody>
               <tfoot className="bg-surface-alt border-t border-border font-bold">
                 <tr>
-                  <td colSpan={2} className="p-2">Totals</td>
+                  <td colSpan={3} className="p-2">Totals</td>
                   <td className="p-2 text-right tabular-nums-slashed">{formatINR(totalDr)}</td>
                   <td className="p-2 text-right tabular-nums-slashed">{formatINR(totalCr)}</td>
                   <td></td>
@@ -752,10 +773,10 @@ export default function JournalVouchersPage() {
             ? `${selectedJournal.entryNumber}${selectedJournal.sourceNumber ? ` (${selectedJournal.sourceNumber})` : ''}`
             : 'Journal Entry Details'
         }
-        size="lg"
+        size="xl"
       >
         {detailLoading || !selectedJournal ? (
-          <div className="py-8 text-center text-xs text-muted">Loading voucher lines...</div>
+          <ModalLoader title="Fetching voucher details..." subtitle="Loading accounts, narration, and ledger lines" />
         ) : (
           <div className="space-y-4 text-xs">
             {selectedJournal.isReversed && (
@@ -765,8 +786,18 @@ export default function JournalVouchersPage() {
               </div>
             )}
             {selectedJournal.reversesEntryId && (
-              <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-warning">
-                This is a reversal entry offsetting a prior journal voucher.
+              <div className="rounded-lg border border-amber-500/50 bg-amber-100/80 p-3 text-amber-950 space-y-1">
+                <p className="font-semibold">
+                  This is a reversal entry offsetting a prior journal voucher.
+                </p>
+                {selectedJournal.narration && (
+                  <p className="text-[11px] text-amber-900">
+                    <strong>Reason Note:</strong>{' '}
+                    {selectedJournal.narration.includes(':')
+                      ? selectedJournal.narration.split(':').slice(1).join(':').trim()
+                      : selectedJournal.narration}
+                  </p>
+                )}
               </div>
             )}
 
@@ -782,7 +813,9 @@ export default function JournalVouchersPage() {
               <div>
                 <span className="text-muted block">Financial Year</span>
                 <span className="font-semibold text-main">
-                  {selectedJournal.financialYear?.label || '—'}
+                  {typeof selectedJournal.financialYear === 'string'
+                    ? selectedJournal.financialYear
+                    : selectedJournal.financialYear?.label || '—'}
                 </span>
               </div>
               <div>
@@ -817,10 +850,18 @@ export default function JournalVouchersPage() {
                     <tr key={ln.id || ln.lineNo}>
                       <td className="px-3 py-2 text-muted">{ln.lineNo}</td>
                       <td className="px-3 py-2 font-medium text-main">
-                        {ln.account ? `${ln.account.code} — ${ln.account.name}` : ln.accountId}
+                        {ln.account
+                          ? `${ln.account.code} — ${ln.account.name}`
+                          : ln.accountName
+                            ? `${ln.accountCode ? `${ln.accountCode} — ` : ''}${ln.accountName}`
+                            : ln.accountId}
                       </td>
                       <td className="px-3 py-2 text-muted">
-                        {ln.party ? `${ln.party.code ? `${ln.party.code} · ` : ''}${ln.party.name}` : '—'}
+                        {ln.party
+                          ? `${ln.party.code ? `${ln.party.code} · ` : ''}${ln.party.name}`
+                          : ln.partyName
+                            ? `${ln.partyCode ? `${ln.partyCode} · ` : ''}${ln.partyName}`
+                            : '—'}
                       </td>
                       <td className="px-3 py-2 text-muted">{ln.narration || '—'}</td>
                       <td className="px-3 py-2 text-right num">

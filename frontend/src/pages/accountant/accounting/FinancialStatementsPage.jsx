@@ -114,15 +114,20 @@ export default function FinancialStatementsPage() {
                   />
                 </>
               )}
-              <label className="flex items-center gap-2 text-xs text-muted pb-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={hideZeroAccounts}
-                  onChange={(e) => setHideZeroAccounts(e.target.checked)}
-                  className="h-4 w-4 accent-truffle"
-                />
-                Hide zero-activity accounts
-              </label>
+              <div className="pb-1">
+                <label className="flex items-center gap-2 text-xs text-main font-medium cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={hideZeroAccounts}
+                    onChange={(e) => setHideZeroAccounts(e.target.checked)}
+                    className="h-4 w-4 accent-truffle"
+                  />
+                  Hide zero-activity accounts
+                </label>
+                <p className="text-[11px] font-medium text-amber-700 mt-0.5 pl-6">
+                  Uncheck to view accounts/groups with ₹0.00 balance &amp; no activity.
+                </p>
+              </div>
               <div className="ml-auto pb-0.5">
                 <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadTrialBalance} disabled={loading}>
                   Refresh
@@ -140,16 +145,16 @@ export default function FinancialStatementsPage() {
             }
           >
             {trialBalance?.groups ? (
-              <table className="w-full text-xs border-collapse border border-border">
+              <table className="w-full text-xs print:text-[10px] border-collapse border border-border">
                 <thead className="bg-surface-alt">
                   <tr>
-                    <th className="border border-border p-2 text-left w-20">Code</th>
-                    <th className="border border-border p-2 text-left">Account Head</th>
-                    <th className="border border-border p-2 text-right">Opening Balance</th>
-                    <th className="border border-border p-2 text-right">Period Debit (₹)</th>
-                    <th className="border border-border p-2 text-right">Period Credit (₹)</th>
-                    <th className="border border-border p-2 text-right">Closing Debit (₹)</th>
-                    <th className="border border-border p-2 text-right">Closing Credit (₹)</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-left align-middle w-16">Code</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-left align-middle">Account Head</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-right align-middle">Opening Balance</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-right align-middle">Period Debit (₹)</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-right align-middle">Period Credit (₹)</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-right align-middle">Closing Debit (₹)</th>
+                    <th className="border border-border px-2 py-2 print:px-1.5 text-right align-middle">Closing Credit (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -218,7 +223,13 @@ export default function FinancialStatementsPage() {
                     ];
                   })}
                 </tbody>
-                <tfoot className="bg-surface-alt font-bold text-xs sm:text-sm">
+                <tfoot
+                  className={`font-bold text-xs sm:text-sm ${
+                    trialBalance.isBalanced
+                      ? 'bg-[#388E3C]/15 text-[#1B5E20]'
+                      : 'bg-[#B71C1C]/10 text-[#B71C1C]'
+                  }`}
+                >
                   <tr>
                     <td colSpan={3} className="border border-border p-2.5 text-right">
                       Grand Total {trialBalance.isBalanced ? '(Matched)' : `(Diff: ₹${trialBalance.difference})`}
@@ -242,11 +253,11 @@ export default function FinancialStatementsPage() {
               <table className="w-full text-xs border-collapse border border-border">
                 <thead className="bg-surface-alt">
                   <tr>
-                    <th className="border border-border p-2 text-left">Code</th>
-                    <th className="border border-border p-2 text-left">Account Head</th>
-                    <th className="border border-border p-2 text-left">Group</th>
-                    <th className="border border-border p-2 text-right">Closing Debit (₹)</th>
-                    <th className="border border-border p-2 text-right">Closing Credit (₹)</th>
+                    <th className="border border-border p-2 text-left align-middle whitespace-nowrap">Code</th>
+                    <th className="border border-border p-2 text-left align-middle whitespace-nowrap">Account Head</th>
+                    <th className="border border-border p-2 text-left align-middle whitespace-nowrap">Group</th>
+                    <th className="border border-border p-2 text-right align-middle whitespace-nowrap">Closing Debit (₹)</th>
+                    <th className="border border-border p-2 text-right align-middle whitespace-nowrap">Closing Credit (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -264,7 +275,7 @@ export default function FinancialStatementsPage() {
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="bg-surface-alt font-bold text-sm">
+                <tfoot className="bg-[#388E3C]/15 text-[#1B5E20] font-bold text-sm">
                   <tr>
                     <td colSpan={3} className="border border-border p-2.5 text-right">Grand Total</td>
                     <td className="border border-border p-2.5 text-right tabular-nums-slashed">{formatINR(fs.sumDr)}</td>

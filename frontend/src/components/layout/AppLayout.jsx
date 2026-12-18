@@ -15,15 +15,16 @@ export default function AppLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [toastPaused, setToastPaused] = useState(false);
   const toasts = useSelector((state) => state.admin.toasts);
 
   useEffect(() => {
-    if (!toasts.length) return;
+    if (!toasts.length || toastPaused) return;
     const timer = setTimeout(() => {
       dispatch(dismissToast(toasts[0].id));
     }, 3500);
     return () => clearTimeout(timer);
-  }, [toasts, dispatch]);
+  }, [toasts, toastPaused, dispatch]);
 
   return (
     <div className="min-h-screen flex bg-page text-main">
@@ -49,7 +50,12 @@ export default function AppLayout() {
           </Suspense>
         </main>
       </div>
-      <Toast toasts={toasts} onDismiss={(id) => dispatch(dismissToast(id))} />
+      <Toast
+        toasts={toasts}
+        onDismiss={(id) => dispatch(dismissToast(id))}
+        onMouseEnter={() => setToastPaused(true)}
+        onMouseLeave={() => setToastPaused(false)}
+      />
     </div>
   );
 }
