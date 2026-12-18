@@ -28,10 +28,51 @@ const updateSettingsSchema = z.object({
       makerCheckerEnabled: z.boolean().optional(),
     })
     .optional(),
+  purchase: z
+    .object({
+      commissionDirection: z.enum(['ADD', 'DEDUCT']).optional(),
+      allowFutureDate: z.boolean().optional(),
+      roundNetPayableToRupee: z.boolean().optional(),
+      attachmentMaxMb: z.coerce.number().positive().max(50).optional(),
+      chargeAccountCodes: z
+        .object({
+          LOADING: z.string().trim().min(2).max(20).optional(),
+          TRANSPORTATION: z.string().trim().min(2).max(20).optional(),
+          LABOUR: z.string().trim().min(2).max(20).optional(),
+          COMMISSION: z.string().trim().min(2).max(20).optional(),
+          OTHER: z.string().trim().min(2).max(20).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  approval: z
+    .object({
+      ownerCanOverride: z.boolean().optional(),
+    })
+    .optional(),
+  import: z
+    .object({
+      maxFileMb: z.coerce.number().positive().max(100).optional(),
+      maxFilesPerUpload: z.coerce.number().int().positive().max(50).optional(),
+      maxSheetsPerFile: z.coerce.number().int().positive().max(30).optional(),
+      maxRowsPerFile: z.coerce.number().int().positive().max(50000).optional(),
+      maxColumnsPerSheet: z.coerce.number().int().positive().max(200).optional(),
+      maxUncompressedMb: z.coerce.number().positive().max(1000).optional(),
+      minHeaderScore: z.coerce.number().int().min(1).max(20).optional(),
+      calculationToleranceRupees: z.union([z.string().trim(), z.number()]).optional(),
+      rateOutlierPercent: z.coerce.number().min(0).max(1000).optional(),
+      afterApprove: z.enum(['SUBMIT', 'DRAFT']).optional(),
+      requireDifferentApprover: z.boolean().optional(),
+      workerStaleLockSeconds: z.coerce.number().int().min(10).max(3600).optional(),
+    })
+    .optional(),
   versions: z
     .object({
       company: z.coerce.number().int().positive().optional(),
       operations: z.coerce.number().int().positive().optional(),
+      purchase: z.coerce.number().int().positive().optional(),
+      approval: z.coerce.number().int().positive().optional(),
+      import: z.coerce.number().int().positive().optional(),
     })
     .optional(),
 });

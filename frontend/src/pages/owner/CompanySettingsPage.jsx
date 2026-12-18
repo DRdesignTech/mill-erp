@@ -5,6 +5,7 @@ import {
   fetchCompanySettingsThunk,
   saveCompanySettingsThunk,
 } from '@/store/slices/adminSlice';
+import { adminService } from '@/services/adminService';
 import { pushToast } from '@/store/actions';
 import { isValidGSTIN, isValidPAN, isValidMobile } from '@/utils/validators';
 import { usePermission } from '@/hooks/usePermission';
@@ -27,6 +28,7 @@ export default function CompanySettingsPage() {
 
   const [companyDraft, setCompanyDraft] = useState(null);
   const [opsDraft, setOpsDraft] = useState(null);
+  const [importDraft, setImportDraft] = useState(null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState([]);
 
@@ -36,6 +38,7 @@ export default function CompanySettingsPage() {
 
   const company = companyDraft || settings?.company || null;
   const operations = opsDraft || settings?.operations || null;
+  const importConfig = importDraft || settings?.import || {};
 
   const getFieldErr = (field) =>
     fieldErrors.find((f) => f.field === field || f.field?.endsWith(`.${field}`))?.message || '';
@@ -46,6 +49,10 @@ export default function CompanySettingsPage() {
 
   const updateOpsField = (key, value) => {
     setOpsDraft({ ...(operations || {}), [key]: value });
+  };
+
+  const updateImportField = (key, value) => {
+    setImportDraft({ ...(importConfig || {}), [key]: value });
   };
 
   const handleSave = async (e) => {
@@ -69,11 +76,13 @@ export default function CompanySettingsPage() {
         saveCompanySettingsThunk({
           company,
           operations,
+          ...(importDraft ? { import: importDraft } : {}),
           versions: settings?.versions,
         }),
       ).unwrap();
       setCompanyDraft(null);
       setOpsDraft(null);
+      setImportDraft(null);
       dispatch(pushToast({ type: 'success', message: 'Company settings saved.' }));
     } catch (apiErr) {
       const msg = apiErr?.message || 'Failed to save company settings.';
@@ -94,10 +103,33 @@ export default function CompanySettingsPage() {
             <Button
               type="button"
               variant="outline"
+              onClick={async () => {
+                try {
+                  const [live, ready] = await Promise.all([
+                    adminService.checkHealth(),
+                    adminService.checkHealthReady(),
+                  ]);
+                  dispatch(
+                    pushToast({
+                      type: 'success',
+                      message: `API: ${live?.status || 'ok'} • DB: ${ready?.status || 'ready'}`,
+                    })
+                  );
+                } catch (err) {
+                  dispatch(pushToast({ type: 'error', message: err?.message || 'Health check failed.' }));
+                }
+              }}
+            >
+              System Health
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
               icon={LuRefreshCw}
               onClick={() => {
                 setCompanyDraft(null);
                 setOpsDraft(null);
+                setImportDraft(null);
                 setError('');
                 setFieldErrors([]);
                 dispatch(fetchCompanySettingsThunk());
@@ -256,6 +288,64 @@ export default function CompanySettingsPage() {
                     }
                     updateOpsField('makerCheckerEnabled', true);
                   }}
+                  className="h-4 w-4 accent-truffle cursor-pointer"
+                />
+              </label>
+            </div>
+          </Card>
+
+          <Card title="Excel Import Automation Limits & Behaviour" className="lg:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <Input
+                label="Max File Size (MB)"
+                type="number"
+                value={importConfig.maxFileMb ?? 10}
+                onChange={(e) => updateImportField('maxFileMb', Number(e.target.value) || 10)}
+              />
+              <Input
+                label="Max Files / Upload"
+                type="number"
+                value={importConfig.maxFilesPerUpload ?? 10}
+                onChange={(e) => updateImportField('maxFilesPerUpload', Number(e.target.value) || 10)}
+              />
+              <Input
+                label="Max Rows / File"
+                type="number"
+                value={importConfig.maxRowsPerFile ?? 10000}
+                onChange={(e) => updateImportField('maxRowsPerFile', Number(e.target.value) || 10000)}
+              />
+              <Input
+                label="Tolerance (₹)"
+                type="number"
+                step="0.01"
+                value={importConfig.calculationToleranceRupees ?? 1}
+                onChange={(e) => updateImportField('calculationToleranceRupees', Number(e.target.value) || 1)}
+              />
+            </div>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-border bg-surface-alt/50 p-3">
+                <div>
+                  <span className="font-semibold text-main block">After Group Approval</span>
+                  <span className="text-muted">SUBMIT creates &amp; submits for M3 approval; DRAFT saves draft</span>
+                </div>
+                <select
+                  value={importConfig.afterApprove || 'SUBMIT'}
+                  onChange={(e) => updateImportField('afterApprove', e.target.value)}
+                  className="h-8 rounded border border-border bg-surface px-2 text-xs text-main"
+                >
+                  <option value="SUBMIT">Submit for Approval</option>
+                  <option value="DRAFT">Keep as Draft</option>
+                </select>
+              </div>
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt/50 p-3 cursor-pointer">
+                <div>
+                  <span className="font-semibold text-main block">Different Approver Required</span>
+                  <span className="text-muted">Prevent uploader from approving their own Excel batch</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(importConfig.requireDifferentApprover)}
+                  onChange={(e) => updateImportField('requireDifferentApprover', e.target.checked)}
                   className="h-4 w-4 accent-truffle cursor-pointer"
                 />
               </label>

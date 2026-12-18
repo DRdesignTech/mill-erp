@@ -1,6 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const productController = require('../controllers/product.controller');
+const purchaseController = require('../controllers/purchase.controller');
 const authenticate = require('../middlewares/authenticate');
 const { requirePermission, requireAnyPermission } = require('../middlewares/requirePermission');
 const validate = require('../middlewares/validate');
@@ -17,6 +18,14 @@ const listQuerySchema = z.object({
   q: z.string().optional(),
   categoryId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
   isActive: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
+});
+const historyQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  from: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  to: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  vendorId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  status: z.preprocess(emptyToUndefined, z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED']).optional()),
 });
 const createSchema = z.object({
   categoryId: z.string().uuid('Valid categoryId is required'),
@@ -39,5 +48,6 @@ router.post('/', requireAnyPermission(['inventory.create', 'inventory.edit']), v
 router.patch('/:id', requirePermission('inventory.edit'), validate({ params: idParamSchema, body: updateSchema }), productController.updateProduct);
 router.post('/:id/activate', requirePermission('inventory.edit'), validate({ params: idParamSchema }), productController.activateProduct);
 router.post('/:id/deactivate', requirePermission('inventory.edit'), validate({ params: idParamSchema }), productController.deactivateProduct);
+router.get('/:id/purchase-history', requirePermission('purchases.history.view'), validate({ params: idParamSchema, query: historyQuerySchema }), purchaseController.getProductPurchaseHistory);
 
 module.exports = router;

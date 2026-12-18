@@ -53,19 +53,31 @@ function save({ buffer, ext }) {
   });
 }
 
+function getExtFromAttachment(attachment) {
+  const mime = String(attachment?.mimeType || '').toLowerCase();
+  if (mime === 'image/jpeg') return 'jpg';
+  if (mime === 'image/png') return 'png';
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime.includes('spreadsheetml')) return 'xlsx';
+  if (mime === 'application/vnd.ms-excel') return 'xls';
+  if (mime === 'text/csv') return 'csv';
+  const name = String(attachment?.originalName || attachment?.storedKey || '');
+  const idx = name.lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx + 1).toLowerCase() : null;
+}
+
 function getSignedUrl(attachment) {
   ensureConfigured();
-  if (attachment.url) {
-    return {
-      url: attachment.url,
-      expiresInSeconds: env.SIGNED_URL_TTL_SECONDS,
-    };
-  }
   const resourceType = getResourceType(attachment.mimeType);
-  const url = cloudinary.url(attachment.storedKey, {
+  const expiresAt = Math.floor(Date.now() / 1000) + env.SIGNED_URL_TTL_SECONDS;
+  const format = resourceType === 'raw' ? null : getExtFromAttachment(attachment);
+
+  const url = cloudinary.utils.private_download_url(attachment.storedKey, format, {
     resource_type: resourceType,
-    secure: true,
+    type: 'upload',
+    expires_at: expiresAt,
   });
+
   return {
     url,
     expiresInSeconds: env.SIGNED_URL_TTL_SECONDS,
@@ -76,8 +88,14 @@ function verifyDownloadToken() {
   throw new AppError('VALIDATION_ERROR', 'Direct Cloudinary URLs do not use local download tokens');
 }
 
-async function readBuffer() {
-  throw new AppError('VALIDATION_ERROR', 'Use the Cloudinary URL returned by GET /files/:id/url');
+async function readBuffer(storedKey, mimeType = 'application/octet-stream') {
+  const { url } = getSignedUrl({ storedKey, mimeType });
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new AppError('NOT_FOUND', `Failed to read Cloudinary object (${response.status})`);
+  }
+  const arr = await response.arrayBuffer();
+  return Buffer.from(arr);
 }
 
 async function remove(storedKey, mimeType) {

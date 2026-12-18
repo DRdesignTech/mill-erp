@@ -85,3 +85,44 @@ Inspected `frontend/src/pages/accountant/accounting/` (`ChartOfAccountsPage.jsx`
 2. **Account Identifiers**: Backend uses UUIDs for `accountId` / `groupId` / `partyId` rather than `acc-cash` / `vnd-1`. Lookups from `/api/v1/accounting/accounts` include `code` (`"1001"`, `"1100"`, `"2001"`, `"1500"`+) and `controlType`.
 3. **Granular Accounting Permissions**: Added the 10 M2 permissions (`accounting.accounts.view/manage`, `accounting.journal.view/create/control/reverse`, `accounting.periods.view/manage`, `accounting.openingbalances.post`, `accounting.reports.view`) alongside existing `accounting.view/create/edit`. Wait until frontend RBAC matrix UI adds M2 columns or maps them smoothly.
 4. **No Deletion of Posted Entries**: Use `POST /api/v1/accounting/journal-entries/:id/reverse` with `{ reversalDate, reason }`. Ledger and party statements display both the original entry (`isReversed: true`) and its reversal (`isReversal: true`).
+
+---
+
+## M3 — Purchases & Approvals Alignment (Read-Only Inspection)
+
+Inspected `frontend/src/dummyData/purchases.js`, `PurchaseFormPage.jsx`, `PurchaseDetailPage.jsx`, `PurchaseReturnsPage.jsx`, `ApprovalsInboxPage.jsx`, and `ApprovalSettingsPage.jsx`. Nothing outside `server/` was modified.
+
+### M3 Matches
+- **Purchase Charges**: Both frontend and backend model the same 5 charge heads: `LOADING`, `TRANSPORTATION`, `LABOUR`, `COMMISSION`, and `OTHER`.
+- **BAG Conversion & Weights**: Both convert `KG`, `QUINTAL` (`x 100`), `TON` (`x 1000`), and `BAG` (`x bagWeightKg`), tracking `weightKg` per line.
+- **Status Concepts**: Both cover `DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `RETURNED` (sent back for changes), `REJECTED`, and `CANCELLED` (plus `UNPAID` / `PARTIAL` / `PAID` payment statuses).
+
+### M3 Differences & Backend Conventions
+1. **Enum Casing**: Frontend dummy data uses `'Draft'`, `'Pending Approval'`, `'Quintal'`, `'Manual'`; M3 API uses canonical uppercase enums (`DRAFT`, `PENDING_APPROVAL`, `QUINTAL`, `MANUAL`).
+2. **Charges Payload Structure**: Frontend stores separate fields (`loadingPaise`, `transportPaise`, `labourPaise`, `commissionPaise`, `otherExpensesPaise`). M3 API takes `charges: [{ chargeType, amount, direction?, remarks? }]` so charges support both `ADD` and `DEDUCT` directions cleanly.
+3. **Money & Totals**: M3 API rejects mismatched `clientTotals` with `422 CALCULATION_MISMATCH`. Frontend should call `POST /api/v1/purchases/calculate` for live dry-run previews and send decimal rupee strings (e.g. `"25100.00"`).
+4. **Approval Policies & Inbox**: Frontend `ApprovalSettingsPage.jsx` currently models single-threshold escalation (`thresholdPaise`), whereas M3 backend implements full multi-tier non-overlapping `approval_policies` (`minAmount`, `maxAmount`, ordered `levels`) across `PURCHASE` and `PURCHASE_RETURN`, plus unified `GET /api/v1/approvals/inbox` & `/inbox/count`.
+5. **Purchase Returns Workflow**: Frontend `PurchaseReturnsPage.jsx` currently saves returns straight to `Approved`. Backend enforces `DRAFT -> PENDING_APPROVAL -> APPROVED` via `/api/v1/purchase-returns` with quantity limits (`RETURN_QTY_EXCEEDED`).
+
+### M3 Suggestions for Later (Frontend Wiring)
+1. Wire `PurchaseFormPage` -> `POST /purchases/calculate`, `POST /purchases`, `PATCH /purchases/:id`, `POST /purchases/:id/attachments`, `POST /purchases/:id/submit`, and surface the `DUPLICATE_SUSPECTED` prompt with `confirmDuplicate: true`.
+2. Wire `PurchaseDetailPage` -> `GET /purchases/:id` (with `approvalHistory`, `journalEntry`, signed attachments, `returns`, `paymentsSummary`) and action buttons (`approve`, `reject`, `return`, `cancel`, `clone`).
+3. Wire `ApprovalsInboxPage` -> `GET /approvals/inbox`, `GET /approvals/inbox/count`, `GET /approvals/history`.
+4. Wire `ApprovalSettingsPage` -> `/api/v1/approvals/policies` CRUD.
+5. Wire `PurchaseReturnsPage` -> `/api/v1/purchase-returns` full approval lifecycle.
+
+---
+
+## M4 — Excel Automation Alignment (Read-Only Inspection)
+
+Inspected `frontend/src/dummyData/excelImports.js`, `ExcelUploadPage.jsx`, `ColumnMappingPage.jsx`, `ImportReviewPage.jsx`, `MappingTemplatesPage.jsx`, and `UploadHistoryPage.jsx`. Nothing outside `server/` was modified.
+
+### M4 Matches
+- **Screen Workflow**: Both frontend pages and backend API model the exact 5-part flow: Upload Batch (`IMP/...`) -> Needs Mapping Preview/Column Mapping -> Staged Groups/Rows Review & Match -> Templates & Aliases Management -> Upload History & Error Report Downloads.
+- **Role Split**: `PE` uploads and views/reviews own imports; `PM` and `OW` review, match aliases, manage templates, and approve/bulk-approve into Purchases.
+
+### M4 Differences & Integration Notes
+1. **Batch + File Status Lifecycle**: Upload (`POST /api/v1/imports/purchases/upload`) returns `202 Accepted` immediately while files run in background (`QUEUED -> PROCESSING -> NEEDS_MAPPING | READY_FOR_REVIEW | PARTIALLY_APPROVED | COMPLETED | FAILED`). Frontend `ExcelUploadPage` / `UploadHistoryPage` should poll `GET /batches/:id` or `GET /files/:id` every ~2 seconds until processing completes.
+2. **Capabilities & Client Check**: Call `GET /api/v1/imports/purchases/limits` on page load to display max upload limits and disable `.xls` in the file picker notice when `xlsSupported === false`.
+3. **Approval Confirmation Flags**: `POST /groups/:groupId/approve` returns structured `422` errors when `CALCULATION_MISMATCH` (`useCalculated: true` needed) or warning flags (`acknowledgeWarnings: true` / `confirmDuplicate: true`) require explicit confirmation checkboxes in `ImportReviewPage`.
+4. **Provenance Attachment**: Approved purchases (`source='EXCEL_IMPORT'`) expose the original uploaded spreadsheet directly in `PurchaseDetailPage`'s attachments list (`kind: 'excel_import_source'`).

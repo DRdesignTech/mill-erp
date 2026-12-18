@@ -129,3 +129,22 @@ test('Receipts, Payments (with advances), Expenses (paid/unpaid), and Credit/Deb
   const dnLines = buildDebitNotePostingLines({ vendorId: 'vnd-1', goodsAmount: '300.00', igstAmount: '15.00' });
   assertBalancedLines(dnLines, 'DebitNote');
 });
+
+test('Purchase rule supports M3 structured ADD and DEDUCT charges with custom account codes', () => {
+  const lines = buildPurchasePostingLines({
+    vendorId: 'vnd-1',
+    goodsAmount: '10000.00',
+    charges: [
+      { chargeType: 'LOADING', direction: 'ADD', amount: '200.00', accountCode: '5110' },
+      { chargeType: 'COMMISSION', direction: 'DEDUCT', amount: '150.25', accountCode: '5130' },
+    ],
+    cgstAmount: '250.00',
+    sgstAmount: '250.00',
+    netPayable: '10550.00', // 10000 + 200 - 150.25 + 500 = 10549.75 -> 10550.00 (0.25 Round Off Loss Dr)
+  });
+  assertBalancedLines(lines, 'PurchaseStructuredAddDeduct');
+  assert.equal(lines.find((l) => l.accountCode === '5110').debit, '200.00');
+  assert.equal(lines.find((l) => l.accountCode === '5130').credit, '150.25');
+  assert.equal(lines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS).credit, '10550.00');
+  assert.equal(lines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.ROUND_OFF_LOSS).debit, '0.25');
+});

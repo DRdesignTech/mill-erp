@@ -296,6 +296,9 @@ export const masterService = {
   deactivateCompanyBankAccount: (id) =>
     apiRequest(`${API_ENDPOINTS.COMPANY_BANKS}/${id}/deactivate`, { method: 'POST' }),
 
+  activateCompanyBankAccount: (id) =>
+    apiRequest(`${API_ENDPOINTS.COMPANY_BANKS}/${id}/activate`, { method: 'POST' }),
+
   // ---- Parties (Vendors / Customers / Transporters) ----
   async listParties(params = {}) {
     const res = await apiRequest(
@@ -387,6 +390,9 @@ export const masterService = {
   deactivatePartyBankAccount: (partyId, bankId) =>
     apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/bank-accounts/${bankId}/deactivate`, { method: 'POST' }),
 
+  activatePartyBankAccount: (partyId, bankId) =>
+    apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/bank-accounts/${bankId}/activate`, { method: 'POST' }),
+
   // ---- Party Vehicles (Transporters) ----
   listPartyVehicles: (partyId) =>
     apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/vehicles`, { method: 'GET' }),
@@ -399,6 +405,9 @@ export const masterService = {
 
   deactivatePartyVehicle: (partyId, vehicleId) =>
     apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/vehicles/${vehicleId}/deactivate`, { method: 'POST' }),
+
+  activatePartyVehicle: (partyId, vehicleId) =>
+    apiRequest(`${API_ENDPOINTS.PARTIES}/${partyId}/vehicles/${vehicleId}/activate`, { method: 'POST' }),
 
   // ---- Lookups ----
   lookupParties: (params = {}) =>

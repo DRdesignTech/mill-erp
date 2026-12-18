@@ -8,7 +8,12 @@ import Badge from '@/components/ui/Badge';
 import { StaggerGrid, StaggerItem } from '@/components/ui/Motion';
 
 export default function PurchaseManagerDashboardWidgets({ metrics }) {
-  const imports = useSelector((state) => state.purchases.excelImports.slice(0, 5));
+  const batches = useSelector((state) => state.purchaseImports.batches);
+  const legacyImports = useSelector((state) => state.purchases.excelImports);
+  const imports = (batches?.length
+    ? batches.flatMap((b) => b.files || [])
+    : legacyImports
+  ).slice(0, 5);
 
   return (
     <div className="space-y-4">

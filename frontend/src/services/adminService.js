@@ -73,5 +73,11 @@ export const adminService = {
       body: payload,
     }),
 
+  checkHealth: () =>
+    apiRequest(API_ENDPOINTS.HEALTH, { method: 'GET', auth: false }),
+
+  checkHealthReady: () =>
+    apiRequest(API_ENDPOINTS.HEALTH_READY, { method: 'GET', auth: false }),
+
   saveApprovalRules: (rules) => simulateApi(() => rules),
 };

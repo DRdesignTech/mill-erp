@@ -1,8 +1,9 @@
 const express = require('express');
 const { z } = require('zod');
 const partyController = require('../controllers/party.controller');
+const purchaseController = require('../controllers/purchase.controller');
 const authenticate = require('../middlewares/authenticate');
-const { getPermissionsForRole } = require('../middlewares/requirePermission');
+const { requirePermission, getPermissionsForRole } = require('../middlewares/requirePermission');
 const validate = require('../middlewares/validate');
 const idempotency = require('../middlewares/idempotency');
 const { prisma } = require('../lib/prisma');
@@ -145,5 +146,23 @@ router.post('/:id/vehicles', validate({ params: idParamSchema, body: partyVehicl
 router.patch('/:id/vehicles/:vehicleId', validate({ params: vehicleIdParamSchema, body: partyVehicleSchema.partial().extend({ version: z.coerce.number().int().positive().optional() }) }), guardPartyById('edit', { transporterOnly: true }), partyController.updatePartyVehicle);
 router.post('/:id/vehicles/:vehicleId/activate', validate({ params: vehicleIdParamSchema }), guardPartyById('edit', { transporterOnly: true }), partyController.activatePartyVehicle);
 router.post('/:id/vehicles/:vehicleId/deactivate', validate({ params: vehicleIdParamSchema }), guardPartyById('edit', { transporterOnly: true }), partyController.deactivatePartyVehicle);
+
+// Purchase history alias on /parties/:id
+router.get(
+  '/:id/purchase-history',
+  requirePermission('purchases.history.view'),
+  validate({
+    params: idParamSchema,
+    query: z.object({
+      page: z.coerce.number().int().positive().optional(),
+      pageSize: z.coerce.number().int().positive().max(100).optional(),
+      from: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+      to: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+      status: z.preprocess(emptyToUndefined, z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED']).optional()),
+    }),
+  }),
+  guardPartyById('view'),
+  purchaseController.getVendorPurchaseHistory
+);
 
 module.exports = router;

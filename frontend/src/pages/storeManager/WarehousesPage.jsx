@@ -8,6 +8,7 @@ import {
   makeWarehouseDefaultThunk,
   toggleWarehouseActiveThunk,
 } from '@/store/slices/mastersSlice';
+import { masterService } from '@/services/masterService';
 import { selectStockData } from '@/store/selectors/erpSelectors';
 import { pushToast } from '@/store/actions';
 import { usePermission } from '@/hooks/usePermission';
@@ -29,6 +30,7 @@ export default function WarehousesPage() {
 
   useEffect(() => {
     dispatch(fetchWarehousesThunk());
+    masterService.lookupWarehouses().catch(() => {});
   }, [dispatch]);
 
   const getWarehouseStockKg = (whId) =>

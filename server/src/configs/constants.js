@@ -26,8 +26,42 @@ const PERMISSION_MODULES = [
   { key: 'admin', permissions: ['admin.users', 'admin.roles', 'admin.activity', 'admin.approvals', 'admin.settings'] },
   { key: 'vendors', permissions: ['vendors.view', 'vendors.create', 'vendors.edit', 'vendors.import', 'vendors.sensitive'] },
   { key: 'customers', permissions: ['customers.view', 'customers.create', 'customers.edit', 'customers.import'] },
-  { key: 'imports', permissions: ['imports.view', 'imports.create', 'imports.edit', 'imports.approve'] },
-  { key: 'purchases', permissions: ['purchases.view', 'purchases.create', 'purchases.edit', 'purchases.approve', 'purchases.cancel', 'purchases.export'] },
+  {
+    key: 'imports',
+    permissions: [
+      'imports.view',
+      'imports.create',
+      'imports.edit',
+      'imports.approve',
+      'imports.purchases.upload',
+      'imports.purchases.view',
+      'imports.purchases.view.all',
+      'imports.purchases.review',
+      'imports.purchases.approve',
+      'imports.purchases.download',
+      'imports.templates.manage',
+      'imports.aliases.manage',
+    ],
+  },
+  {
+    key: 'purchases',
+    permissions: [
+      'purchases.view',
+      'purchases.view.all',
+      'purchases.create',
+      'purchases.edit',
+      'purchases.update',
+      'purchases.submit',
+      'purchases.approve',
+      'purchases.cancel',
+      'purchases.export',
+      'purchases.return.view',
+      'purchases.return.create',
+      'purchases.return.approve',
+      'purchases.history.view',
+      'approvals.policy.manage',
+    ],
+  },
   { key: 'pickups', permissions: ['pickups.view', 'pickups.create', 'pickups.edit'] },
   { key: 'inventory', permissions: ['inventory.view', 'inventory.create', 'inventory.edit', 'production.view', 'production.edit'] },
   { key: 'sales', permissions: ['sales.view', 'sales.create', 'sales.edit', 'sales.cancel', 'sales.notes', 'sales.export'] },
@@ -64,8 +98,11 @@ const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((mod) =>
 const DEFAULT_ROLE_PERMISSIONS = {
   OW: ALL_PERMISSIONS.map((p) => p.key),
   AC: [
-    'vendors.view', 'vendors.sensitive', 'customers.view', 'imports.view',
-    'purchases.view', 'purchases.approve', 'purchases.export', 'pickups.view', 'inventory.view',
+    'vendors.view', 'vendors.sensitive', 'customers.view',
+    'imports.view', 'imports.purchases.view', 'imports.purchases.view.all', 'imports.purchases.download',
+    'purchases.view', 'purchases.view.all', 'purchases.approve', 'purchases.export',
+    'purchases.return.view', 'purchases.return.approve', 'purchases.history.view',
+    'pickups.view', 'inventory.view',
     'sales.view', 'sales.create', 'sales.edit', 'sales.notes', 'sales.export',
     'receipts.view', 'receipts.create', 'receipts.edit', 'receipts.approve', 'receipts.screenshots',
     'payments.view', 'payments.create', 'payments.edit', 'payments.approve',
@@ -81,18 +118,25 @@ const DEFAULT_ROLE_PERMISSIONS = {
   PM: [
     'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.import', 'vendors.sensitive',
     'imports.view', 'imports.create', 'imports.edit', 'imports.approve',
-    'purchases.view', 'purchases.create', 'purchases.edit', 'purchases.approve', 'purchases.export',
+    'imports.purchases.upload', 'imports.purchases.view', 'imports.purchases.view.all',
+    'imports.purchases.review', 'imports.purchases.approve', 'imports.purchases.download',
+    'imports.templates.manage', 'imports.aliases.manage',
+    'purchases.view', 'purchases.view.all', 'purchases.create', 'purchases.edit', 'purchases.update', 'purchases.submit', 'purchases.approve', 'purchases.export',
+    'purchases.return.view', 'purchases.return.create', 'purchases.return.approve', 'purchases.history.view',
     'pickups.view', 'pickups.create', 'pickups.edit', 'inventory.view', 'payments.view',
     'reports.view', 'reports.purchase', 'reports.export', 'documents.view',
   ],
   PE: [
-    'vendors.view', 'imports.view', 'imports.create', 'imports.edit',
-    'purchases.view', 'purchases.create', 'purchases.edit',
+    'vendors.view',
+    'imports.view', 'imports.create', 'imports.edit',
+    'imports.purchases.upload', 'imports.purchases.view', 'imports.purchases.review', 'imports.purchases.download',
+    'purchases.view', 'purchases.create', 'purchases.edit', 'purchases.update', 'purchases.submit',
+    'purchases.return.view', 'purchases.return.create', 'purchases.history.view',
     'pickups.view', 'pickups.create', 'pickups.edit',
     'reports.view', 'reports.pickup', 'documents.view',
   ],
   SM: [
-    'purchases.view', 'pickups.view',
+    'purchases.view', 'purchases.view.all', 'purchases.return.view', 'pickups.view',
     'inventory.view', 'inventory.create', 'inventory.edit', 'production.view', 'production.edit',
     'sales.view', 'reports.view', 'reports.stock', 'documents.view',
   ],
@@ -103,7 +147,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
   ],
 };
 
-const DEFAULT_NUMBER_SERIES_CODES = ['JRN', 'PUR', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CV', 'CN', 'DN'];
+const DEFAULT_NUMBER_SERIES_CODES = ['JRN', 'PUR', 'PRT', 'IMP', 'INV', 'RCT', 'PAY', 'EXP', 'PKP', 'JV', 'CV', 'CN', 'DN'];
 
 const DEFAULT_MASTER_SERIES = [
   { code: 'VND', prefix: 'VND-', padding: 4 },
@@ -145,7 +189,57 @@ const DEFAULT_SETTINGS = {
     bagWeightKg: 50,
     makerCheckerEnabled: true,
   },
+  purchase: {
+    commissionDirection: 'ADD',
+    allowFutureDate: false,
+    roundNetPayableToRupee: true,
+    attachmentMaxMb: 10,
+    chargeAccountCodes: {
+      LOADING: '5110',
+      TRANSPORTATION: '5100',
+      LABOUR: '5120',
+      COMMISSION: '5130',
+      OTHER: '6006',
+    },
+  },
+  approval: {
+    ownerCanOverride: true,
+  },
+  import: {
+    maxFileMb: 20,
+    maxFilesPerUpload: 20,
+    maxSheetsPerFile: 10,
+    maxRowsPerFile: 5000,
+    maxColumnsPerSheet: 60,
+    maxUncompressedMb: 200,
+    maxCompressionRatio: 100,
+    minHeaderScore: 3,
+    calculationToleranceRupees: '1.00',
+    rateOutlierPercent: 25,
+    afterApprove: 'SUBMIT',
+    requireDifferentApprover: false,
+    workerStaleLockSeconds: 120,
+    twoDigitYearPivot: 69,
+    headerBlockLabels: {
+      vendor: ['party', 'party name', 'vendor', 'vendor name', 'supplier', 'seller', 'firm', 'aadti', 'kisan'],
+      date: ['date', 'bill date', 'purchase date', 'dated', 'tarikh', 'dinank'],
+      billNumber: ['bill no', 'bill number', 'invoice no', 'inv no', 'voucher no', 'vch no', 'challan no'],
+    },
+  },
 };
+
+const UNIT_TO_KG_FACTOR = {
+  KG: 1,
+  QUINTAL: 100,
+  TON: 1000,
+  BAG: null,
+};
+
+const PURCHASE_CHARGE_TYPES = ['LOADING', 'TRANSPORTATION', 'LABOUR', 'COMMISSION', 'OTHER'];
+
+const PURCHASE_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'];
+
+const PURCHASE_RETURN_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'];
 
 module.exports = {
   SYSTEM_ROLES,
@@ -157,4 +251,8 @@ module.exports = {
   SEED_VENDOR_TYPES,
   SEED_PRODUCT_CATEGORIES,
   DEFAULT_SETTINGS,
+  UNIT_TO_KG_FACTOR,
+  PURCHASE_CHARGE_TYPES,
+  PURCHASE_STATUSES,
+  PURCHASE_RETURN_STATUSES,
 };

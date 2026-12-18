@@ -9,12 +9,16 @@ async function clearUsersOnly() {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" DISABLE TRIGGER trg_journal_lines_no_truncate;');
     await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" DISABLE TRIGGER trg_journal_entries_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" DISABLE TRIGGER trg_approval_actions_no_truncate;');
+    await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" DISABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
     try {
       await tx.$executeRawUnsafe(`
-        TRUNCATE TABLE "journal_lines", "journal_entries", "activity_log", "refresh_tokens", "password_reset_tokens", "users", "user_code_counters"
+        TRUNCATE TABLE "purchase_import_row_edits", "purchase_import_rows", "purchase_import_groups", "purchase_import_files", "purchase_import_batches", "import_mapping_templates", "vendor_aliases", "product_aliases", "approval_actions", "approval_steps", "approval_requests", "purchase_return_lines", "purchase_returns", "purchase_charges", "purchase_lines", "purchases", "journal_lines", "journal_entries", "activity_log", "refresh_tokens", "password_reset_tokens", "users", "user_code_counters"
         RESTART IDENTITY CASCADE;
       `);
     } finally {
+      await tx.$executeRawUnsafe('ALTER TABLE "purchase_import_row_edits" ENABLE TRIGGER trg_purchase_import_row_edits_no_truncate;');
+      await tx.$executeRawUnsafe('ALTER TABLE "approval_actions" ENABLE TRIGGER trg_approval_actions_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" ENABLE TRIGGER trg_journal_entries_no_truncate;');
     }

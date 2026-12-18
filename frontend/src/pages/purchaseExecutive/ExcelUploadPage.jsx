@@ -1,209 +1,263 @@
-import { useState, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuUpload, LuFileSpreadsheet, LuSparkles, LuCircleAlert, LuArrowRight } from 'react-icons/lu';
-import { processExcelUploadThunk } from '@/store/slices/purchasesSlice';
-import { SAMPLE_EXCEL_FORMATS } from '@/dummyData/excelImports';
-import { addActivityLog, pushToast } from '@/store/actions';
-import { formatBytes } from '@/utils/formatters';
+import { LuFileSpreadsheet, LuArrowRight, LuDownload, LuRefreshCw, LuCircleCheck, LuCircleAlert } from 'react-icons/lu';
+import { vendorsSelectors, fetchPartiesThunk } from '@/store/slices/mastersSlice';
+import {
+  fetchImportLimitsThunk,
+  fetchImportTemplatesThunk,
+  downloadSampleImportTemplateThunk,
+  uploadPurchaseImportBatchThunk,
+  fetchImportBatchByIdThunk,
+} from '@/store/thunks/purchaseImportThunks';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
-import Stepper from '@/components/shared/Stepper';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
+import Input from '@/components/ui/Input';
+import Badge from '@/components/ui/Badge';
+import FileUploader from '@/components/shared/FileUploader';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 export default function ExcelUploadPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const currentUser = useSelector((state) => state.auth.currentUser);
-  const inputRef = useRef(null);
 
-  const [dragOver, setDragOver] = useState(false);
-  const [selectedFormat, setSelectedFormat] = useState(SAMPLE_EXCEL_FORMATS[0].id);
-  const [queue, setQueue] = useState([]);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [processing, setProcessing] = useState(false);
+  const limits = useSelector((state) => state.purchaseImports.limits);
+  const templates = useSelector((state) => state.purchaseImports.templates);
+  const selectedBatch = useSelector((state) => state.purchaseImports.selectedBatch);
+  const uploading = useSelector((state) => state.purchaseImports.uploading);
+  const vendors = useSelector(vendorsSelectors.selectAll);
 
-  const processFiles = async (fileItems) => {
-    setProcessing(true);
-    let lastId = null;
+  const [files, setFiles] = useState([]);
+  const [vendorId, setVendorId] = useState('');
+  const [templateId, setTemplateId] = useState('');
+  const [note, setNote] = useState('');
+  const [activeBatchId, setActiveBatchId] = useState(null);
+  const [duplicatePrompt, setDuplicatePrompt] = useState(null);
+  const pollRef = useRef(null);
+
+  useEffect(() => {
+    dispatch(fetchImportLimitsThunk());
+    dispatch(fetchImportTemplatesThunk());
+    dispatch(fetchPartiesThunk({ type: 'VENDOR', isActive: 'true', pageSize: 100 }));
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (!activeBatchId) return undefined;
+    const poll = () => dispatch(fetchImportBatchByIdThunk(activeBatchId));
+    poll();
+    pollRef.current = setInterval(() => {
+      const currentFiles = selectedBatch?.id === activeBatchId ? selectedBatch.files || [] : [];
+      const stillProcessing =
+        !currentFiles.length ||
+        currentFiles.some((f) => ['UPLOADED', 'QUEUED', 'PROCESSING'].includes(f.rawStatus));
+      if (stillProcessing) {
+        poll();
+      } else {
+        clearInterval(pollRef.current);
+      }
+    }, 2000);
+    return () => clearInterval(pollRef.current);
+  }, [dispatch, activeBatchId, selectedBatch?.id, selectedBatch?.files]);
+
+  const handleUpload = async (confirmDuplicateFile = false) => {
+    const rawFiles = files.map((f) => f.rawFile).filter(Boolean);
+    if (!rawFiles.length) {
+      dispatch(pushToast({ type: 'error', message: 'Please attach at least one Excel/CSV file.' }));
+      return;
+    }
+
     try {
-      for (const item of fileItems) {
-        setQueue((prev) => prev.map((q) => (q.key === item.key ? { ...q, progress: 55, status: 'Extracting...' } : q)));
-        const res = await dispatch(
-          processExcelUploadThunk({
-            fileName: item.name,
-            fileSize: item.size,
-            formatId: item.formatId || selectedFormat,
-            uploadedBy: currentUser?.id,
-          })
-        ).unwrap();
-        lastId = res.id;
-        setQueue((prev) => prev.map((q) => (q.key === item.key ? { ...q, progress: 100, status: 'Extracted', importId: res.id } : q)));
-        dispatch(
-          addActivityLog({
-            userId: currentUser?.id,
-            userName: currentUser?.name,
-            roleCode: currentUser?.roleCode,
-            module: 'Excel Import',
-            action: 'Uploaded',
-            details: `Uploaded ${item.name} (${res.rows.length} rows extracted)`,
-          })
-        );
+      const batch = await dispatch(
+        uploadPurchaseImportBatchThunk({
+          files: rawFiles,
+          vendorId: vendorId || undefined,
+          templateId: templateId || undefined,
+          note: note.trim() || undefined,
+          confirmDuplicateFile,
+        })
+      ).unwrap();
+      setActiveBatchId(batch.id);
+      setFiles([]);
+    } catch (err) {
+      if (err?.code === 'DUPLICATE_FILE' || err?.status === 409) {
+        setDuplicatePrompt(err.message || 'This exact file was already uploaded earlier. Upload again?');
+        return;
       }
-      dispatch(pushToast({ type: 'success', message: `${fileItems.length} Excel file(s) extracted. Proceeding to column mapping.` }));
-      if (fileItems.length === 1 && lastId) {
-        navigate(`/purchase-imports/${lastId}/mapping`);
-      }
-    } finally {
-      setProcessing(false);
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Upload failed.' }));
     }
   };
 
-  const handleFileInput = (fileList) => {
-    setErrorMsg('');
-    const files = Array.from(fileList || []);
-    if (!files.length) return;
-    const valid = [];
-    for (const f of files) {
-      const ext = f.name.split('.').pop()?.toLowerCase();
-      if (ext !== 'xlsx' && ext !== 'xls') {
-        setErrorMsg(`Rejected "${f.name}": only .xlsx and .xls Excel files are accepted.`);
-        continue;
-      }
-      valid.push({ key: `${f.name}-${Date.now()}-${Math.random()}`, name: f.name, size: f.size, progress: 20, status: 'Queued' });
-    }
-    if (valid.length) {
-      setQueue((prev) => [...prev, ...valid]);
-      processFiles(valid);
-    }
-  };
-
-  const handleTrySample = () => {
-    setErrorMsg('');
-    const fmt = SAMPLE_EXCEL_FORMATS.find((f) => f.id === selectedFormat) || SAMPLE_EXCEL_FORMATS[0];
-    const sampleItem = {
-      key: `sample-${Date.now()}`,
-      name: `${fmt.id}_mandi_sheet.xlsx`,
-      size: 44800,
-      formatId: fmt.id,
-      progress: 25,
-      status: 'Queued',
-    };
-    setQueue([sampleItem]);
-    processFiles([sampleItem]);
-  };
+  const maxFileMb = limits?.maxFileMb || 10;
+  const acceptedExts = limits?.xlsSupported ? ['xlsx', 'xls', 'csv'] : ['xlsx', 'csv'];
 
   return (
     <div>
       <PageHeader
-        title="Excel Purchase Automation"
-        subtitle="Upload single or bulk market vendor Excel sheets (.xlsx / .xls) to extract purchase entries automatically."
+        title="Upload Vendor Purchase Excel / CSV"
+        subtitle="Upload one or multiple spreadsheets — the background worker auto-detects headers, matches parties & varieties, and validates totals"
         actions={
-          <Button variant="outline" size="sm" onClick={() => navigate('/purchase-imports')}>
-            Upload History
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuDownload}
+              onClick={() => dispatch(downloadSampleImportTemplateThunk())}
+            >
+              Download Sample Template
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate('/purchase-imports')}>
+              Upload History
+            </Button>
+          </div>
         }
       />
 
-      <Stepper steps={['Upload', 'Preview', 'Map Columns', 'Validate', 'Review', 'Result']} currentStep={0} />
-
-      <div className="mb-4 rounded-lg border border-info/30 bg-info-soft px-4 py-2.5 text-xs text-info flex items-center gap-2">
-        <LuSparkles className="h-4 w-4 shrink-0" />
-        <span>
-          <strong>Demo Data Mode:</strong> Client-side demo simulates Excel extraction by loading realistic mandi vendor sheet formats with intentional validation errors and duplicates for demonstration.
-        </span>
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card title="Upload Vendor Excel Files (.xlsx, .xls)" className="lg:col-span-2">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              handleFileInput(e.dataTransfer.files);
-            }}
-            className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
-              dragOver ? 'border-accent bg-accent/5' : 'border-border bg-surface-alt/30'
-            }`}
-          >
-            <LuFileSpreadsheet className="h-10 w-10 text-accent mx-auto mb-2" />
-            <p className="text-sm font-bold text-main">Drag &amp; drop one or multiple Excel sheets here</p>
-            <p className="text-xs text-muted mt-1">Supports .xlsx and .xls formats • Single or bulk upload</p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <Button icon={LuUpload} loading={processing} onClick={() => inputRef.current?.click()}>
-                Browse Excel Files
+        <Card title="1. Upload File(s) & Optional Hints" className="lg:col-span-2">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label="Vendor Hint (optional — leave blank for multi-vendor sheets)"
+                placeholder="Auto-detect from Excel columns / header"
+                value={vendorId}
+                onChange={(e) => setVendorId(e.target.value)}
+                options={vendors.map((v) => ({ value: v.id, label: `${v.name} (${v.code})` }))}
+              />
+              <Select
+                label="Saved Mapping Template (optional)"
+                placeholder="Auto-detect column headers"
+                value={templateId}
+                onChange={(e) => setTemplateId(e.target.value)}
+                options={templates.map((t) => ({ value: t.id, label: t.name }))}
+              />
+            </div>
+
+            <Input
+              label="Batch Note (optional)"
+              placeholder="e.g. Kharif mandi lots received from Gondia arhatiyas"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+
+            <FileUploader
+              label={`Select Spreadsheets (${acceptedExts.map((e) => '.' + e).join(', ')})`}
+              accept={acceptedExts.map((e) => '.' + e).join(',')}
+              allowedExtensions={acceptedExts}
+              multiple
+              maxSizeMb={maxFileMb}
+              uploadToServer={false}
+              files={files}
+              onChange={setFiles}
+              helperText={`Up to ${limits?.maxFilesPerUpload || 10} files per batch, max ${maxFileMb} MB each, ${limits?.maxRowsPerFile || 10000} rows/file`}
+            />
+
+            <div className="flex justify-end">
+              <Button
+                icon={LuFileSpreadsheet}
+                loading={uploading}
+                disabled={!files.length}
+                onClick={() => handleUpload(false)}
+              >
+                Upload &amp; Process in Background
               </Button>
             </div>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".xlsx,.xls"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                handleFileInput(e.target.files);
-                e.target.value = '';
-              }}
-            />
           </div>
-
-          {errorMsg && (
-            <div className="mt-3 flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger">
-              <LuCircleAlert className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {queue.length > 0 && (
-            <div className="mt-4 space-y-2">
-              <p className="text-xs font-bold text-main">Upload Progress</p>
-              {queue.map((q) => (
-                <div key={q.key} className="rounded-lg border border-border bg-surface-alt/40 p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="font-medium text-main truncate">
-                      {q.name} ({formatBytes(q.size)})
-                    </span>
-                    <span className="text-muted">{q.status}</span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-border overflow-hidden">
-                    <div className="h-full bg-success transition-all duration-300" style={{ width: `${q.progress}%` }} />
-                  </div>
-                  {q.importId && (
-                    <div className="mt-2 flex justify-end">
-                      <Button size="xs" variant="outline" onClick={() => navigate(`/purchase-imports/${q.importId}/mapping`)}>
-                        Open Mapping <LuArrowRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
         </Card>
 
-        <Card title="Try with Sample Mandi File" subtitle="Quick-test automated column mapping & validation">
-          <div className="space-y-3">
-            <Select
-              label="Sample Vendor Format"
-              value={selectedFormat}
-              onChange={(e) => setSelectedFormat(e.target.value)}
-              options={SAMPLE_EXCEL_FORMATS.map((f) => ({ value: f.id, label: f.name }))}
-            />
-            <p className="text-xs text-muted">
-              Includes realistic mandi columns (Party Name, Qty, Rate/Qtl, Bhada, Hammali), an intentional calculation/quantity error, and a duplicate record.
-            </p>
-            <Button className="w-full" variant="secondary" icon={LuSparkles} loading={processing} onClick={handleTrySample}>
-              Try with Sample File
-            </Button>
+        <Card title="Server Import Rules & Limits">
+          <div className="space-y-2.5 text-xs">
+            <div className="rounded-lg border border-border bg-surface-alt p-2.5">
+              <p className="font-bold text-main">Supported Formats</p>
+              <p className="text-muted mt-0.5">{(limits?.supportedFormats || ['XLSX', 'XLS', 'CSV']).join(', ')}</p>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-alt p-2.5">
+              <p className="font-bold text-main">Guardrails</p>
+              <ul className="text-muted mt-1 space-y-0.5">
+                <li>Max file size: {maxFileMb} MB</li>
+                <li>Max rows per file: {limits?.maxRowsPerFile || 10000}</li>
+                <li>Tolerance threshold: ₹{limits?.calculationToleranceRupees ?? 1}</li>
+                <li>After approval: {limits?.afterApprove || 'SUBMIT'}</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-alt p-2.5">
+              <p className="font-bold text-main flex items-center gap-1">
+                <LuCircleAlert className="h-3.5 w-3.5 text-warning" /> Safety Guarantee
+              </p>
+              <p className="text-muted mt-0.5">
+                Rows stay staged in review until explicitly approved. Original files are archived permanently.
+              </p>
+            </div>
           </div>
         </Card>
       </div>
+
+      {activeBatchId && selectedBatch?.id === activeBatchId && (
+        <Card
+          title={`Uploaded Batch — ${selectedBatch.batchNumber}`}
+          subtitle={`Status: ${selectedBatch.status} • ${(selectedBatch.files || []).length} file(s)`}
+          className="mt-4"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchImportBatchByIdThunk(activeBatchId))}
+            >
+              Refresh Status
+            </Button>
+          }
+        >
+          <div className="space-y-2">
+            {(selectedBatch.files || []).map((f) => {
+              const needsMap = f.rawStatus === 'NEEDS_MAPPING';
+              const ready = ['READY_FOR_REVIEW', 'PARTIALLY_APPROVED', 'COMPLETED'].includes(f.rawStatus);
+              return (
+                <div
+                  key={f.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 text-xs bg-surface-alt/40"
+                >
+                  <div>
+                    <p className="font-bold text-main">{f.fileName}</p>
+                    <p className="text-muted">
+                      Progress: {f.progressPercent ?? 0}% • Total: {f.totalRows || 0} • Valid: {f.validRows || 0} • Warnings: {f.warningRows || 0} • Errors: {f.errorRows || 0}
+                    </p>
+                    {f.failureMessage && <p className="text-danger mt-0.5">{f.failureMessage}</p>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge status={f.status} />
+                    {needsMap && (
+                      <Button size="xs" icon={LuArrowRight} onClick={() => navigate(`/purchase-imports/${f.id}/mapping`)}>
+                        Map Columns
+                      </Button>
+                    )}
+                    {ready && (
+                      <Button size="xs" icon={LuCircleCheck} onClick={() => navigate(`/purchase-imports/${f.id}/review`)}>
+                        Review &amp; Approve
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(duplicatePrompt)}
+        onClose={() => setDuplicatePrompt(null)}
+        onConfirm={() => {
+          setDuplicatePrompt(null);
+          handleUpload(true);
+        }}
+        title="Duplicate File Detected"
+        message={duplicatePrompt}
+        confirmLabel="Upload Anyway"
+        confirmVariant="warning"
+      />
     </div>
   );
 }

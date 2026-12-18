@@ -58,6 +58,10 @@ const envSchema = z
     IMPORT_MAX_UPLOAD_MB: z.coerce.number().positive(),
     IMPORT_MAX_ROWS: z.coerce.number().int().positive(),
     SEED_SAMPLE_MASTERS: booleanEnv,
+
+    WORKER_INLINE: z.enum(['true', 'false']).optional(),
+    WORKER_POLL_MS: z.coerce.number().int().positive().optional(),
+    LIBREOFFICE_PATH: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     const accessSecret = data.JWT_ACCESS_SECRET || data.JWT_SECRET;
@@ -145,6 +149,9 @@ const config = {
   MAX_UPLOAD_BYTES: Math.floor(raw.MAX_UPLOAD_MB * 1024 * 1024),
   IMPORT_MAX_UPLOAD_BYTES: Math.floor(raw.IMPORT_MAX_UPLOAD_MB * 1024 * 1024),
   ALLOWED_ORIGINS: raw.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  WORKER_INLINE: raw.WORKER_INLINE ? raw.WORKER_INLINE === 'true' : raw.NODE_ENV === 'development',
+  WORKER_POLL_MS: raw.WORKER_POLL_MS || 1500,
+  LIBREOFFICE_PATH: raw.LIBREOFFICE_PATH ? raw.LIBREOFFICE_PATH.trim() : null,
 };
 
 module.exports = config;

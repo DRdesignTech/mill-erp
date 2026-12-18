@@ -1,0 +1,1637 @@
+const ExcelJS = require('exceljs');
+const { prisma, nextVoucherNumber } = require('../../lib/prisma');
+const env = require('../../configs/env');
+const { AppError } = require('../../utils/errors');
+const { IMPORT_FIELD_KEYS } = require('../../utils/importSynonyms');
+const { formatMoney } = require('../../utils/money');
+const { formatCalendarDate, parseCalendarDate } = require('../../utils/dates');
+const { parsePagination } = require('../../utils/pagination');
+const { sha256Hex } = require('../../utils/crypto');
+const { sanitizeOriginalName } = require('../../utils/filenames');
+const { getStorageDriver } = require('../../lib/storage/storageFactory');
+const fileService = require('../file.service');
+const { logActivity } = require('../activity.service');
+const { emitDomainEvent, DOMAIN_EVENT_TYPES } = require('../domainEvent.service');
+const { enqueueJob, triggerInlineWorker } = require('../jobs/jobQueueService');
+const { createPurchaseInTx, submitPurchaseInTx } = require('../purchases/purchaseService');
+const { inspectUploadedSpreadsheet, isXlsSupported, convertXlsBufferToXlsx } = require('./spreadsheetSafety');
+const { readXlsxWorkbookStreaming, readCsvSpreadsheet } = require('./spreadsheetReader');
+const { detectHeaderAndMapping } = require('./headerMapper');
+const { sanitizeFormulaCellText } = require('./valueNormalizer');
+const { loadMatcherContext, normalizeEntityName } = require('./importMatcher');
+const {
+  getImportSettings,
+  loadHistoricalProductRates,
+  validateStagedRowData,
+  evaluateGroup,
+} = require('./importValidator');
+const { IMPORT_JOB_TYPE, syncBatchStatus } = require('./purchaseImportWorker');
+
+const APPROVE_TX_OPTS = { maxWait: 10000, timeout: 30000 };
+
+/**
+ * Escapes leading spreadsheet formula characters on exported CSV/Excel cells.
+ */
+function sanitizeExportCell(val) {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function serializeGroup(group) {
+  return {
+    id: group.id,
+    fileId: group.fileId,
+    sheetName: group.sheetName,
+    groupKey: group.groupKey,
+    vendorId: group.vendorId,
+    vendor: group.vendor || null,
+    vendorNameRaw: group.vendorNameRaw,
+    purchaseDate: group.purchaseDate ? formatCalendarDate(group.purchaseDate) : null,
+    billNumber: group.billNumber,
+    billDate: group.billDate ? formatCalendarDate(group.billDate) : null,
+    status: group.status,
+    purchaseId: group.purchaseId,
+    purchase: group.purchase || null,
+    subtotal: formatMoney(group.subtotal),
+    chargesAdd: formatMoney(group.chargesAdd),
+    chargesDeduct: formatMoney(group.chargesDeduct),
+    taxTotal: formatMoney(group.taxTotal),
+    roundOff: formatMoney(group.roundOff),
+    netPayable: formatMoney(group.netPayable),
+    sheetNetAmount: group.sheetNetAmount !== null && group.sheetNetAmount !== undefined ? formatMoney(group.sheetNetAmount) : null,
+    charges: group.charges || [],
+    issues: group.issues || [],
+    errorCount: group.errorCount,
+    warningCount: group.warningCount,
+    useCalculatedTotals: group.useCalculatedTotals,
+    version: group.version,
+    approvedBy: group.approvedBy || null,
+    approvedAt: group.approvedAt,
+    rejectedBy: group.rejectedBy || null,
+    rejectedAt: group.rejectedAt,
+    rejectReason: group.rejectReason,
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+    ...(group.file ? { file: group.file } : {}),
+    ...(group.rows ? { rows: group.rows } : {}),
+  };
+}
+
+async function getLimits() {
+  const settings = await getImportSettings(prisma);
+  const xlsSupported = isXlsSupported();
+  return {
+    maxFileMb: settings.import.maxFileMb,
+    maxFilesPerUpload: settings.import.maxFilesPerUpload,
+    maxSheetsPerFile: settings.import.maxSheetsPerFile,
+    maxRowsPerFile: settings.import.maxRowsPerFile,
+    maxColumnsPerSheet: settings.import.maxColumnsPerSheet,
+    maxUncompressedMb: settings.import.maxUncompressedMb,
+    maxCompressionRatio: settings.import.maxCompressionRatio,
+    calculationToleranceRupees: settings.import.calculationToleranceRupees,
+    afterApprove: settings.import.afterApprove,
+    requireDifferentApprover: Boolean(settings.import.requireDifferentApprover),
+    xlsSupported,
+    supportedFormats: xlsSupported ? ['XLSX', 'XLS', 'CSV'] : ['XLSX', 'CSV'],
+  };
+}
+
+async function generateSampleTemplateXlsx() {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Mill ERP';
+  const ws = wb.addWorksheet('Purchases');
+
+  const headers = [
+    'Bill Date',
+    'Party Name',
+    'Bill No',
+    'Item Name',
+    'Quantity',
+    'Unit',
+    'Rate',
+    'Amount',
+    'Loading',
+    'Transportation',
+    'Labour',
+    'Commission',
+    'Net Amount',
+    'Remarks',
+  ];
+  ws.addRow(headers);
+  const headerRow = ws.getRow(1);
+  headerRow.font = { bold: true };
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  ws.addRow([
+    '15/12/2026',
+    'Shree Ganesh Agro Industries',
+    'SG-101',
+    'HMT Paddy',
+    25,
+    'QUINTAL',
+    2450,
+    61250,
+    500,
+    1200,
+    0,
+    0,
+    62950,
+    'Sample mandi purchase',
+  ]);
+  ws.addRow([
+    '15/12/2026',
+    'Narmada Arhatiya Kendra',
+    'NA-204',
+    '1121 Basmati Paddy',
+    40,
+    'QUINTAL',
+    3850,
+    154000,
+    800,
+    2000,
+    400,
+    0,
+    157200,
+    'Sample Lot 2',
+  ]);
+
+  const guide = wb.addWorksheet('Instructions');
+  guide.addRow(['Field', 'Required', 'Accepted Values / Format']);
+  guide.getRow(1).font = { bold: true };
+  guide.addRow(['Bill Date', 'Yes', 'DD/MM/YYYY, DD-MMM-YYYY, or YYYY-MM-DD (or select date at upload)']);
+  guide.addRow(['Party Name', 'Yes (unless chosen at upload)', 'Exact vendor name or saved alias']);
+  guide.addRow(['Item Name', 'Yes', 'Exact product/variety name or saved alias']);
+  guide.addRow(['Quantity', 'Yes (or Weight)', 'Positive number']);
+  guide.addRow(['Unit', 'Yes (or product default)', 'KG, QUINTAL, TON, or BAG']);
+  guide.addRow(['Rate', 'Yes (or Amount)', 'Positive number per line unit']);
+
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  return {
+    buffer: buf,
+    filename: 'mill_erp_purchase_import_template.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+}
+
+async function uploadBatch({
+  files = [],
+  vendorId = null,
+  templateId = null,
+  note = null,
+  confirmDuplicateFile = false,
+  actorUserId,
+  ip = null,
+  requestId = null,
+}) {
+  const settings = await getImportSettings(prisma);
+  const maxFiles = settings.import.maxFilesPerUpload || 20;
+
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new AppError('VALIDATION_ERROR', 'At least one spreadsheet file is required', [
+      { field: 'files', message: 'Attach 1 to 20 files' },
+    ]);
+  }
+  if (files.length > maxFiles) {
+    throw new AppError('VALIDATION_ERROR', `Maximum ${maxFiles} files allowed per upload`, [
+      { field: 'files', message: `Too many files (max ${maxFiles})` },
+    ]);
+  }
+
+  if (vendorId) {
+    const vendor = await prisma.party.findFirst({ where: { id: vendorId, type: 'VENDOR', isActive: true } });
+    if (!vendor) {
+      throw new AppError('VALIDATION_ERROR', 'Selected vendor is inactive or not found', [
+        { field: 'vendorId', message: 'Invalid active vendor' },
+      ]);
+    }
+  }
+  if (templateId) {
+    const tpl = await prisma.importMappingTemplate.findFirst({ where: { id: templateId, isActive: true } });
+    if (!tpl) {
+      throw new AppError('VALIDATION_ERROR', 'Selected mapping template is inactive or not found', [
+        { field: 'templateId', message: 'Invalid active template' },
+      ]);
+    }
+  }
+
+  // 1. Inspect every file BEFORE writing any files or DB records
+  const inspectedFiles = [];
+  for (const file of files) {
+    const rawMeta = inspectUploadedSpreadsheet(file.buffer, file.originalname, settings.import);
+    const meta = {
+      ...rawMeta,
+      sha256: rawMeta.sha256 || sha256Hex(file.buffer),
+      sizeBytes: rawMeta.sizeBytes || file.buffer.length,
+      originalName: rawMeta.originalName || sanitizeOriginalName(file.originalname),
+    };
+    inspectedFiles.push({ file, meta });
+  }
+
+  // 2. Duplicate file checksum check
+  if (!confirmDuplicateFile) {
+    const hashes = inspectedFiles.map((item) => item.meta.sha256);
+    const existing = await prisma.purchaseImportFile.findMany({
+      where: {
+        sha256: { in: hashes },
+        status: { not: 'CANCELLED' },
+      },
+      select: { id: true, originalName: true, sha256: true, status: true, batch: { select: { batchNumber: true } } },
+    });
+    if (existing.length > 0) {
+      throw new AppError(
+        'DUPLICATE_FILE',
+        `File "${existing[0].originalName}" has already been uploaded (batch ${existing[0].batch?.batchNumber || ''}). Confirm with confirmDuplicateFile=true to re-upload.`,
+        [{ field: 'files', message: 'Duplicate file checksum detected' }],
+        null,
+        { existingFiles: existing }
+      );
+    }
+  }
+
+  // 3. Persist original untouched files via M0 fileService before opening DB transaction
+  const storedAttachments = [];
+  try {
+    for (const item of inspectedFiles) {
+      const att = await fileService.uploadFile({
+        file: { buffer: item.file.buffer, originalname: item.file.originalname },
+        ownerType: 'PURCHASE_IMPORT_FILE',
+        ownerId: requestId || 'import_batch',
+        kind: 'spreadsheet',
+        actorUserId,
+        ip,
+        requestId,
+      });
+      storedAttachments.push({ ...item, attachment: att });
+    }
+  } catch (err) {
+    // Cleanup any partial files uploaded before error
+    const driver = getStorageDriver();
+    for (const s of storedAttachments) {
+      await driver.remove(s.attachment.storedKey).catch(() => {});
+    }
+    throw err;
+  }
+
+  // 4. Create batch, file records, background jobs & domain event in 1 transaction
+  const batchResult = await prisma.$transaction(async (tx) => {
+    const batchNumber = await nextVoucherNumber(
+      tx,
+      'IMP',
+      new Date(),
+      settings.operations.financialYearStartMonth || 4
+    );
+
+    const batch = await tx.purchaseImportBatch.create({
+      data: {
+        batchNumber,
+        uploadedById: actorUserId,
+        fileCount: storedAttachments.length,
+        status: 'UPLOADED',
+        note: note ? String(note).trim() : null,
+      },
+    });
+
+    const createdFiles = [];
+    for (const entry of storedAttachments) {
+      const fileRec = await tx.purchaseImportFile.create({
+        data: {
+          batchId: batch.id,
+          originalName: entry.meta.originalName,
+          storageKey: entry.attachment.storedKey,
+          attachmentId: entry.attachment.id,
+          sizeBytes: entry.meta.sizeBytes,
+          sha256: entry.meta.sha256,
+          mimeDetected: entry.meta.mimeDetected,
+          format: entry.meta.format,
+          vendorId: vendorId || null,
+          templateId: templateId || null,
+          status: 'QUEUED',
+          uploadedById: actorUserId,
+        },
+      });
+      createdFiles.push(fileRec);
+
+      await enqueueJob(tx, {
+        type: IMPORT_JOB_TYPE,
+        payload: { fileId: fileRec.id },
+      });
+    }
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_UPLOADED',
+      entityType: 'purchase_import_batch',
+      entityId: batch.id,
+      after: {
+        batchNumber: batch.batchNumber,
+        fileCount: createdFiles.length,
+        files: createdFiles.map((f) => ({ id: f.id, originalName: f.originalName, format: f.format })),
+      },
+      ip,
+      requestId,
+    });
+
+    await emitDomainEvent(tx, {
+      type: DOMAIN_EVENT_TYPES.IMPORT_UPLOADED,
+      entityType: 'purchase_import_batch',
+      entityId: batch.id,
+      payload: {
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+        fileCount: createdFiles.length,
+        uploadedById: actorUserId,
+      },
+    });
+
+    return {
+      ...batch,
+      files: createdFiles,
+    };
+  });
+
+  if (env.WORKER_INLINE && env.NODE_ENV !== 'test') {
+    triggerInlineWorker();
+  }
+
+  return batchResult;
+}
+
+async function listBatches(query = {}, { actorUserId, canViewAll = true } = {}) {
+  const { page, pageSize, skip, take, q } = parsePagination(
+    query,
+    ['uploadedAt', 'batchNumber', 'status'],
+    '-uploadedAt'
+  );
+  const where = {};
+  if (!canViewAll) {
+    where.uploadedById = actorUserId;
+  }
+  if (query.status) where.status = query.status;
+  if (q) {
+    where.OR = [
+      { batchNumber: { contains: q, mode: 'insensitive' } },
+      { note: { contains: q, mode: 'insensitive' } },
+      { files: { some: { originalName: { contains: q, mode: 'insensitive' } } } },
+    ];
+  }
+
+  const [total, items] = await Promise.all([
+    prisma.purchaseImportBatch.count({ where }),
+    prisma.purchaseImportBatch.findMany({
+      where,
+      skip,
+      take,
+      orderBy: { uploadedAt: 'desc' },
+      include: {
+        uploadedBy: { select: { id: true, userCode: true, name: true } },
+        files: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            vendor: { select: { id: true, code: true, name: true } },
+            template: { select: { id: true, name: true } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    data: items,
+    meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+  };
+}
+
+async function getBatchById(id, { actorUserId, canViewAll = true } = {}) {
+  const batch = await prisma.purchaseImportBatch.findUnique({
+    where: { id },
+    include: {
+      uploadedBy: { select: { id: true, userCode: true, name: true } },
+      files: {
+        orderBy: { createdAt: 'asc' },
+        include: {
+          vendor: { select: { id: true, code: true, name: true } },
+          template: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+  if (!batch) {
+    throw new AppError('NOT_FOUND', 'Import batch not found');
+  }
+  if (!canViewAll && batch.uploadedById !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'You can only view import batches you uploaded');
+  }
+  return batch;
+}
+
+async function assertFileAccess(fileId, { actorUserId, canViewAll = true }) {
+  const file = await prisma.purchaseImportFile.findUnique({
+    where: { id: fileId },
+    include: {
+      batch: { select: { id: true, batchNumber: true, uploadedById: true, status: true } },
+      vendor: { select: { id: true, code: true, name: true } },
+      template: { select: { id: true, name: true, groupingMode: true } },
+      uploadedBy: { select: { id: true, userCode: true, name: true } },
+    },
+  });
+  if (!file) {
+    throw new AppError('NOT_FOUND', 'Import file not found');
+  }
+  if (!canViewAll && file.uploadedById !== actorUserId && file.batch?.uploadedById !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'You can only access import files you uploaded');
+  }
+  return file;
+}
+
+async function getFileById(id, callerCtx) {
+  return assertFileAccess(id, callerCtx);
+}
+
+async function getFilePreview(id, callerCtx) {
+  const file = await assertFileAccess(id, callerCtx);
+  const settings = await getImportSettings(prisma);
+  const driver = getStorageDriver();
+  let buf = await driver.readBuffer(file.storageKey, file.mimeDetected);
+  let fmt = file.format;
+  if (fmt === 'XLS') {
+    buf = await convertXlsBufferToXlsx(buf, settings.import);
+    fmt = 'XLSX';
+  }
+
+  const previewCap = 40;
+  const wbMeta = fmt === 'CSV'
+    ? await readCsvSpreadsheet(buf, { stopAfterRows: previewCap, maxColumnsPerSheet: settings.import.maxColumnsPerSheet })
+    : await readXlsxWorkbookStreaming(buf, { maxSheetsPerFile: settings.import.maxSheetsPerFile, stopAfterRows: previewCap, maxColumnsPerSheet: settings.import.maxColumnsPerSheet });
+
+  const [synonyms, templates] = await Promise.all([
+    prisma.importFieldSynonym.findMany(),
+    prisma.importMappingTemplate.findMany({ where: { isActive: true }, select: { id: true, name: true, vendorId: true, groupingMode: true, columnMap: true } }),
+  ]);
+
+  const sheets = (wbMeta.worksheets || []).map((sheet) => {
+    const det = detectHeaderAndMapping(sheet.rows, {
+      synonyms,
+      minHeaderScore: settings.import.minHeaderScore || 3,
+      headerBlockLabels: settings.import.headerBlockLabels,
+      fileVendorId: file.vendorId,
+    });
+    return {
+      sheetName: sheet.sheetName,
+      date1904: Boolean(wbMeta.date1904),
+      merges: sheet.merges || [],
+      previewRows: sheet.rows.slice(0, 35).map((r) => ({
+        rowNumber: r.rowNumber,
+        hidden: Boolean(r.isHidden),
+        cells: r.cells.map((c) => sanitizeFormulaCellText(c)),
+      })),
+      detection: det,
+    };
+  });
+
+  return {
+    file,
+    availableFields: IMPORT_FIELD_KEYS,
+    availableTemplates: templates,
+    sheets,
+  };
+}
+
+async function applyMapping(fileId, body, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  const file = await assertFileAccess(fileId, { actorUserId, canViewAll });
+  if (file.status === 'CANCELLED' || file.status === 'COMPLETED') {
+    throw new AppError('INVALID_STATE_TRANSITION', `Cannot apply mapping to file in status ${file.status}`);
+  }
+
+  let savedTemplateId = file.templateId || null;
+
+  await prisma.$transaction(async (tx) => {
+    if (body.saveAsTemplate) {
+      // Derive name -> colName map from the column mapping passed (or columnMapping directly if strings)
+      const colMapForTpl = {};
+      if (body.columnMapping) {
+        for (const [fieldKey, val] of Object.entries(body.columnMapping)) {
+          if (val !== null && val !== undefined && val !== '') {
+            colMapForTpl[fieldKey] = typeof val === 'string' ? val : String(val);
+          }
+        }
+      }
+      const tpl = await tx.importMappingTemplate.create({
+        data: {
+          name: body.templateName || `${file.originalName} Template`,
+          vendorId: body.defaultVendorId || file.vendorId || null,
+          headerRow: body.headerRow || 1,
+          columnMap: body.templateColumnMap || colMapForTpl,
+          dateFormat: body.dateFormat || 'DMY',
+          groupingMode: body.groupingMode || 'PER_ROW',
+          defaultUnit: body.defaultUnit || null,
+          rateUnitDefault: body.rateUnitDefault || null,
+          vendorSource: body.defaultVendorId || file.vendorId ? 'FILE_VENDOR' : 'COLUMN',
+          createdById: actorUserId,
+          updatedById: actorUserId,
+        },
+      });
+      savedTemplateId = tpl.id;
+    }
+
+    const explicitMapping = {
+      headerRowIndex: body.headerRow ? body.headerRow - 1 : 0,
+      headerEndRowIndex: body.headerEndRow ? body.headerEndRow - 1 : (body.headerRow ? body.headerRow - 1 : 0),
+      columnMapping: body.columnMapping || {},
+      groupingMode: body.groupingMode || 'PER_ROW',
+      defaultVendorId: body.defaultVendorId || null,
+      defaultDate: body.defaultDate || null,
+      sheets: body.sheets || null,
+    };
+
+    await tx.purchaseImportFile.update({
+      where: { id: fileId },
+      data: {
+        status: 'QUEUED',
+        templateId: savedTemplateId,
+        vendorId: body.defaultVendorId || file.vendorId,
+        failureCode: null,
+        failureMessage: null,
+        progressPercent: 0,
+        version: { increment: 1 },
+      },
+    });
+
+    await enqueueJob(tx, {
+      type: IMPORT_JOB_TYPE,
+      payload: {
+        fileId,
+        explicitMapping,
+        templateIdOverride: savedTemplateId,
+        groupingMode: body.groupingMode || null,
+      },
+    });
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_MAPPING_APPLIED',
+      entityType: 'purchase_import_file',
+      entityId: fileId,
+      after: {
+        headerRow: body.headerRow,
+        groupingMode: body.groupingMode,
+        savedTemplateId,
+      },
+      ip,
+      requestId,
+    });
+
+    await syncBatchStatus(tx, file.batchId);
+  });
+
+  if (env.WORKER_INLINE && env.NODE_ENV !== 'test') {
+    triggerInlineWorker();
+  }
+
+  return getFileById(fileId, { actorUserId, canViewAll });
+}
+
+async function reprocessFile(fileId, { groupingMode = null } = {}, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  const file = await assertFileAccess(fileId, { actorUserId, canViewAll });
+  if (file.status === 'CANCELLED' || file.status === 'COMPLETED') {
+    throw new AppError('INVALID_STATE_TRANSITION', `Cannot reprocess file in status ${file.status}`);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.purchaseImportFile.update({
+      where: { id: fileId },
+      data: {
+        status: 'QUEUED',
+        failureCode: null,
+        failureMessage: null,
+        progressPercent: 0,
+        version: { increment: 1 },
+      },
+    });
+    await enqueueJob(tx, {
+      type: IMPORT_JOB_TYPE,
+      payload: { fileId, groupingMode },
+    });
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_REPROCESS_QUEUED',
+      entityType: 'purchase_import_file',
+      entityId: fileId,
+      ip,
+      requestId,
+    });
+    await syncBatchStatus(tx, file.batchId);
+  });
+
+  if (env.WORKER_INLINE && env.NODE_ENV !== 'test') {
+    triggerInlineWorker();
+  }
+
+  return getFileById(fileId, { actorUserId, canViewAll });
+}
+
+async function cancelFile(fileId, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  const file = await assertFileAccess(fileId, { actorUserId, canViewAll });
+  if (file.status === 'COMPLETED' || file.status === 'CANCELLED') {
+    throw new AppError('INVALID_STATE_TRANSITION', `Cannot cancel file in status ${file.status}`);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.purchaseImportFile.update({
+      where: { id: fileId },
+      data: { status: 'CANCELLED', finishedAt: new Date(), version: { increment: 1 } },
+    });
+
+    await tx.$executeRaw`
+      UPDATE "background_jobs"
+      SET "status" = 'CANCELLED', "updated_at" = NOW()
+      WHERE "status" = 'QUEUED' AND "payload"->>'fileId' = ${fileId}
+    `;
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_FILE_CANCELLED',
+      entityType: 'purchase_import_file',
+      entityId: fileId,
+      before: { status: file.status },
+      after: { status: 'CANCELLED' },
+      ip,
+      requestId,
+    });
+
+    await syncBatchStatus(tx, file.batchId);
+    return updated;
+  });
+}
+
+async function listGroups(query = {}, { actorUserId, canViewAll = true } = {}) {
+  const { page, pageSize, skip, take, q } = parsePagination(
+    query,
+    ['createdAt', 'purchaseDate', 'netPayable', 'status'],
+    'createdAt'
+  );
+  const where = {};
+  if (!canViewAll) {
+    where.file = { uploadedById: actorUserId };
+  }
+  if (query.fileId) where.fileId = query.fileId;
+  if (query.status) where.status = query.status;
+  if (query.vendorId) where.vendorId = query.vendorId;
+  if (q) {
+    where.OR = [
+      { vendorNameRaw: { contains: q, mode: 'insensitive' } },
+      { billNumber: { contains: q, mode: 'insensitive' } },
+      { vendor: { name: { contains: q, mode: 'insensitive' } } },
+    ];
+  }
+
+  const [total, items] = await Promise.all([
+    prisma.purchaseImportGroup.count({ where }),
+    prisma.purchaseImportGroup.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: {
+        vendor: { select: { id: true, code: true, name: true, isActive: true } },
+        purchase: { select: { id: true, voucherNumber: true, status: true } },
+        rows: { orderBy: { rowNumber: 'asc' } },
+      },
+    }),
+  ]);
+
+  return {
+    data: items.map(serializeGroup),
+    meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+  };
+}
+
+async function getGroupById(id, { actorUserId, canViewAll = true } = {}) {
+  const group = await prisma.purchaseImportGroup.findUnique({
+    where: { id },
+    include: {
+      file: { select: { id: true, batchId: true, originalName: true, uploadedById: true, vendorId: true, templateId: true } },
+      vendor: { select: { id: true, code: true, name: true, isActive: true } },
+      purchase: { select: { id: true, voucherNumber: true, status: true } },
+      approvedBy: { select: { id: true, userCode: true, name: true } },
+      rejectedBy: { select: { id: true, userCode: true, name: true } },
+      rows: { orderBy: { rowNumber: 'asc' } },
+    },
+  });
+  if (!group) {
+    throw new AppError('NOT_FOUND', 'Staged purchase group not found');
+  }
+  if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'You can only view import groups you uploaded');
+  }
+  return serializeGroup(group);
+}
+
+/**
+ * Recomputes a file's summary counts and review/completed status from its current rows & groups.
+ */
+async function recomputeFileRollup(tx, fileId) {
+  const [file, groups, rows] = await Promise.all([
+    tx.purchaseImportFile.findUnique({ where: { id: fileId } }),
+    tx.purchaseImportGroup.findMany({ where: { fileId }, select: { id: true, status: true } }),
+    tx.purchaseImportRow.findMany({
+      where: { fileId, groupId: { not: null } },
+      select: { id: true, status: true, issues: true, groupId: true },
+    }),
+  ]);
+  if (!file) return null;
+
+  const groupStatusById = new Map(groups.map((g) => [g.id, g.status]));
+  let totalRows = 0;
+  let validRows = 0;
+  let warningRows = 0;
+  let errorRows = 0;
+  let duplicateRows = 0;
+  let importedRows = 0;
+
+  for (const r of rows) {
+    totalRows += 1;
+    const gs = groupStatusById.get(r.groupId);
+    if (gs === 'IMPORTED') importedRows += 1;
+    if (r.status === 'VALID') validRows += 1;
+    else if (r.status === 'WARNING') warningRows += 1;
+    else if (r.status === 'ERROR') errorRows += 1;
+
+    if ((r.issues || []).some((i) => i.code === 'DUPLICATE_IN_FILE' || i.code === 'DUPLICATE_EXISTING')) {
+      duplicateRows += 1;
+    }
+  }
+
+  let nextStatus = file.status;
+  if (!['CANCELLED', 'FAILED', 'QUEUED', 'PROCESSING', 'NEEDS_MAPPING'].includes(file.status)) {
+    const anyPendingReview = groups.some((g) => ['VALID', 'WARNING', 'ERROR', 'DRAFT_STAGED'].includes(g.status));
+    const anyImported = groups.some((g) => g.status === 'IMPORTED');
+    if (groups.length > 0 && !anyPendingReview) {
+      nextStatus = 'COMPLETED';
+    } else if (anyImported) {
+      nextStatus = 'PARTIALLY_APPROVED';
+    } else {
+      nextStatus = 'READY_FOR_REVIEW';
+    }
+  }
+
+  const updated = await tx.purchaseImportFile.update({
+    where: { id: fileId },
+    data: {
+      totalRows,
+      validRows,
+      warningRows,
+      errorRows,
+      duplicateRows,
+      importedRows,
+      status: nextStatus,
+      version: { increment: 1 },
+    },
+  });
+  await syncBatchStatus(tx, file.batchId);
+  return updated;
+}
+
+/**
+ * Revalidates one group cleanly inside tx after row edits or manual triggers.
+ */
+async function revalidateGroupInTx(tx, groupId) {
+  const group = await tx.purchaseImportGroup.findUnique({
+    where: { id: groupId },
+    include: {
+      file: { select: { id: true, vendorId: true, templateId: true } },
+      rows: { orderBy: { rowNumber: 'asc' } },
+    },
+  });
+  if (!group) throw new AppError('NOT_FOUND', 'Import group not found');
+  if (group.status === 'IMPORTED') return group;
+
+  const settings = await getImportSettings(tx);
+  const matcherCtx = await loadMatcherContext(tx);
+  const template = group.file.templateId
+    ? await tx.importMappingTemplate.findUnique({ where: { id: group.file.templateId } })
+    : null;
+  const rateMedianMap = await loadHistoricalProductRates(
+    tx,
+    matcherCtx.activeProducts.map((p) => p.id)
+  );
+  const fyDateCache = new Map();
+
+  const updatedRows = [];
+  for (const r of group.rows) {
+    const valRes = await validateStagedRowData(tx, r.mappedData || {}, {
+      matcherCtx,
+      settings,
+      fileVendorId: group.file.vendorId,
+      template,
+      fyDateCache,
+      rateMedianMap,
+    });
+    const updRow = await tx.purchaseImportRow.update({
+      where: { id: r.id },
+      data: {
+        mappedData: valRes.mapped,
+        status: valRes.rowStatus,
+        issues: valRes.issues,
+      },
+    });
+    updatedRows.push(updRow);
+  }
+
+  const preserveSkipOrReject = ['SKIPPED', 'REJECTED'].includes(group.status) ? group.status : null;
+  const evalRes = await evaluateGroup(tx, updatedRows, {
+    settings,
+    inFileSeenKeys: new Set(),
+    existingSkipStatus: preserveSkipOrReject,
+  });
+
+  await tx.purchaseImportGroup.update({
+    where: { id: groupId },
+    data: {
+      vendorId: evalRes.vendorId,
+      vendorNameRaw: evalRes.vendorNameRaw ? String(evalRes.vendorNameRaw).slice(0, 200) : null,
+      purchaseDate: evalRes.purchaseDate ? parseCalendarDate(evalRes.purchaseDate) : null,
+      billNumber: evalRes.billNumber ? String(evalRes.billNumber).slice(0, 80) : null,
+      billDate: evalRes.purchaseDate ? parseCalendarDate(evalRes.purchaseDate) : null,
+      status: evalRes.groupStatus,
+      subtotal: evalRes.subtotal,
+      chargesAdd: evalRes.chargesAdd,
+      chargesDeduct: evalRes.chargesDeduct,
+      taxTotal: evalRes.taxTotal,
+      roundOff: evalRes.roundOff,
+      netPayable: evalRes.netPayable,
+      sheetNetAmount: evalRes.sheetAmountTotal,
+      charges: evalRes.charges,
+      issues: evalRes.groupIssues,
+      errorCount: evalRes.groupIssues.filter((i) => i.severity === 'ERROR').length,
+      warningCount: evalRes.groupIssues.filter((i) => i.severity === 'WARNING').length,
+      version: { increment: 1 },
+    },
+  });
+
+  await recomputeFileRollup(tx, group.fileId);
+
+  return tx.purchaseImportGroup.findUnique({
+    where: { id: groupId },
+    include: {
+      vendor: { select: { id: true, code: true, name: true, isActive: true } },
+      purchase: { select: { id: true, voucherNumber: true, status: true } },
+      rows: { orderBy: { rowNumber: 'asc' } },
+    },
+  });
+}
+
+async function editRow(rowId, body, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.purchaseImportRow.findUnique({
+      where: { id: rowId },
+      include: {
+        group: true,
+        file: { select: { id: true, uploadedById: true } },
+      },
+    });
+    if (!row || !row.groupId) {
+      throw new AppError('NOT_FOUND', 'Staged row not found');
+    }
+    if (!canViewAll && row.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only edit import rows you uploaded');
+    }
+    if (row.group.status === 'IMPORTED') {
+      throw new AppError('INVALID_STATE_TRANSITION', 'Cannot edit rows of an already approved/imported purchase');
+    }
+    if (body.version !== undefined && body.version !== row.version) {
+      throw new AppError('CONFLICT', 'Row was modified concurrently. Refresh and try again.');
+    }
+
+    const oldMapped = { ...(row.mappedData || {}) };
+    const nextMapped = { ...oldMapped };
+
+    const FIELD_MAP = [
+      ['vendorId', 'vendorId'],
+      ['vendorName', 'vendorNameRaw'],
+      ['purchaseDate', 'purchaseDateRaw'],
+      ['billNumber', 'billNumber'],
+      ['productId', 'productId'],
+      ['productName', 'productNameRaw'],
+      ['unit', 'unitRaw'],
+      ['bagWeightKg', 'bagWeightKg'],
+      ['quantity', 'quantityRaw'],
+      ['rate', 'rateRaw'],
+      ['rateUnit', 'rateUnitRaw'],
+      ['amount', 'sheetAmountRaw'],
+      ['loading', 'loadingRaw'],
+      ['transportation', 'transportationRaw'],
+      ['labour', 'labourRaw'],
+      ['commission', 'commissionRaw'],
+      ['otherExpenses', 'otherExpensesRaw'],
+      ['netAmount', 'sheetNetAmountRaw'],
+      ['remarks', 'remarks'],
+    ];
+
+    const editLogs = [];
+    for (const [apiField, mappedKey] of FIELD_MAP) {
+      if (body[apiField] !== undefined) {
+        const oldVal = oldMapped[mappedKey] ?? null;
+        const newVal = body[apiField];
+        if (String(oldVal ?? '') !== String(newVal ?? '')) {
+          editLogs.push({
+            rowId: row.id,
+            fileId: row.fileId,
+            sheetName: row.sheetName,
+            rowNumber: row.rowNumber,
+            field: apiField,
+            oldValue: oldVal,
+            newValue: newVal,
+            editedById: actorUserId,
+          });
+        }
+        nextMapped[mappedKey] = newVal;
+        if (apiField === 'unit') {
+          nextMapped.unit = body.unit;
+        }
+        if (apiField === 'rateUnit') {
+          nextMapped.rateUnit = body.rateUnit;
+        }
+      }
+    }
+
+    if (editLogs.length === 0) {
+      return getGroupById(row.groupId, { actorUserId, canViewAll });
+    }
+
+    await tx.purchaseImportRowEdit.createMany({ data: editLogs });
+
+    await tx.purchaseImportRow.update({
+      where: { id: rowId },
+      data: {
+        mappedData: nextMapped,
+        editedById: actorUserId,
+        editedAt: new Date(),
+        version: { increment: 1 },
+      },
+    });
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_ROW_EDITED',
+      entityType: 'purchase_import_row',
+      entityId: rowId,
+      after: { fieldsEdited: editLogs.map((e) => e.field) },
+      ip,
+      requestId,
+    });
+
+    const refreshed = await revalidateGroupInTx(tx, row.groupId);
+    return serializeGroup(refreshed);
+  }, APPROVE_TX_OPTS);
+}
+
+async function matchRowEntity(rowId, { vendorId = null, productId = null, remember = false, actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  if (!vendorId && !productId) {
+    throw new AppError('VALIDATION_ERROR', 'Provide vendorId and/or productId to match');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.purchaseImportRow.findUnique({
+      where: { id: rowId },
+      include: { group: true, file: { select: { id: true, uploadedById: true } } },
+    });
+    if (!row || !row.groupId) {
+      throw new AppError('NOT_FOUND', 'Staged row not found');
+    }
+    if (!canViewAll && row.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only match import rows you uploaded');
+    }
+    if (row.group.status === 'IMPORTED') {
+      throw new AppError('INVALID_STATE_TRANSITION', 'Cannot modify an already imported group');
+    }
+
+    const oldMapped = { ...(row.mappedData || {}) };
+    const nextMapped = { ...oldMapped };
+    const editLogs = [];
+    const affectedGroupIds = new Set([row.groupId]);
+
+    if (vendorId) {
+      const v = await tx.party.findFirst({ where: { id: vendorId, type: 'VENDOR', isActive: true } });
+      if (!v) throw new AppError('VALIDATION_ERROR', 'Active vendor not found');
+      editLogs.push({
+        rowId: row.id,
+        fileId: row.fileId,
+        sheetName: row.sheetName,
+        rowNumber: row.rowNumber,
+        field: 'vendorId',
+        oldValue: oldMapped.vendorId || null,
+        newValue: vendorId,
+        editedById: actorUserId,
+      });
+      nextMapped.vendorId = vendorId;
+
+      if (remember && oldMapped.vendorNameRaw) {
+        const aliasText = String(oldMapped.vendorNameRaw).trim();
+        const existingAlias = await tx.vendorAlias.findFirst({
+          where: { alias: { equals: aliasText, mode: 'insensitive' } },
+        });
+        if (!existingAlias) {
+          await tx.vendorAlias.create({
+            data: { partyId: vendorId, alias: aliasText, createdById: actorUserId, createdFrom: 'REVIEW_LEARNED' },
+          });
+        }
+        // Immediately propagate to sibling unresolved rows in the same file matching this raw name
+        const targetNorm = normalizeEntityName(aliasText);
+        const siblingRows = await tx.purchaseImportRow.findMany({
+          where: { fileId: row.fileId, id: { not: row.id }, groupId: { not: null } },
+          include: { group: { select: { status: true } } },
+        });
+        for (const sib of siblingRows) {
+          if (sib.group?.status === 'IMPORTED') continue;
+          const sibRaw = normalizeEntityName(sib.mappedData?.vendorNameRaw);
+          if (sibRaw === targetNorm && !sib.mappedData?.vendorId) {
+            await tx.purchaseImportRow.update({
+              where: { id: sib.id },
+              data: { mappedData: { ...(sib.mappedData || {}), vendorId }, editedById: actorUserId, editedAt: new Date() },
+            });
+            affectedGroupIds.add(sib.groupId);
+          }
+        }
+      }
+    }
+
+    if (productId) {
+      const p = await tx.product.findFirst({ where: { id: productId, isActive: true } });
+      if (!p) throw new AppError('VALIDATION_ERROR', 'Active product not found');
+      editLogs.push({
+        rowId: row.id,
+        fileId: row.fileId,
+        sheetName: row.sheetName,
+        rowNumber: row.rowNumber,
+        field: 'productId',
+        oldValue: oldMapped.productId || null,
+        newValue: productId,
+        editedById: actorUserId,
+      });
+      nextMapped.productId = productId;
+
+      if (remember && oldMapped.productNameRaw) {
+        const aliasText = String(oldMapped.productNameRaw).trim();
+        const existingAlias = await tx.productAlias.findFirst({
+          where: { alias: { equals: aliasText, mode: 'insensitive' } },
+        });
+        if (!existingAlias) {
+          await tx.productAlias.create({
+            data: { productId, alias: aliasText, createdById: actorUserId, createdFrom: 'REVIEW_LEARNED' },
+          });
+        }
+        const targetNorm = normalizeEntityName(aliasText);
+        const siblingRows = await tx.purchaseImportRow.findMany({
+          where: { fileId: row.fileId, id: { not: row.id }, groupId: { not: null } },
+          include: { group: { select: { status: true } } },
+        });
+        for (const sib of siblingRows) {
+          if (sib.group?.status === 'IMPORTED') continue;
+          const sibRaw = normalizeEntityName(sib.mappedData?.productNameRaw);
+          if (sibRaw === targetNorm && !sib.mappedData?.productId) {
+            await tx.purchaseImportRow.update({
+              where: { id: sib.id },
+              data: { mappedData: { ...(sib.mappedData || {}), productId }, editedById: actorUserId, editedAt: new Date() },
+            });
+            affectedGroupIds.add(sib.groupId);
+          }
+        }
+      }
+    }
+
+    await tx.purchaseImportRowEdit.createMany({ data: editLogs });
+    await tx.purchaseImportRow.update({
+      where: { id: rowId },
+      data: {
+        mappedData: nextMapped,
+        editedById: actorUserId,
+        editedAt: new Date(),
+        version: { increment: 1 },
+      },
+    });
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_ENTITY_MATCHED',
+      entityType: 'purchase_import_row',
+      entityId: rowId,
+      after: { vendorId, productId, remember, affectedGroupsCount: affectedGroupIds.size },
+      ip,
+      requestId,
+    });
+
+    let primaryGroup = null;
+    for (const gid of affectedGroupIds) {
+      const updated = await revalidateGroupInTx(tx, gid);
+      if (gid === row.groupId) {
+        primaryGroup = updated;
+      }
+    }
+
+    return serializeGroup(primaryGroup);
+  }, APPROVE_TX_OPTS);
+}
+
+async function skipGroup(groupId, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  return prisma.$transaction(async (tx) => {
+    const group = await tx.purchaseImportGroup.findUnique({
+      where: { id: groupId },
+      include: { file: { select: { uploadedById: true } } },
+    });
+    if (!group) throw new AppError('NOT_FOUND', 'Staged group not found');
+    if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only skip groups you uploaded');
+    }
+    if (group.status === 'IMPORTED') {
+      throw new AppError('INVALID_STATE_TRANSITION', 'Cannot skip an already imported group');
+    }
+
+    await tx.purchaseImportGroup.update({
+      where: { id: groupId },
+      data: { status: 'SKIPPED', version: { increment: 1 } },
+    });
+    await recomputeFileRollup(tx, group.fileId);
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_GROUP_SKIPPED',
+      entityType: 'purchase_import_group',
+      entityId: groupId,
+      before: { status: group.status },
+      after: { status: 'SKIPPED' },
+      ip,
+      requestId,
+    });
+    return getGroupById(groupId, { actorUserId, canViewAll });
+  });
+}
+
+async function unskipGroup(groupId, { actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  return prisma.$transaction(async (tx) => {
+    const group = await tx.purchaseImportGroup.findUnique({
+      where: { id: groupId },
+      include: { file: { select: { uploadedById: true } } },
+    });
+    if (!group) throw new AppError('NOT_FOUND', 'Staged group not found');
+    if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only unskip groups you uploaded');
+    }
+    if (group.status !== 'SKIPPED' && group.status !== 'REJECTED') {
+      throw new AppError('INVALID_STATE_TRANSITION', `Group is in status ${group.status}, not SKIPPED or REJECTED`);
+    }
+
+    await tx.purchaseImportGroup.update({
+      where: { id: groupId },
+      data: { status: 'DRAFT_STAGED', rejectedById: null, rejectedAt: null, rejectReason: null },
+    });
+    const refreshed = await revalidateGroupInTx(tx, groupId);
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_GROUP_UNSKIPPED',
+      entityType: 'purchase_import_group',
+      entityId: groupId,
+      before: { status: group.status },
+      after: { status: refreshed.status },
+      ip,
+      requestId,
+    });
+    return serializeGroup(refreshed);
+  });
+}
+
+async function rejectGroup(groupId, { reason, actorUserId, canViewAll = true, ip = null, requestId = null }) {
+  return prisma.$transaction(async (tx) => {
+    const group = await tx.purchaseImportGroup.findUnique({
+      where: { id: groupId },
+      include: { file: { select: { uploadedById: true } } },
+    });
+    if (!group) throw new AppError('NOT_FOUND', 'Staged group not found');
+    if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only reject groups you uploaded');
+    }
+    if (group.status === 'IMPORTED') {
+      throw new AppError('INVALID_STATE_TRANSITION', 'Cannot reject an already imported group');
+    }
+
+    await tx.purchaseImportGroup.update({
+      where: { id: groupId },
+      data: {
+        status: 'REJECTED',
+        rejectedById: actorUserId,
+        rejectedAt: new Date(),
+        rejectReason: reason,
+        version: { increment: 1 },
+      },
+    });
+    await recomputeFileRollup(tx, group.fileId);
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_GROUP_REJECTED',
+      entityType: 'purchase_import_group',
+      entityId: groupId,
+      before: { status: group.status },
+      after: { status: 'REJECTED', reason },
+      ip,
+      requestId,
+    });
+    return getGroupById(groupId, { actorUserId, canViewAll });
+  });
+}
+
+async function revalidateGroup(groupId, { actorUserId, canViewAll = true }) {
+  return prisma.$transaction(async (tx) => {
+    const group = await tx.purchaseImportGroup.findUnique({
+      where: { id: groupId },
+      include: { file: { select: { uploadedById: true } } },
+    });
+    if (!group) throw new AppError('NOT_FOUND', 'Staged group not found');
+    if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'Forbidden');
+    }
+    const refreshed = await revalidateGroupInTx(tx, groupId);
+    return serializeGroup(refreshed);
+  });
+}
+
+async function approveGroup(
+  groupId,
+  { acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, canViewAll = true, ip = null, requestId = null }
+) {
+  return prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw`
+      SELECT "id", "status", "purchase_id" FROM "purchase_import_groups" WHERE "id" = ${groupId}::uuid FOR UPDATE
+    `;
+    if (!locked || locked.length === 0) {
+      throw new AppError('NOT_FOUND', 'Staged import group not found');
+    }
+    if (locked[0].purchase_id || locked[0].status === 'IMPORTED') {
+      throw new AppError(
+        'CONFLICT',
+        'This staged purchase has already been approved and imported',
+        [{ field: 'groupId', message: 'Duplicate import approval blocked' }],
+        null,
+        { purchaseId: locked[0].purchase_id }
+      );
+    }
+
+    const group = await tx.purchaseImportGroup.findUnique({
+      where: { id: groupId },
+      include: {
+        file: true,
+        rows: { orderBy: { rowNumber: 'asc' } },
+      },
+    });
+    if (!canViewAll && group.file?.uploadedById !== actorUserId) {
+      throw new AppError('FORBIDDEN', 'You can only approve import groups you uploaded');
+    }
+    if (['SKIPPED', 'REJECTED', 'FAILED'].includes(group.status)) {
+      throw new AppError('INVALID_STATE_TRANSITION', `Cannot approve group in status ${group.status}`);
+    }
+
+    const settings = await getImportSettings(tx);
+    if (settings.import.requireDifferentApprover && group.file.uploadedById === actorUserId) {
+      throw new AppError('FORBIDDEN', 'Import settings require a different approver than the uploader');
+    }
+
+    // Re-validate fresh inside this approval transaction before posting
+    const matcherCtx = await loadMatcherContext(tx);
+    const rateMedianMap = await loadHistoricalProductRates(
+      tx,
+      group.rows.map((r) => r.mappedData?.productId).filter(Boolean)
+    );
+    const fyDateCache = new Map();
+    const revalidatedRows = [];
+    for (const r of group.rows) {
+      const valRes = await validateStagedRowData(tx, r.mappedData || {}, {
+        matcherCtx,
+        settings,
+        fileVendorId: group.file.vendorId,
+        fyDateCache,
+        rateMedianMap,
+      });
+      await tx.purchaseImportRow.update({
+        where: { id: r.id },
+        data: { mappedData: valRes.mapped, status: valRes.rowStatus, issues: valRes.issues },
+      });
+      revalidatedRows.push({ ...r, mappedData: valRes.mapped, status: valRes.rowStatus, issues: valRes.issues });
+    }
+
+    const evalRes = await evaluateGroup(tx, revalidatedRows, {
+      settings,
+      inFileSeenKeys: new Set(),
+    });
+
+    const errorIssues = evalRes.groupIssues.filter((i) => i.severity === 'ERROR');
+    if (errorIssues.length > 0) {
+      const periodErr = errorIssues.find((i) => i.code === 'PERIOD_LOCKED');
+      if (periodErr) {
+        throw new AppError('PERIOD_LOCKED', periodErr.message);
+      }
+      throw new AppError(
+        'VALIDATION_ERROR',
+        `Cannot approve group with ${errorIssues.length} error(s): ${errorIssues[0].message}`,
+        errorIssues.map((e) => ({ field: e.field || 'row', message: e.message }))
+      );
+    }
+
+    const warnIssues = evalRes.groupIssues.filter((i) => i.severity === 'WARNING');
+    const hasCalcMismatch = warnIssues.some((i) => i.code === 'CALCULATION_MISMATCH');
+    if (hasCalcMismatch && !useCalculated) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Sheet amount differs from quantity × rate. Review and either edit the row or pass useCalculated=true to accept calculated totals.',
+        [{ field: 'useCalculated', message: 'Calculation mismatch requires confirmation' }]
+      );
+    }
+
+    const nonCalcWarnings = warnIssues.filter((i) => i.code !== 'CALCULATION_MISMATCH');
+    if (nonCalcWarnings.length > 0 && !acknowledgeWarnings) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        `Group has ${nonCalcWarnings.length} warning(s). Review and pass acknowledgeWarnings=true to proceed.`,
+        nonCalcWarnings.map((w) => ({ field: w.field || 'warning', message: w.message }))
+      );
+    }
+
+    const linesInput = revalidatedRows.map((r) => ({
+      productId: r.mappedData.productId,
+      quantity: r.mappedData.quantity,
+      unit: r.mappedData.unit,
+      bagWeightKg: r.mappedData.bagWeightKg || null,
+      rate: r.mappedData.rate,
+      taxRate: '0',
+      remarks: r.mappedData.remarks || null,
+    }));
+
+    const chargesInput = (evalRes.charges || []).map((c) => ({
+      chargeType: c.chargeType,
+      amount: c.amount,
+      direction: c.direction,
+    }));
+
+    // Create M3 Purchase inside THIS same transaction
+    const createdPurchase = await createPurchaseInTx(
+      tx,
+      {
+        vendorId: evalRes.vendorId,
+        purchaseDate: evalRes.purchaseDate,
+        billNumber: evalRes.billNumber,
+        billDate: evalRes.purchaseDate,
+        remarks: `Imported from ${group.file.originalName} (${group.sheetName})`,
+        source: 'EXCEL_IMPORT',
+        importRowId: revalidatedRows[0].id,
+        confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings),
+        lines: linesInput,
+        charges: chargesInput,
+      },
+      { actorUserId, ip, requestId }
+    );
+
+    // Link group to the created Purchase BEFORE submit so fetchFullPurchase includes the import source attachment
+    await tx.purchaseImportGroup.update({
+      where: { id: groupId },
+      data: {
+        status: 'IMPORTED',
+        purchaseId: createdPurchase.id,
+        subtotal: evalRes.subtotal,
+        chargesAdd: evalRes.chargesAdd,
+        chargesDeduct: evalRes.chargesDeduct,
+        taxTotal: evalRes.taxTotal,
+        roundOff: evalRes.roundOff,
+        netPayable: evalRes.netPayable,
+        useCalculatedTotals: Boolean(useCalculated),
+        approvedById: actorUserId,
+        approvedAt: new Date(),
+        version: { increment: 1 },
+      },
+    });
+
+    let finalPurchase = createdPurchase;
+    if ((settings.import.afterApprove || 'SUBMIT') === 'SUBMIT') {
+      finalPurchase = await submitPurchaseInTx(
+        tx,
+        createdPurchase.id,
+        { confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings) },
+        { actorUserId, canViewAll: true, ip, requestId }
+      );
+    } else if (group.file.attachmentId) {
+      const origAtt = await tx.attachment.findUnique({ where: { id: group.file.attachmentId } });
+      if (origAtt) {
+        finalPurchase.attachments = [{ ...origAtt, kind: 'excel_import_source', importFileId: group.file.id }];
+      }
+    }
+
+    await recomputeFileRollup(tx, group.fileId);
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_GROUP_APPROVED',
+      entityType: 'purchase_import_group',
+      entityId: groupId,
+      after: {
+        purchaseId: finalPurchase.id,
+        voucherNumber: finalPurchase.voucherNumber,
+        purchaseStatus: finalPurchase.status,
+        netPayable: finalPurchase.netPayable,
+      },
+      ip,
+      requestId,
+    });
+
+    await emitDomainEvent(tx, {
+      type: DOMAIN_EVENT_TYPES.IMPORT_APPROVED,
+      entityType: 'purchase_import_group',
+      entityId: groupId,
+      payload: {
+        groupId,
+        fileId: group.fileId,
+        purchaseId: finalPurchase.id,
+        voucherNumber: finalPurchase.voucherNumber,
+        netPayable: finalPurchase.netPayable,
+      },
+    });
+
+    return {
+      groupId,
+      status: 'IMPORTED',
+      purchase: finalPurchase,
+    };
+  }, APPROVE_TX_OPTS);
+}
+
+async function bulkApproveFile(
+  fileId,
+  { includeWarnings = false, acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, canViewAll = true, ip = null, requestId = null }
+) {
+  const file = await assertFileAccess(fileId, { actorUserId, canViewAll });
+  const groups = await prisma.purchaseImportGroup.findMany({
+    where: {
+      fileId: file.id,
+      status: { in: includeWarnings ? ['VALID', 'WARNING'] : ['VALID'] },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, status: true },
+  });
+
+  const imported = [];
+  const skipped = [];
+  const failed = [];
+
+  for (const g of groups) {
+    try {
+      const res = await approveGroup(g.id, {
+        acknowledgeWarnings: Boolean(acknowledgeWarnings || includeWarnings),
+        useCalculated: Boolean(useCalculated),
+        confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings || includeWarnings),
+        actorUserId,
+        canViewAll,
+        ip,
+        requestId,
+      });
+      imported.push(res);
+    } catch (err) {
+      if (err.code === 'CONFLICT') {
+        skipped.push({ groupId: g.id, reason: err.message });
+      } else {
+        failed.push({ groupId: g.id, code: err.code || 'ERROR', message: err.message });
+      }
+    }
+  }
+
+  const updatedFile = await getFileById(file.id, { actorUserId, canViewAll });
+  return {
+    file: updatedFile,
+    summary: {
+      attemptedCount: groups.length,
+      importedCount: imported.length,
+      skippedCount: skipped.length,
+      failedCount: failed.length,
+    },
+    imported,
+    skipped,
+    failed,
+  };
+}
+
+async function getOriginalDownloadUrl(fileId, callerCtx) {
+  const file = await assertFileAccess(fileId, callerCtx);
+  if (file.attachmentId) {
+    return fileService.getSignedDownloadUrl(file.attachmentId);
+  }
+  const driver = getStorageDriver();
+  return driver.getSignedUrl(file.storageKey, {
+    mimeType: file.mimeDetected,
+    originalName: file.originalName,
+  });
+}
+
+async function generateErrorReportXlsx(fileId, callerCtx) {
+  const file = await assertFileAccess(fileId, callerCtx);
+  const rows = await prisma.purchaseImportRow.findMany({
+    where: { fileId },
+    orderBy: [{ sheetName: 'asc' }, { rowNumber: 'asc' }],
+    include: {
+      group: { select: { status: true, issues: true } },
+    },
+  });
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Mill ERP';
+
+  const summary = wb.addWorksheet('Summary');
+  summary.addRow(['File Name', sanitizeExportCell(file.originalName)]);
+  summary.addRow(['Batch Number', sanitizeExportCell(file.batch?.batchNumber || '')]);
+  summary.addRow(['Status', sanitizeExportCell(file.status)]);
+  summary.addRow(['Total Data Rows', file.totalRows]);
+  summary.addRow(['Valid Rows', file.validRows]);
+  summary.addRow(['Warning Rows', file.warningRows]);
+  summary.addRow(['Error Rows', file.errorRows]);
+  summary.addRow(['Duplicate Rows', file.duplicateRows]);
+  summary.addRow(['Imported Rows', file.importedRows]);
+
+  const ws = wb.addWorksheet('Row Issues');
+  ws.addRow([
+    'Sheet',
+    'Row #',
+    'Group Status',
+    'Row Status',
+    'Vendor Raw',
+    'Date Raw',
+    'Bill No',
+    'Product Raw',
+    'Qty',
+    'Unit',
+    'Rate',
+    'Issue Codes',
+    'Messages',
+    'Suggestions',
+  ]);
+  ws.getRow(1).font = { bold: true };
+
+  for (const r of rows) {
+    const m = r.mappedData || {};
+    const combinedIssues = [...(r.issues || []), ...((r.group?.issues || []).filter((gi) => !gi.rowNumber || gi.rowNumber === r.rowNumber))];
+    if (combinedIssues.length === 0 && r.status === 'VALID') continue;
+
+    const codes = combinedIssues.map((i) => i.code).join(', ');
+    const messages = combinedIssues.map((i) => `[${i.severity}] ${i.message}`).join(' | ');
+    const suggestions = combinedIssues
+      .filter((i) => i.suggestion)
+      .map((i) => (Array.isArray(i.suggestion) ? i.suggestion.map((s) => s.name).join('/') : JSON.stringify(i.suggestion)))
+      .join(' | ');
+
+    ws.addRow([
+      sanitizeExportCell(r.sheetName),
+      r.rowNumber,
+      sanitizeExportCell(r.group?.status || 'SKIPPED'),
+      sanitizeExportCell(r.status),
+      sanitizeExportCell(m.vendorNameRaw || ''),
+      sanitizeExportCell(m.purchaseDateRaw || ''),
+      sanitizeExportCell(m.billNumber || ''),
+      sanitizeExportCell(m.productNameRaw || ''),
+      sanitizeExportCell(m.quantityRaw || ''),
+      sanitizeExportCell(m.unitRaw || m.unit || ''),
+      sanitizeExportCell(m.rateRaw || ''),
+      sanitizeExportCell(codes),
+      sanitizeExportCell(messages),
+      sanitizeExportCell(suggestions),
+    ]);
+  }
+
+  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+  const base = file.originalName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  return {
+    buffer,
+    filename: `${base}_error_report.xlsx`,
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+}
+
+module.exports = {
+  getLimits,
+  generateSampleTemplateXlsx,
+  uploadBatch,
+  listBatches,
+  getBatchById,
+  getFileById,
+  getFilePreview,
+  applyMapping,
+  reprocessFile,
+  cancelFile,
+  listGroups,
+  getGroupById,
+  editRow,
+  matchRowEntity,
+  skipGroup,
+  unskipGroup,
+  rejectGroup,
+  revalidateGroup,
+  approveGroup,
+  bulkApproveFile,
+  getOriginalDownloadUrl,
+  generateErrorReportXlsx,
+  sanitizeExportCell,
+};
