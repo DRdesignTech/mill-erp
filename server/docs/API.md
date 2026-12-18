@@ -446,3 +446,198 @@ Written inside the committing transaction:
 
 ### Domain Events (M5)
 `PICKUP_CREATED`, `PICKUP_STATUS_CHANGED`, `PICKUP_DELIVERED`, `PICKUP_VARIANCE_FLAGGED`, `PICKUP_CANCELLED`, `PICKUP_RECEIPT_CORRECTED`, `PICKUP_OVERDUE`, `STOCK_LOW_ALERT_TRIGGERED`, `STOCK_LOW_ALERT_RESOLVED`, `STOCK_ADJUSTMENT_SUBMITTED`, `STOCK_ADJUSTMENT_APPROVAL_PENDING`, `STOCK_ADJUSTMENT_APPROVED`, `STOCK_ADJUSTMENT_REJECTED`, `STOCK_ADJUSTMENT_RETURNED_FOR_CHANGES`, `STOCK_DOCUMENT_REVERSED`.
+
+---
+
+## M6 — Sales & Money: Part A (`/api/v1/sales-invoices`, `/api/v1/receipts`, `/api/v1/finance`, `/api/v1/public`)
+
+### Sales Invoices (`/api/v1/sales-invoices`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /sales-invoices/calculate` | `sales.invoice.create` / `sales.create` | Pure dry-run GST + round-off calculator with M1 product HSN/GST lookup and `clientTotals` mismatch check |
+| `POST /sales-invoices` | `sales.invoice.create` / `sales.create` | Create `DRAFT` sales invoice (`INV` on submit); supports `Idempotency-Key` & `confirmDuplicate` |
+| `GET /sales-invoices`, `GET /sales-invoices/:id` | `sales.invoice.view` / `.view.all` / `sales.view` | List/detail invoices with lines, GST breakup, allocations, attachments, stock dispatch, and journal entry |
+| `PATCH /sales-invoices/:id` | `sales.invoice.update` / `sales.edit` | Edit `DRAFT`/`RETURNED` invoice with optimistic `version` check |
+| `POST /sales-invoices/:id/submit` | `sales.invoice.submit` / `.create` | Assign `INV/26-27/XXXX`, run stock & credit limit checks, trigger M3 approval / `autoApprove` (`<= 1,00,000` when policy enabled) |
+| `POST /sales-invoices/:id/approve` | `sales.invoice.approve` | Advance/complete approval; enforces `overrideCreditLimit` + `overrideReason` (`ADMIN` override) when credit exceeded; dispatches stock (M5) & posts GST entry (M2) |
+| `POST /sales-invoices/:id/reject`, `/return` | `sales.invoice.approve` | Reject or return `PENDING_APPROVAL` invoice with required `comment` |
+| `POST /sales-invoices/:id/cancel` | `sales.invoice.cancel` / `sales.cancel` / `.update` | Cancel draft/pending or Owner-cancel `APPROVED` invoice (blocks if receipts/returns exist); reverses stock & M2 JE |
+| `POST /sales-invoices/:id/clone` | `sales.invoice.create` / `sales.create` | Duplicate lines/header into a new `DRAFT` invoice |
+| `GET /sales-invoices/:id/pdf` | `sales.invoice.view` / `.view.all` / `sales.view` | Generate `A4` or `A5` PDF (`DRAFT` watermark if unapproved; frozen snapshot cached on approval) |
+| `POST /sales-invoices/:id/share`, `DELETE /sales-invoices/:id/share/:linkId` | `sales.invoice.share` / `.view.all` | Create/revoke tokenised customer share link (`expiresInDays`, optional `maxDownloads`) |
+| `GET /sales-invoices/:id/payments`, `POST /sales-invoices/:id/payments` | `.view` / `receipts.create` | List settlements against invoice or record a receipt directly for the invoice |
+| `POST/DELETE/GET /sales-invoices/:id/attachments/...` | `sales.invoice.*` / `documents.view` | Upload, soft-delete (draft/pending only), URL, inline sandboxed `preview`, or `download` (`PDF`/`JPG`/`PNG`) |
+
+### Public Share (`/api/v1/public`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /public/invoices/:token` | Public (`publicShareLimiter`) | Validate active unrevoked/unexpired share token, increment download counter, and stream invoice PDF |
+
+### Customer Receipts (`/api/v1/receipts`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /receipts` | `receipts.create` | Create customer receipt (`RCT/26-27/XXXX` on submit); optional `submit: true` and invoice `allocations[]` |
+| `GET /receipts`, `GET /receipts/:id` | `receipts.view` / `receipts.view.all` | Filter by `customerId`, `paymentMode`, `status`, `reconciliationStatus`, `utr`, `rrn`, `transactionId`, date range |
+| `PATCH /receipts/:id` | `receipts.update` / `receipts.edit` | Update `DRAFT` receipt with optimistic `version` check |
+| `POST /receipts/:id/submit`, `/approve`, `/reject` | `receipts.submit` / `receipts.approve` | Submit (supports `autoApprove <= 50,000` -> `AUTO_APPROVED`), approve, or reject; posts `customerReceiptPostingRule` on approval |
+| `POST /receipts/:id/cancel` | `receipts.cancel` | Cancel receipt (blocked with `409 RECEIPT_RECONCILED` once reconciled); reverses settlements & M2 JE |
+| `POST /receipts/:id/allocate`, `/deallocate` | `receipts.allocate` | Allocate unallocated receipt balance to customer `APPROVED` invoices or reverse a settlement row with reason |
+| `POST/DELETE/GET /receipts/:id/attachments/...` | `receipts.attachments.*` / `.screenshots` | Manage multiple payment screenshots/receipts; upload permitted after approval, delete blocked once approved |
+
+### Finance Rules, Company Profile & Customer Outstanding
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET/PATCH /finance/payment-mode-rules` | `.view` / `finance.settings.manage` | Inspect or update per-mode `OPTIONAL`/`RECOMMENDED`/`REQUIRED` rules for `transactionId`, `rrn`, `utr`, `instrumentNumber` |
+| `GET/PATCH /finance/company-profile` | `.view` / `finance.settings.manage` / `admin.settings` | View or update company GSTIN, PAN, state/stateCode, address, GST scheme, T&C, signature & default bank for invoice PDFs |
+| `GET /customers/:id/outstanding` | `outstanding.view` / `customers.view` / `receipts.view` | Single customer balance summary, open/overdue invoice breakdown, and unallocated credits |
+| `GET /customers/:id/payment-history` | `outstanding.view` / `receipts.view` | Paginated receipt & allocation history for a customer |
+| `GET /reports/customer-outstanding` | `outstanding.view` / `reports.finance` / `reports.sales` | Customer-wise outstanding & 0–30 / 31–60 / 61–90 / 90+ day ageing buckets |
+
+### Error Codes (M6 Part A)
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `CREDIT_LIMIT_EXCEEDED` | 422 | Customer net exposure + invoice exceeds credit limit and `overrideCreditLimit` was not supplied |
+| `DUPLICATE_PAYMENT_REFERENCE` | 409 | Active/posted receipt matches UTR, RRN, or `(transactionId, amount, date)` (pass `confirmDuplicate: true` to confirm) |
+| `INVOICE_HAS_RECEIPTS` | 409 | Approved invoice cannot be cancelled while non-reversed settlements exist |
+| `RECEIPT_RECONCILED` | 409 | Reconciled receipt cannot be cancelled or altered |
+| `ALLOCATION_EXCEEDS_BALANCE` | 422 | Requested allocation exceeds receipt unallocated amount or invoice balance due |
+| `PARTY_MISMATCH` | 422 | Allocation target invoice belongs to a different customer |
+| `SHARE_LINK_EXPIRED` / `_REVOKED` / `_LIMIT_REACHED` | 410 | Public share token expired, manually revoked, or reached `maxDownloads` |
+
+---
+
+## M6 — Sales & Money: Part B (`/api/v1/payments`, `/api/v1/expenses`, `/api/v1/notes`, `/api/v1/sales-returns`)
+
+### Vendor Payments & Customer Refunds (`/api/v1/payments` & `/api/v1/purchases/:id/payments`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /payments` | `payments.create` (+ `payments.refund.create` when `payeeType=CUSTOMER`) | Create vendor payment or customer excess-credit refund (`PAY/26-27/XXXX` on submit); checks duplicate UTR/RRN & negative cash / bank overdraft |
+| `GET /payments`, `GET /payments/:id` | `payments.view` | List/detail with filters (`payeeType`, `vendorId`, `customerId`, `paymentMode`, `status`, `reconciliationStatus`, `utr`, `rrn`), allocations & attachments |
+| `PATCH /payments/:id` | `payments.edit` | Update `DRAFT` payment with optimistic `version` check (`409 PAYMENT_RECONCILED` if reconciled) |
+| `POST /payments/:id/submit`, `/approve`, `/reject` | `payments.create` / `.approve` | Submit (`autoApprove <= 25,000` -> `AUTO_APPROVED`; `> 25,000` Owner), approve, or reject; posts JE & updates purchase `paidAmount` |
+| `POST /payments/:id/cancel` | `payments.cancel` | Cancel payment (`409 PAYMENT_RECONCILED` if reconciled); reverses settlements -> restores purchase `paidAmount` + reverses M2 JE |
+| `POST /payments/:id/allocate`, `/deallocate` | `payments.create` / `.edit` | Allocate unallocated vendor payment balance to approved purchases or reverse a settlement row |
+| `GET /purchases/:id/payments`, `POST /purchases/:id/payments` | `.view` / `payments.create` | List settlements against a purchase or record & auto-allocate a payment directly for the purchase |
+| `POST/DELETE/GET /payments/:id/attachments/...` | `payments.attachments.*` / `.view` | Upload (allowed after approval), soft-delete (pre-approval only), signed URLs, inline sandboxed `preview` & `download` |
+
+### Expense Categories & Operating Expenses (`/api/v1/expense-categories`, `/api/v1/expenses`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET/POST/PATCH /expense-categories` (`/expenses/categories`) | `expenses.view` / `finance.settings.manage` | List 9 SOW categories + custom categories, create category (auto-creates `6xxx` GL account if `accountId` omitted), or update/deactivate |
+| `POST /expenses` | `expenses.create` | Record operating expense (optional input GST breakup & cash/bank sufficiency check) |
+| `GET /expenses`, `GET /expenses/:id` | `expenses.view` | Filter by `categoryId`, `paymentMode`, `status`, date range & search |
+| `POST /expenses/:id/submit`, `/approve`, `/reject`, `/cancel` | `expenses.create` / `.approve` / `.cancel` | Auto-approve `<= 10,000`, Owner `> 10,000`, posts `expensePostingRule`, cancel reverses JE |
+| `POST/DELETE/GET /expenses/:id/attachments/...` | `expenses.attachments.*` / `.view` | Bill/voucher proof attachments (`JPG`/`JPEG`/`PNG`/`PDF`) |
+
+### Credit & Debit Notes (`/api/v1/notes` & `/api/v1/purchases/:id/weight-difference`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /purchases/:id/weight-difference` | `notes.create` / `purchases.view` | Compute ordered vs delivered weight shortage across M5 pickups and return prefilled `PURCHASE_DEBIT` note payload |
+| `POST /notes`, `GET /notes`, `GET /notes/:id` | `notes.create` / `.view` | Create & inspect `SALES_CREDIT` (`CRN`), `SALES_DEBIT` (`DBN`), `PURCHASE_DEBIT` (`DBN`), and `PURCHASE_CREDIT` (`CRN`) with GST breakup |
+| `POST /notes/:id/submit`, `/approve`, `/reject`, `/allocate`, `/cancel` | `notes.*` | Submit (`<= 50,000` AC, `> 50,000` AC -> OW), auto-settles linked invoice/purchase, `409 NOTE_HAS_SETTLEMENTS` on cancel if settled |
+
+### Sales Returns (`/api/v1/sales-returns`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /sales-returns`, `GET /sales-returns`, `GET /sales-returns/:id` | `sales.return.create` / `.view` | Linked to `APPROVED` sales invoice; enforces cumulative returned weight `<=` billed weight (`422 RETURN_EXCEEDS_INVOICE`) |
+| `POST /sales-returns/:id/submit`, `/approve`, `/reject`, `/cancel` | `sales.return.*` | Assigns `SRT/26-27/XXXX`; approval posts M5 inward `SALES_RETURN` stock + M2 JE + auto-settles invoice; cancel blocks if stock consumed or settled |
+
+### Vendor Outstanding, Expense Reports & Overdue Sweep
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /vendors/:id/outstanding`, `/vendors/:id/payment-history` | `outstanding.view` / `payments.view` / `vendors.view` | Vendor control balance (`2001`), open/overdue purchases (less returns/payments), unallocated payments/debit notes, and payment history |
+| `GET /reports/vendor-outstanding` | `outstanding.view` / `reports.finance` / `reports.purchase` | Vendor-wise payable ageing (`0–30`, `31–60`, `61–90`, `90+` days) & summary totals |
+| `GET /reports/expenses/by-category` | `expenses.view` / `reports.finance` | Aggregated approved expenses grouped by category & month |
+| `POST /finance/overdue-check` | `finance.settings.manage` / `admin.settings` | Manual trigger for daily M4 `FINANCE_OVERDUE_CHECK` job (`CUSTOMER_PAYMENT_OVERDUE`, `VENDOR_PAYMENT_DUE`) |
+
+### Error Codes (M6 Part B)
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `PAYMENT_RECONCILED` | 409 | Reconciled payment or expense cannot be edited, allocated, deallocated, or cancelled |
+| `NOTE_HAS_SETTLEMENTS` / `SALES_RETURN_HAS_SETTLEMENTS` | 409 | Approved credit/debit note or sales return cannot be cancelled while active settlements exist |
+| `REFUND_EXCEEDS_CREDIT` | 422 | Customer refund exceeds net credit balance on `1100 Sundry Debtors` (minus pending refunds) |
+| `NEGATIVE_CASH_BLOCKED` | 422 | Cash payment/expense would push `1001 Cash In Hand` below zero when `finance.blockNegativeCash` is `true` |
+| `RETURN_EXCEEDS_INVOICE` | 422 | Returned weight across returns exceeds original billed invoice line weight |
+
+### Domain Events (M6)
+`SALES_INVOICE_APPROVED`, `SALES_INVOICE_CANCELLED`, `SALES_RETURN_APPROVED`, `RECEIPT_APPROVED`, `RECEIPT_CANCELLED`, `PAYMENT_APPROVED`, `PAYMENT_CANCELLED`, `EXPENSE_APPROVED`, `NOTE_APPROVED`, `DUPLICATE_PAYMENT_REFERENCE`, `CUSTOMER_PAYMENT_OVERDUE`, `VENDOR_PAYMENT_DUE`.
+
+
+---
+
+## M7 Part A — Books, Stock Valuation, Financial Statements, GST Registers & Year-End Closing
+
+### Books & Account Statements (`/api/v1/books`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /books/day-book` | `books.view` | Full chronological journal register over `[from, to]`, supporting multi-type `voucherType` (CSV), `accountId`, `partyId`, `q`, `includeClosing`, and full-range debit/credit totals |
+| `GET /books/cash-book` | `books.view` | `1001 Cash in Hand` daily ledger with opening/closing balances, counter-accounts, and `negativeBalanceDates` / `NEGATIVE_CASH_BALANCE` warnings |
+| `GET /books/bank-book` | `books.view` | Single-bank (`bankAccountId` or `accountId`) or consolidated bank book with masked `****1234` account numbers and M6 receipt/payment/expense `reconciliationStatus` |
+| `GET /books/general-ledger` | `books.view` | SQL-aggregated account summary (`openingBalance`, `periodDebit`, `periodCredit`, `closingBalance`, `transactionCount`, `lastActivityDate`) with `groupId`, `nature`, `q`, `hideZero`, `includeClosing` |
+| `GET /books/accounts/:id/statement` | `books.view` | Detailed statement for any GL account with running balance, counter-accounts, and `openItems` ageing on control accounts (`1100` / `2001`) |
+
+### Stock Valuation (`/api/v1/stock-valuation`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /stock-valuation/suggest?asOn=YYYY-MM-DD` | `stock.valuation.view` | Suggests closing stock quantities from `stock_movements` paired with weighted-average approved purchase cost/kg; flags items lacking approved purchases with `rateSource: "NO_RATE"` |
+| `POST /stock-valuation` | `stock.valuation.manage` | Records an append-only finalized stock valuation snapshot (`WEIGHTED_AVERAGE` or `MANUAL`), emitting `STOCK_VALUATION_RECORDED` |
+| `GET /stock-valuation`, `GET /stock-valuation/:id` | `stock.valuation.view` | Paginated list and line-level detail of historical stock valuations |
+
+### Financial Statements & Extended Trial Balance (`/api/v1/reports`, `/api/v1/accounting/reports`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /accounting/reports/trial-balance` | `accounting.reports.view` | Extended with `includeClosing` (`false` default), `hideZero`, and `OPENING_BALANCE_UNADJUSTED` warning when `3999` is non-zero |
+| `GET /reports/profit-and-loss` | `financials.view` | Trading & P&L statement (Opening Stock, Net Purchases, Direct Expenses, Closing Stock Valuation or `1200` fallback with `STOCK_NOT_VALUED`, Gross/Net Profit, optional `compareFrom`/`compareTo`) |
+| `GET /reports/profit-and-loss/drill-down` | `financials.view` | Account-level ledger drill-down (`accountId`, `from`, `to`, `includeClosing`) |
+| `GET /reports/balance-sheet` | `financials.view` | Balance Sheet at `asOn` (optional `compareAsOn`) enforcing `Assets = Liabilities + Equity + Profit` (`difference: "0.00"`), classifying customer/vendor advances per `books.showAdvancesSeparately` |
+
+### GST Registers & Summaries (`/api/v1/gst`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /gst/sales-register` | `gst.view` | Outward GST register (Sales Invoices - Sales Returns + Sales Debit/Credit Notes), B2B/B2C breakdown, and ledger tie-out against `2101`/`2102`/`2103` |
+| `GET /gst/purchase-register` | `gst.view` | Inward ITC register (Purchases - Purchase Returns + GST Expenses + Purchase Notes) with state-split matching `purchaseHelpers.splitTaxForVendorState` and ledger tie-out against `1301`/`1302`/`1303` |
+| `GET /gst/hsn-summary` | `gst.view` | Outward & inward HSN-wise quantity, weight (kg), taxable value, and GST breakdown |
+| `GET /gst/summary` | `gst.view` | Monthly or date-range GSTR-1 vs GSTR-3B net tax payable / ITC carried forward and full GST ledger tie-out |
+
+### Financial Year Closing & Reopen (`/api/v1/financial-years`)
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /financial-years/:id/close` | `year.close` | Verifies 5 preconditions (`PREVIOUS_YEAR_NOT_CLOSED`, `LOCK_DATE_BEFORE_YEAR_END`, `TRIAL_BALANCE_NOT_ZERO`, `STOCK_NOT_VALUED`, `PENDING_DOCUMENTS_IN_YEAR`), posts single `CLOSING` entry transferring Income/Expense & `1200` stock delta to `3002 Retained Earnings`, marks FY closed |
+| `POST /financial-years/:id/reopen` | `year.reopen` | Owner-only reopen (blocked if later FY is closed: `409 LATER_YEAR_CLOSED`); reverses `CLOSING` entry and marks FY open |
+
+
+---
+
+## M7 Part B — Bank Statements, Matching Engine & Bank Reconciliation (`/api/v1/bank`)
+
+### Statements, Parsing & Templates
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `POST /bank/statements` | `bank.statements.upload` | Upload `.xlsx`, `.xls`, `.csv`, or digital `.pdf` (when `bank.pdfEnabled = true`, optional `pdfPassword` in-memory only) -> allocates `BST/26-27/XXXX`, rejects duplicate SHA-256 (`409 DUPLICATE_FILE`), enqueues `PARSE_BANK_STATEMENT` |
+| `GET /bank/statements`, `GET /bank/statements/:id` | `bank.statements.view` | List & view uploaded statements with masked bank account details, period bounds, opening/closing balance, and `BALANCE_BREAK` / `STATEMENT_GAP` checks |
+| `GET /bank/statements/:id/rows` | `bank.statements.view` | Filter parsed rows (`matchStatus`, `direction`, `q`) with `extractedRefs`, duplicate flags, party/charge suggestions, and immutable `rawData` |
+| `POST /bank/statements/:id/reprocess` | `bank.statements.upload` | Re-parse a `NEEDS_MAPPING` / password-locked PDF statement using `templateId`, manual `columnMapping`, `saveTemplateName`, or `pdfPassword` |
+| `POST /bank/statements/:id/commit`, `POST /bank/statements/:id/discard` | `bank.statements.commit` / `.discard` | Commit finished statement or discard unapproved statement (blocked with `409 ALREADY_MATCHED` if approved matches exist) |
+| `GET/POST/DELETE /bank/templates`, `GET/POST /bank/party-aliases` | `bank.templates.manage` / `bank.statements.view` | Reusable bank header templates and learned narration keywords mapped to Parties |
+
+### Row Review, Matching & Voucher Creation
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `PATCH /bank/rows/:id`, `POST /bank/rows/:id/ignore` | `bank.rows.edit` / `.ignore` | Edit narration/reference/dates (writes append-only `bank_statement_row_edits`, leaves `raw_data` untouched) or ignore non-reconcilable rows |
+| `POST /bank/rows/:id/create-voucher` | `bank.voucher.create` | Create prefilled draft `RECEIPT`, `PAYMENT`, `EXPENSE`, `CONTRA`, or `MANUAL_JOURNAL` directly from an unmatched bank row |
+| `POST /bank/statements/:id/match`, `GET /bank/statements/:id/matches` | `bank.match.approve` / `.view` | Run Rules 1–4 (`AUTO_EXACT` UTR/RRN `100%`, Party/Alias+Date `90%`, Unique Amount+Date `80%`, `BULK` subset-sum `75%`) + party/bank-charge/interest suggestions |
+| `POST /bank/matches/manual` | `bank.match.manual` | Manually match 1..N bank rows to 1..N book entries (`422 MATCH_AMOUNT_MISMATCH` if net amounts differ) |
+| `POST /bank/matches/:id/approve`, `POST /bank/matches/:id/reject` | `bank.match.approve` | Approve/reject match (enforces `segregationOfDuties`, sets M6 receipt/payment/expense `reconciliationStatus = 'RECONCILED'`) |
+| `POST /bank/matches/:id/unmatch` | `bank.unmatch` | Unmatch an approved match (mandatory `reason`), resetting M6 vouchers to `NOT_RECONCILED` |
+
+### Bank Reconciliation Report & Unreconciled Queues
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /bank/reconciliation?bankAccountId=...&asOn=YYYY-MM-DD` | `bank.reports.view` | Full BRS tying `bookBalance` to `statementBalance` (`difference: "0.00"`), with `unpresentedDeposits`, `unpresentedPayments`, `bankCreditsNotInBooks`, `bankDebitsNotInBooks`, and `0-3`/`4-7`/`8-30`/`30+` day ageing |
+| `GET /bank/reconciliation/summary` | `bank.reports.view` | Cross-account reconciliation snapshot across all active company bank accounts |
+| `GET /bank/reconciliation/book-items`, `GET /bank/reconciliation/bank-items` | `bank.reports.view` | Filterable unreconciled queues on both book and bank sides |
+| `POST /bank/reconciliation/aging-check` | `bank.reports.view` | Trigger `BANK_UNMATCHED_AGING` event check for rows older than `bank.unmatchedAlertDays` |
+
+### New Error Codes & Domain Events (M7 Part B)
+- **Errors**: `ALREADY_MATCHED` (409), `BALANCE_BREAK` (422), `STATEMENT_GAP` (422), `PDF_SCANNED_UNSUPPORTED` (422), `PDF_PASSWORD_REQUIRED` (422), `MATCH_AMOUNT_MISMATCH` (422).
+- **Domain Events**: `BANK_STATEMENT_UPLOADED`, `BANK_STATEMENT_PARSED`, `BANK_STATEMENT_NEEDS_MAPPING`, `BANK_STATEMENT_FAILED`, `BANK_MATCH_SUGGESTIONS_READY`, `BANK_MATCH_APPROVED`, `BANK_MATCH_UNMATCHED`, `BANK_UNMATCHED_AGING_ALERT`.

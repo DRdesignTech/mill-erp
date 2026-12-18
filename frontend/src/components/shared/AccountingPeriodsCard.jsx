@@ -4,9 +4,12 @@ import { LuCalendar, LuLock, LuLockOpen, LuPlus, LuRefreshCw, LuCheck } from 're
 import {
   fetchFinancialYearsThunk,
   createFinancialYearThunk,
+  closeFinancialYearThunk,
+  reopenFinancialYearThunk,
   fetchAccountingSettingsThunk,
   updateLockDateThunk,
 } from '@/store/slices/accountingSlice';
+import { usePermission } from '@/hooks/usePermission';
 import { pushToast } from '@/store/actions';
 import { formatDate } from '@/utils/formatters';
 import Card from '@/components/ui/Card';
@@ -14,9 +17,11 @@ import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 export default function AccountingPeriodsCard({ canManage = false }) {
   const dispatch = useDispatch();
+  const { can } = usePermission();
   const financialYears = useSelector((state) => state.accounting.financialYears) || [];
   const accountingSettings = useSelector((state) => state.accounting.accountingSettings);
 
@@ -28,6 +33,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
   const [fyForm, setFyForm] = useState({ label: '', startDate: '', endDate: '' });
   const [savingFy, setSavingFy] = useState(false);
   const [fyError, setFyError] = useState('');
+  const [fyActionDialog, setFyActionDialog] = useState(null); // { mode: 'close' | 'reopen', fy }
 
   const loadData = async () => {
     setLoading(true);
@@ -265,9 +271,29 @@ export default function AccountingPeriodsCard({ canManage = false }) {
                     <td className="px-3 py-2 text-muted">{formatDate(fy.startDate)}</td>
                     <td className="px-3 py-2 text-muted">{formatDate(fy.endDate)}</td>
                     <td className="px-3 py-2 text-right">
-                      <Badge tone={fy.isClosed ? 'neutral' : 'success'}>
-                        {fy.isClosed ? 'Closed' : 'Open'}
-                      </Badge>
+                      <div className="inline-flex items-center gap-2">
+                        <Badge tone={fy.isClosed ? 'neutral' : 'success'}>
+                          {fy.isClosed ? 'Closed' : 'Open'}
+                        </Badge>
+                        {!fy.isClosed && can('year.close') && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => setFyActionDialog({ mode: 'close', fy })}
+                          >
+                            Close Year
+                          </Button>
+                        )}
+                        {fy.isClosed && can('year.reopen') && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setFyActionDialog({ mode: 'reopen', fy })}
+                          >
+                            Reopen
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -320,6 +346,43 @@ export default function AccountingPeriodsCard({ canManage = false }) {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(fyActionDialog)}
+        onClose={() => setFyActionDialog(null)}
+        loading={savingFy}
+        onConfirm={async (text) => {
+          setSavingFy(true);
+          try {
+            if (fyActionDialog.mode === 'close') {
+              await dispatch(closeFinancialYearThunk({ id: fyActionDialog.fy.id, note: text || undefined })).unwrap();
+              dispatch(pushToast({ type: 'success', title: `FY ${fyActionDialog.fy.label} Closed`, message: 'Closing entry posted to Retained Earnings.' }));
+            } else {
+              await dispatch(reopenFinancialYearThunk({ id: fyActionDialog.fy.id, reason: text })).unwrap();
+              dispatch(pushToast({ type: 'info', title: `FY ${fyActionDialog.fy.label} Reopened`, message: 'Closing entry reversed.' }));
+            }
+            setFyActionDialog(null);
+            loadData();
+          } catch (err) {
+            dispatch(pushToast({ type: 'error', title: 'Action Failed', message: err?.message }));
+          } finally {
+            setSavingFy(false);
+          }
+        }}
+        title={
+          fyActionDialog?.mode === 'close'
+            ? `Close Financial Year ${fyActionDialog?.fy?.label}`
+            : `Reopen Financial Year ${fyActionDialog?.fy?.label}`
+        }
+        message={
+          fyActionDialog?.mode === 'close'
+            ? 'Closing this financial year posts the year-end P&L transfer to Retained Earnings and locks the year.'
+            : 'Provide a reason (min 5 characters) to reopen this financial year and reverse the closing entry.'
+        }
+        confirmLabel={fyActionDialog?.mode === 'close' ? 'Close Financial Year' : 'Reopen Year'}
+        confirmVariant={fyActionDialog?.mode === 'reopen' ? 'danger' : 'primary'}
+        requireReason={fyActionDialog?.mode === 'reopen'}
+      />
     </Card>
   );
 }

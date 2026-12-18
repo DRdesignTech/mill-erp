@@ -158,8 +158,18 @@ async function createProduct(data, { actorUserId, ip = null, requestId = null })
     throw new AppError('CONFLICT', `Product "${name}" already exists in category "${category.name}"`);
   }
 
+  const customCode = data.code ? data.code.trim().toUpperCase() : null;
+  if (customCode) {
+    const codeDup = await prisma.product.findFirst({
+      where: { code: { equals: customCode, mode: 'insensitive' } },
+    });
+    if (codeDup) {
+      throw new AppError('CONFLICT', `Product code "${customCode}" already exists`);
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
-    const code = await nextMasterCode(tx, 'PRD');
+    const code = customCode || (await nextMasterCode(tx, 'PRD'));
     const created = await tx.product.create({
       data: {
         code,
@@ -169,6 +179,7 @@ async function createProduct(data, { actorUserId, ip = null, requestId = null })
         bagWeightKg: data.bagWeightKg ?? null,
         hsnCode: data.hsnCode ?? null,
         gstRate: data.gstRate ?? null,
+        standardRate: data.standardRate ?? null,
         minStock: data.minStock ?? 0,
         isActive: true,
         createdById: actorUserId,
@@ -181,7 +192,12 @@ async function createProduct(data, { actorUserId, ip = null, requestId = null })
       action: 'PRODUCT_CREATED',
       entityType: 'product',
       entityId: created.id,
-      after: { code: created.code, name: created.name, unit: created.unit },
+      after: {
+        code: created.code,
+        name: created.name,
+        unit: created.unit,
+        standardRate: created.standardRate !== null ? String(created.standardRate) : null,
+      },
       ip,
       requestId,
     });
@@ -220,16 +236,31 @@ async function updateProduct(id, data, { actorUserId, ip = null, requestId = nul
     throw new AppError('CONFLICT', `Product "${targetName}" already exists in this category`);
   }
 
+  const targetCode = data.code !== undefined ? data.code.trim().toUpperCase() : existing.code;
+  if (data.code !== undefined && targetCode !== existing.code) {
+    const codeDup = await prisma.product.findFirst({
+      where: {
+        code: { equals: targetCode, mode: 'insensitive' },
+        NOT: { id },
+      },
+    });
+    if (codeDup) {
+      throw new AppError('CONFLICT', `Product code "${targetCode}" already exists`);
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
     const updated = await tx.product.update({
       where: { id },
       data: {
+        code: targetCode,
         categoryId: targetCategoryId,
         name: targetName,
         unit: data.unit ?? existing.unit,
         bagWeightKg: data.bagWeightKg !== undefined ? data.bagWeightKg : existing.bagWeightKg,
         hsnCode: data.hsnCode !== undefined ? data.hsnCode : existing.hsnCode,
         gstRate: data.gstRate !== undefined ? data.gstRate : existing.gstRate,
+        standardRate: data.standardRate !== undefined ? data.standardRate : existing.standardRate,
         minStock: data.minStock !== undefined ? data.minStock : existing.minStock,
         version: { increment: 1 },
         updatedById: actorUserId,
@@ -241,8 +272,20 @@ async function updateProduct(id, data, { actorUserId, ip = null, requestId = nul
       action: 'PRODUCT_UPDATED',
       entityType: 'product',
       entityId: updated.id,
-      before: { name: existing.name, unit: existing.unit, minStock: existing.minStock },
-      after: { name: updated.name, unit: updated.unit, minStock: updated.minStock },
+      before: {
+        code: existing.code,
+        name: existing.name,
+        unit: existing.unit,
+        minStock: existing.minStock !== null ? String(existing.minStock) : '0',
+        standardRate: existing.standardRate !== null ? String(existing.standardRate) : null,
+      },
+      after: {
+        code: updated.code,
+        name: updated.name,
+        unit: updated.unit,
+        minStock: updated.minStock !== null ? String(updated.minStock) : '0',
+        standardRate: updated.standardRate !== null ? String(updated.standardRate) : null,
+      },
       ip,
       requestId,
     });

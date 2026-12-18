@@ -72,7 +72,7 @@ export default function ProductCatalogPage() {
       }
       setForm({ ...fresh, rateRupees: ((fresh.defaultRatePerQuintalPaise || 0) / 100).toFixed(2) });
     } else {
-      setForm({ sku: `PRD-${products.length + 1}`, name: '', category: categories[0], hsn: '100630', defaultUnit: 'Quintal', gstRate: 5, rateRupees: '4500', minStockKg: 2000 });
+      setForm({ sku: '', name: '', category: categories[0], hsn: '100630', defaultUnit: 'Quintal', gstRate: 5, rateRupees: '4500', minStockKg: 2000 });
     }
     setModalOpen(true);
   };
@@ -251,7 +251,12 @@ export default function ProductCatalogPage() {
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={form.id ? 'Edit Variety' : 'Add Product Variety'} size="md">
         <form onSubmit={handleSave} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="SKU" required value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+            <Input
+              label="SKU (Optional — Auto if blank)"
+              placeholder="Auto-generated if blank (e.g. PRD-0013)"
+              value={form.sku}
+              onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
+            />
             <Select label="Category" required options={categories} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           </div>
           <Input label="Variety Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />

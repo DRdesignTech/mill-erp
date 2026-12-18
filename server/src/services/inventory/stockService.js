@@ -6,7 +6,7 @@ const { parseCalendarDate, formatCalendarDate } = require('../../utils/dates');
 const { parsePagination } = require('../../utils/pagination');
 const { computeLineWeightKg, formatQty, parseStrictDecimal } = require('../purchases/purchaseCalculator');
 
-const POSITIVE_MOVEMENT_TYPES = new Set(['OPENING', 'PICKUP_RECEIPT', 'TRANSFER_IN', 'ADJUSTMENT_IN']);
+const POSITIVE_MOVEMENT_TYPES = new Set(['OPENING', 'PICKUP_RECEIPT', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'SALES_RETURN']);
 const NEGATIVE_MOVEMENT_TYPES = new Set(['PURCHASE_RETURN', 'DISPATCH', 'TRANSFER_OUT', 'ADJUSTMENT_OUT']);
 
 const postMovementHooks = [];

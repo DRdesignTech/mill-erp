@@ -35,16 +35,28 @@ async function createWarehouse(data, { actorUserId, ip = null, requestId = null 
     throw new AppError('CONFLICT', `Warehouse "${name}" already exists`);
   }
 
+  const customCode = data.code ? data.code.trim().toUpperCase() : null;
+  if (customCode) {
+    const codeDup = await prisma.warehouse.findFirst({
+      where: { code: { equals: customCode, mode: 'insensitive' } },
+    });
+    if (codeDup) {
+      throw new AppError('CONFLICT', `Warehouse code "${customCode}" already exists`);
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
     if (data.isDefault) {
       await tx.warehouse.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
     }
-    const code = await nextMasterCode(tx, 'WH');
+    const code = customCode || (await nextMasterCode(tx, 'WH'));
     const created = await tx.warehouse.create({
       data: {
         code,
         name,
         address: data.address ?? null,
+        capacityKg: data.capacityKg ?? null,
+        managerName: data.managerName ? data.managerName.trim() : null,
         isDefault: Boolean(data.isDefault),
         isActive: true,
         createdById: actorUserId,
@@ -56,7 +68,13 @@ async function createWarehouse(data, { actorUserId, ip = null, requestId = null 
       action: 'WAREHOUSE_CREATED',
       entityType: 'warehouse',
       entityId: created.id,
-      after: { code: created.code, name: created.name, isDefault: created.isDefault },
+      after: {
+        code: created.code,
+        name: created.name,
+        capacityKg: created.capacityKg !== null ? String(created.capacityKg) : null,
+        managerName: created.managerName,
+        isDefault: created.isDefault,
+      },
       ip,
       requestId,
     });
@@ -80,13 +98,30 @@ async function updateWarehouse(id, data, { actorUserId, ip = null, requestId = n
       throw new AppError('CONFLICT', `Warehouse "${data.name.trim()}" already exists`);
     }
   }
+  const targetCode = data.code !== undefined ? data.code.trim().toUpperCase() : existing.code;
+  if (data.code !== undefined && targetCode !== existing.code) {
+    const codeDup = await prisma.warehouse.findFirst({
+      where: { code: { equals: targetCode, mode: 'insensitive' }, NOT: { id } },
+    });
+    if (codeDup) {
+      throw new AppError('CONFLICT', `Warehouse code "${targetCode}" already exists`);
+    }
+  }
 
   return prisma.$transaction(async (tx) => {
     const updated = await tx.warehouse.update({
       where: { id },
       data: {
+        code: targetCode,
         name: data.name !== undefined ? data.name.trim() : existing.name,
         address: data.address !== undefined ? data.address : existing.address,
+        capacityKg: data.capacityKg !== undefined ? data.capacityKg : existing.capacityKg,
+        managerName:
+          data.managerName !== undefined
+            ? data.managerName
+              ? data.managerName.trim()
+              : null
+            : existing.managerName,
         version: { increment: 1 },
         updatedById: actorUserId,
       },
@@ -96,8 +131,20 @@ async function updateWarehouse(id, data, { actorUserId, ip = null, requestId = n
       action: 'WAREHOUSE_UPDATED',
       entityType: 'warehouse',
       entityId: updated.id,
-      before: { name: existing.name, address: existing.address },
-      after: { name: updated.name, address: updated.address },
+      before: {
+        code: existing.code,
+        name: existing.name,
+        address: existing.address,
+        capacityKg: existing.capacityKg !== null ? String(existing.capacityKg) : null,
+        managerName: existing.managerName,
+      },
+      after: {
+        code: updated.code,
+        name: updated.name,
+        address: updated.address,
+        capacityKg: updated.capacityKg !== null ? String(updated.capacityKg) : null,
+        managerName: updated.managerName,
+      },
       ip,
       requestId,
     });

@@ -127,7 +127,8 @@ async function submitForApproval(
   }
 
   const policy = await findMatchingPolicy(tx, entityType, amount);
-  if (!policy.levels || policy.levels.length === 0) {
+  const isAutoApprove = Boolean(policy.autoApprove) && (!policy.levels || policy.levels.length === 0);
+  if (!isAutoApprove && (!policy.levels || policy.levels.length === 0)) {
     throw new AppError('NO_APPROVAL_POLICY', `Matched policy "${policy.name}" has no approval levels`);
   }
 
@@ -137,6 +138,7 @@ async function submitForApproval(
     select: { roundNo: true },
   });
   const roundNo = (lastRound?.roundNo || 0) + 1;
+  const now = new Date();
 
   const request = await tx.approvalRequest.create({
     data: {
@@ -145,17 +147,22 @@ async function submitForApproval(
       policyId: policy.id,
       roundNo,
       amountAtSubmit: formatMoney(amount),
-      status: 'PENDING',
-      currentLevelNo: policy.levels[0].levelNo,
+      status: isAutoApprove ? 'APPROVED' : 'PENDING',
+      currentLevelNo: isAutoApprove ? null : policy.levels[0].levelNo,
       requestedById,
-      steps: {
-        create: policy.levels.map((lvl, idx) => ({
-          levelNo: lvl.levelNo,
-          approverRoleId: lvl.approverRoleId,
-          requireDistinctApprover: lvl.requireDistinctApprover,
-          status: idx === 0 ? 'PENDING' : 'WAITING',
-        })),
-      },
+      ...(isAutoApprove ? { completedAt: now } : {}),
+      ...(!isAutoApprove
+        ? {
+            steps: {
+              create: policy.levels.map((lvl, idx) => ({
+                levelNo: lvl.levelNo,
+                approverRoleId: lvl.approverRoleId,
+                requireDistinctApprover: lvl.requireDistinctApprover,
+                status: idx === 0 ? 'PENDING' : 'WAITING',
+              })),
+            },
+          }
+        : {}),
     },
     include: REQUEST_INCLUDE,
   });
@@ -180,6 +187,7 @@ async function submitForApproval(
       roundNo,
       policyId: policy.id,
       policyName: policy.name,
+      autoApprove: isAutoApprove,
       amountAtSubmit: formatMoney(amount),
     },
     ip: context.ip || null,
@@ -197,10 +205,103 @@ async function submitForApproval(
         voucherNumber,
         amount: formatMoney(amount),
         requestedById,
+        autoApproved: isAutoApprove,
         ...extraEventPayload,
       },
     });
+  }
 
+  if (isAutoApprove) {
+    const autoComment = `Auto-approved per policy "${policy.name}"`;
+    await tx.approvalAction.create({
+      data: {
+        requestId: request.id,
+        stepId: null,
+        action: 'AUTO_APPROVED',
+        actorId: null,
+        comment: autoComment,
+      },
+    });
+
+    const handler = getApprovalHandler(entityType);
+    let callbackResult = null;
+    if (typeof handler.onApproved === 'function') {
+      callbackResult = await handler.onApproved(
+        tx,
+        {
+          entityId,
+          request,
+          actorUserId: requestedById,
+          comment: autoComment,
+          isOwnerOverride: false,
+          isAutoApproved: true,
+        },
+        context
+      );
+    }
+
+    const hooks = postApprovalHooks.get(entityType) || [];
+    for (const hook of hooks) {
+      await hook(
+        tx,
+        {
+          entityId,
+          request,
+          actorUserId: requestedById,
+          comment: autoComment,
+          isOwnerOverride: false,
+          isAutoApproved: true,
+          callbackResult,
+        },
+        context
+      );
+    }
+
+    await logActivity(tx, {
+      userId: requestedById,
+      action: 'APPROVAL_AUTO_APPROVED',
+      entityType: entityType.toLowerCase(),
+      entityId,
+      after: {
+        requestId: request.id,
+        roundNo,
+        policyId: policy.id,
+        policyName: policy.name,
+        comment: autoComment,
+      },
+      ip: context.ip || null,
+      requestId: context.requestId || null,
+    });
+
+    if (eventPrefix) {
+      await emitDomainEvent(tx, {
+        type: `${eventPrefix}_APPROVED`,
+        entityType,
+        entityId,
+        payload: {
+          requestId: request.id,
+          roundNo,
+          voucherNumber: callbackResult?.voucherNumber || callbackResult?.receiptNumber || callbackResult?.invoiceNumber || voucherNumber,
+          amount: formatMoney(amount),
+          approvedById: null,
+          autoApproved: true,
+          ...extraEventPayload,
+        },
+      });
+    }
+
+    const completedReq = await tx.approvalRequest.findUnique({
+      where: { id: request.id },
+      include: REQUEST_INCLUDE,
+    });
+    return {
+      ...serializeApprovalRequest(completedReq),
+      autoApproved: true,
+      callbackResult,
+    };
+  }
+
+  if (eventPrefix) {
     const firstStep = request.steps[0];
     if (firstStep) {
       await emitDomainEvent(tx, {

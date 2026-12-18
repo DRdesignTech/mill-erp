@@ -333,3 +333,102 @@ ALTER TABLE "purchase_return_lines" DROP COLUMN IF EXISTS "warehouse_id";
 DELETE FROM "_prisma_migrations" WHERE migration_name IN ('20261217122000_m5_fix_balance_and_vehicle_triggers', '20261217115850_m5_pickup_and_inventory');
 ```
 *(Restore `next_voucher_number` from `20261215104650_m4_excel_automation/migration.sql` if removing `'DSP'`, `'TRF'`, `'ADJ'`, `'OPS'`.)*
+
+---
+
+## M6 — Sales & Money Part A Tables (`20261218051751_m6_part_a_sales_receipts_settlements`)
+
+| Table | Purpose | Key Constraints, Triggers & Indexes |
+| --- | --- | --- |
+| `payment_mode_rules` | Admin-configurable payment reference rules per mode (`CASH`, `UPI`, `NEFT`, `RTGS`, `IMPS`, `BANK_TRANSFER`, `CHEQUE`, `OTHER`) | Unique `mode`, `CHECK` on rule values (`OPTIONAL`, `RECOMMENDED`, `REQUIRED`) |
+| `settlements` | Append-only allocation ledger linking sources (`RECEIPT`, `CREDIT_NOTE`, `SALES_RETURN`, `PAYMENT`, `DEBIT_NOTE`, `PURCHASE_RETURN`) to targets (`SALES_INVOICE`, `PURCHASE`) | Unique `reverses_settlement_id`, `CHECK` on `amount != 0` & source/target types, trigger `trg_settlements_no_delete` blocks `DELETE`; indexed on `(source_type, source_id)` and `(target_type, target_id)` |
+| `sales_invoices` | Tax invoice header (`INV/26-27/XXXX` on submit), GST totals (`cgst_total`, `sgst_total`, `igst_total`), stock dispatch mode, `paid_amount`, `payment_status`, `pdf_storage_key` | Unique `voucher_number`, `CHECK` on statuses/non-negative totals & `paid_amount <= grand_total`; GIN trigram index on `voucher_number` & `customer_gstin` |
+| `sales_invoice_lines` | Invoice line items with `hsn_code`, `gst_rate`, `cgst_amount`, `sgst_amount`, `igst_amount`, `weight_kg`, `warehouse_id` | Unique `(invoice_id, line_no)`, `CHECK` on positive quantity/rate and valid `unit` |
+| `sales_invoice_share_links` | Tokenised public PDF sharing links (`token_hash`, `expires_at`, `max_downloads`, `download_count`, `revoked_at`) | Unique `token_hash`, FK `invoice_id -> sales_invoices` |
+| `receipts` | Customer receipt vouchers (`RCT/26-27/XXXX` on submit) with strict text `utr`/`rrn`/`transaction_id`, `allocated_amount`, `reconciliation_status` | Unique `voucher_number`, `CHECK` on statuses/`reconciliation_status`, partial indexes on `utr`, `rrn`, `(transaction_id, received_amount)` for active receipts |
+| *(Altered)* `parties`, `approval_policies`, `stock_documents` | Added `parties.state_code`, `approval_policies.auto_approve`, `stock_documents.source_type`/`source_id` | Updated `chk_approval_actions_action` (`AUTO_APPROVED`), `stock_movements` checks (`SALES_INVOICE`, `SALES_RETURN`), and `next_voucher_number` (`CRN`, `DBN`, `SRT`) |
+
+---
+
+## M6 — Sales & Money Part B Tables (`20261218062500_m6_part_b_payments_expenses_notes_returns`)
+
+| Table | Purpose | Key Constraints & Indexes |
+| --- | --- | --- |
+| `payments` | Vendor payments & customer refunds (`PAY/26-27/XXXX`) with text payment refs & reconciliation lock | Unique `payment_number` & `journal_entry_id`; `CHECK` on `payee_type`, `amount > 0`, allocation bounds, modes, status, `reconciliation_status`; partial indexes on active `utr_norm`, `rrn_norm`, `(transaction_id_norm, amount)` |
+| `expense_categories` | SOW's 9 seeded operating expense categories + admin custom categories linked to GL `accounts` | Unique `code` & `name`, FK `account_id -> accounts` |
+| `expenses` | Mill operating expenses (`EXP/26-27/XXXX`) paid via cash or bank with optional input GST breakup | Unique `expense_number` & `journal_entry_id`; `CHECK` on `amount > 0`, GST non-negative, modes, status, `reconciliation_status`; partial indexes on active `utr_norm`, `rrn_norm` |
+| `adjustment_notes` | `SALES_CREDIT` (`CRN`), `SALES_DEBIT` (`DBN`), `PURCHASE_DEBIT` (`DBN`), `PURCHASE_CREDIT` (`CRN`) notes | Unique `note_number` & `journal_entry_id`; `CHECK` on `note_type`, `reason_category`, positive amounts, allocation bounds & status; indexed on `(reference_type, reference_id)` |
+| `sales_returns` | Customer goods returns linked to `APPROVED` sales invoices (`SRT/26-27/XXXX`) | Unique `return_number` & `journal_entry_id`; `CHECK` on totals, allocation bounds & status |
+| `sales_return_lines` | Per-line returned quantities & weights validated against original `sales_invoice_lines` | Unique `(sales_return_id, line_no)`, `CHECK` on positive weights/qty & valid unit |
+
+### Manual Rollback (M6 Part B + Part A)
+```sql
+DROP TABLE IF EXISTS "sales_return_lines";
+DROP TABLE IF EXISTS "sales_returns";
+DROP TABLE IF EXISTS "adjustment_notes";
+DROP TABLE IF EXISTS "expenses";
+DROP TABLE IF EXISTS "expense_categories";
+DROP TABLE IF EXISTS "payments";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261218062500_m6_part_b_payments_expenses_notes_returns';
+```
+*(Follow with `DROP TABLE receipts, sales_invoice_share_links, sales_invoice_lines, sales_invoices, settlements, payment_mode_rules` and trigger/function restore from `20261217122000` if rolling back Part A as well.)*
+
+
+---
+
+## M7 — Books, Valuation & Year-End Closing Part A (`20261218070000_m7_part_a_books_valuation_closing` & `20261218091500_m7_part_a_closing_trigger_fix`)
+
+| Table / Object | Purpose | Key Constraints, Triggers & Indexes |
+| --- | --- | --- |
+| `stock_valuations` | Append-only point-in-time closing stock valuation headers | `CHECK` on `method` (`MANUAL`, `WEIGHTED_AVERAGE`) & `total_value >= 0`; trigger `trg_stock_valuations_append_only` blocks `UPDATE`/`DELETE`; indexed on `(as_on_date, created_at)` |
+| `stock_valuation_lines` | Product-level valuation weights & rates (`Decimal(14,4)`) | Unique `(valuation_id, product_id)`, `CHECK` on non-negative `quantity_kg`, `rate_per_kg`, `value`; trigger `trg_stock_valuation_lines_append_only` blocks `UPDATE`/`DELETE` |
+| `financial_years` *(altered)* | Added `closed_by_id`, `closed_at`, `closing_note`, `closing_entry_id` | Unique `closing_entry_id` FK -> `journal_entries`, `closed_by_id` FK -> `users` |
+| `journal_entries` *(altered)* | Added `'CLOSING'` to `voucher_type` CHECK & trigger exception for `CLOSING` / `CLOSING` reversals | `enforce_journal_entry_rules()` allows `CLOSING` (and `REVERSAL` of `CLOSING`) on `entry_date <= lock_date` while enforcing period lock on all normal vouchers |
+| `expenses` *(altered)* | Extended `chk_expenses_reconciliation_status` with `'NOT_APPLICABLE'` | Cash expenses default to `NOT_APPLICABLE` instead of `NOT_RECONCILED` |
+| Performance Indexes | Report scan & bank-rec lookup acceleration | `idx_journal_entries_voucher_date`, `idx_journal_lines_entry_account`, `idx_receipts_reconciled_date`, `idx_payments_reconciled_date`, `idx_expenses_reconciled_date` |
+
+### Measured SQL Performance Benchmark (200,000 `journal_lines`, 100,000 `journal_entries`, local PostgreSQL)
+- **End-to-end API response times**: `day-book` (`461 ms`), `cash-book` (`1550 ms`), `general-ledger` (`450 ms`), `trial-balance` (`420 ms`), `profit-and-loss` (`497 ms`), `balance-sheet` (`898 ms`).
+- **Trial Balance / Aggregate SQL `EXPLAIN (ANALYZE, BUFFERS)`**: `Finalize GroupAggregate` -> `Gather Merge` -> `Partial HashAggregate` + `Parallel Hash Join` executed in `375.187 ms` (`Planning Time: 3.038 ms`, `Buffers: shared hit=7034`).
+
+### Manual Rollback (M7 Part A)
+```sql
+DROP TRIGGER IF EXISTS "trg_stock_valuation_lines_append_only" ON "stock_valuation_lines";
+DROP TRIGGER IF EXISTS "trg_stock_valuations_append_only" ON "stock_valuations";
+DROP FUNCTION IF EXISTS prevent_stock_valuation_mutation();
+DROP TABLE IF EXISTS "stock_valuation_lines";
+DROP TABLE IF EXISTS "stock_valuations";
+ALTER TABLE "financial_years" DROP COLUMN IF EXISTS "closing_entry_id", DROP COLUMN IF EXISTS "closing_note", DROP COLUMN IF EXISTS "closed_at", DROP COLUMN IF EXISTS "closed_by_id";
+DROP INDEX IF EXISTS "idx_expenses_reconciled_date", "idx_payments_reconciled_date", "idx_receipts_reconciled_date", "idx_journal_lines_entry_account", "idx_journal_entries_voucher_date";
+DELETE FROM "_prisma_migrations" WHERE migration_name IN ('20261218091500_m7_part_a_closing_trigger_fix', '20261218070000_m7_part_a_books_valuation_closing');
+```
+*(Restore `enforce_journal_entry_rules()` from `202612140002_m2_accounting_triggers_and_series` if rolling back completely.)*
+
+
+---
+
+## M7 — Bank Statements & Reconciliation Part B (`20261218100000_m7_part_b_bank_statements_reconciliation`)
+
+| Table | Purpose | Key Constraints, Triggers & Indexes |
+| --- | --- | --- |
+| `bank_statements` | Uploaded statement files (`BST/26-27/XXXX`), period bounds, opening/closing balance, counts & `balance_check_passed` | Unique `statement_number`, `CHECK` on `size_bytes > 0`, `format`, `status`; indexes on `(company_bank_account_id, period_to)`, `sha256`, `status` |
+| `bank_statement_rows` | Normalized statement lines (`debit`/`credit`/`running_balance`), `extracted_refs` (JSONB), `row_hash`, `raw_data` | `CHECK` on `debit > 0 XOR credit > 0` & `match_status`; trigger `trg_bank_statement_rows_raw_immutable` protects `raw_data`; GIN index `idx_bank_statement_rows_refs_gin` |
+| `bank_statement_row_edits` | Immutable audit log for manual row edits | Trigger `trg_bank_statement_row_edits_append_only` blocks `UPDATE` and `DELETE` |
+| `bank_matches` | Auto-suggested, manual, bulk, approved, rejected, or unmatched bank reconciliations | `CHECK` on `match_type` and `status`; indexed on `(statement_id, status)` and `(company_bank_account_id, status)` |
+| `bank_match_lines` | Links `BANK` rows to `BOOK` items (`RECEIPT`, `PAYMENT`, `EXPENSE`, `JOURNAL_ENTRY`) | Partial unique indexes `uq_bank_match_lines_approved_bank_row` and `uq_bank_match_lines_approved_book_item` (`WHERE is_approved = true`) guarantee no double-approved match |
+| `bank_statement_templates` | Reusable column mapping & date format templates per bank/account | Indexed on `(company_bank_account_id, is_active)` |
+| `bank_party_aliases` | Learned narration-to-party mappings | Unique `alias_norm`, FK `party_id -> parties` |
+| `bank_match_events` | Append-only match/row audit event trail | Trigger `trg_bank_match_events_append_only` blocks `UPDATE` and `DELETE` |
+| `next_voucher_number` *(updated)* | Added `'BST'` to valid voucher series whitelist | Allocates `BST/{FY}/0001` atomically |
+
+### Manual Rollback (M7 Part B)
+```sql
+DROP TRIGGER IF EXISTS "trg_bank_match_events_append_only" ON "bank_match_events";
+DROP TRIGGER IF EXISTS "trg_bank_statement_row_edits_append_only" ON "bank_statement_row_edits";
+DROP TRIGGER IF EXISTS "trg_bank_statement_rows_raw_immutable" ON "bank_statement_rows";
+DROP FUNCTION IF EXISTS prevent_bank_audit_mutation();
+DROP FUNCTION IF EXISTS prevent_bank_row_raw_data_mutation();
+DROP TABLE IF EXISTS "bank_match_events", "bank_party_aliases", "bank_match_lines", "bank_matches", "bank_statement_row_edits", "bank_statement_rows", "bank_statements", "bank_statement_templates";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261218100000_m7_part_b_bank_statements_reconciliation';
+```
+*(Restore `next_voucher_number` from `20261218051751_m6_part_a_sales_receipts_settlements` if rolling back `'BST'`.)*

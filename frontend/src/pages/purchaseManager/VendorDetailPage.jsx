@@ -4,9 +4,10 @@ import { useParams, useNavigate } from 'react-router';
 import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
 import { vendorsSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
+import * as salesFinanceService from '@/services/salesFinanceService';
 import { fetchVendorPurchaseHistoryThunk } from '@/store/thunks/purchaseThunks';
 import { selectVendorBalances, selectLedgerPostings, selectAllDocuments } from '@/store/selectors/erpSelectors';
-import { formatINR, formatDate, maskSensitive } from '@/utils/formatters';
+import { formatINR, formatDate, maskSensitive, toPaise } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
@@ -25,6 +26,8 @@ export default function VendorDetailPage() {
   const { can } = usePermission();
   const storeVendor = useSelector((state) => vendorsSelectors.selectById(state, id));
   const [summary, setSummary] = useState(null);
+  const [liveOutstanding, setLiveOutstanding] = useState(null);
+  const [paymentHistory, setPaymentHistory] = useState([]);
   const vendor = summary?.party || storeVendor;
 
   const vendorHistory = useSelector((state) => state.purchases.vendorHistory);
@@ -36,6 +39,8 @@ export default function VendorDetailPage() {
   useEffect(() => {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
+    salesFinanceService.fetchVendorOutstanding(id).then(setLiveOutstanding).catch(() => {});
+    salesFinanceService.fetchVendorPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
     dispatch(fetchVendorPurchaseHistoryThunk({ vendorId: id, params: { pageSize: 50 } }));
   }, [dispatch, id]);
   const balances = useSelector(selectVendorBalances);
@@ -43,7 +48,15 @@ export default function VendorDetailPage() {
   const allDocs = useSelector(selectAllDocuments);
   const [tab, setTab] = useState('overview');
 
-  const bal = balances[id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, returnsPaise: 0, balancePaise: 0 };
+  const bal = liveOutstanding
+    ? {
+        openingPaise: toPaise(liveOutstanding.openingBalance || 0),
+        purchasedPaise: toPaise(liveOutstanding.totalPurchased || 0),
+        paidPaise: toPaise(liveOutstanding.totalPaid || 0),
+        returnsPaise: toPaise(liveOutstanding.totalReturns || liveOutstanding.totalDebits || 0),
+        balancePaise: toPaise(liveOutstanding.totalOutstanding ?? liveOutstanding.netOutstanding ?? 0),
+      }
+    : balances[id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, returnsPaise: 0, balancePaise: 0 };
   const showSensitive = can('vendors.sensitive');
 
   const ledgerRows = useMemo(
@@ -171,17 +184,34 @@ export default function VendorDetailPage() {
       )}
 
       {tab === 'outstanding' && (
-        <DataTable
-          data={purchases.filter((p) => p.status === 'Approved' && p.paymentStatus !== 'Paid')}
-          onRowClick={(r) => navigate(`/purchases/${r.id}`)}
-          columns={[
-            { key: 'voucherNumber', label: 'Voucher #' },
-            { key: 'date', label: 'Bill Date', render: (r) => formatDate(r.date) },
-            { key: 'dueDate', label: 'Due Date', render: (r) => formatDate(r.dueDate) },
-            { key: 'finalAmountPaise', label: 'Amount', align: 'right', render: (r) => formatINR(r.finalAmountPaise) },
-            { key: 'paymentStatus', label: 'Status', render: (r) => <Badge status={r.paymentStatus} /> },
-          ]}
-        />
+        <div className="space-y-4">
+          <DataTable
+            data={purchases.filter((p) => (p.status === 'Approved' || p.rawStatus === 'APPROVED') && p.paymentStatus !== 'PAID' && p.paymentStatus !== 'Paid')}
+            onRowClick={(r) => navigate(`/purchases/${r.id}`)}
+            columns={[
+              { key: 'voucherNumber', label: 'Voucher #' },
+              { key: 'date', label: 'Bill Date', render: (r) => formatDate(r.date) },
+              { key: 'dueDate', label: 'Due Date', render: (r) => formatDate(r.dueDate) },
+              { key: 'finalAmountPaise', label: 'Amount', align: 'right', render: (r) => formatINR(r.finalAmountPaise) },
+              { key: 'paymentStatus', label: 'Status', render: (r) => <Badge status={r.paymentStatus} /> },
+            ]}
+          />
+          {paymentHistory.length > 0 && (
+            <Card title="Recent Payments History">
+              <DataTable
+                data={paymentHistory.map(salesFinanceService.normalizePayment)}
+                columns={[
+                  { key: 'voucherNumber', label: 'Payment #', render: (r) => <span className="font-bold">{r.voucherNumber}</span> },
+                  { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
+                  { key: 'mode', label: 'Mode' },
+                  { key: 'utr', label: 'UTR / RRN', render: (r) => r.utr || r.rrn || '—' },
+                  { key: 'amountPaise', label: 'Amount', align: 'right', render: (r) => formatINR(r.amountPaise) },
+                  { key: 'status', label: 'Status', render: (r) => <Badge status={r.status} /> },
+                ]}
+              />
+            </Card>
+          )}
+        </div>
       )}
 
       {tab === 'documents' && (

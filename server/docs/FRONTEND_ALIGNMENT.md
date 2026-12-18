@@ -148,3 +148,53 @@ Inspected (read-only) `frontend/src/dummyData/pickups.js`, `frontend/src/dummyDa
 ### Questions for Frontend / Client Confirmation
 - Should `PickupListPage` show both active-vehicle conflicts and overdue badges using backend `isOverdue` and `varianceFlag` booleans directly?
 - Confirm unit display preference on `StockOverviewPage` (KG + Quintal + Bag equivalents are all returned as strings by `GET /api/v1/stock`).
+
+---
+
+## M6 — Sales & Money Alignment (Read-Only Inspection)
+
+Inspected (read-only) `frontend/src/pages/sales/` (`InvoiceFormPage.jsx`, `InvoiceDetailPage.jsx`, `ReceiptFormPage.jsx`, `ReceiptDetailPage.jsx`), `frontend/src/pages/accountant/` (`PaymentsPage.jsx`, `ExpensesPage.jsx`), `frontend/src/components/finance/PaymentDetailsForm.jsx`, and `frontend/src/utils/permissions.js`. Nothing outside `server/` was modified.
+
+### M6 Part A Matches
+- **GST Split & Server Calculation**: Frontend `InvoiceFormPage.jsx` displays CGST/SGST (intra-state) vs IGST (inter-state), freight/loading/other charges, and round-off, matching `POST /api/v1/sales-invoices/calculate`.
+- **Payment Mode & Reference Fields**: Frontend `PaymentDetailsForm.jsx` captures `paymentMode`, `transactionId`, `rrn`, `utr`, `transactionDate`, `counterpartyBank`, `counterpartyUpi`, `instrumentNumber`, `instrumentDate`, and multiple screenshot attachments — aligned 1:1 with `POST /api/v1/receipts` and `/finance/payment-mode-rules`.
+- **Reconciled Lock & Allocations**: `ReceiptDetailPage.jsx` models `RECONCILED` read-only protection, invoice allocations (`allocations[]`), and multi-screenshot previews.
+
+### M6 Part A Differences & Integration Notes
+1. **Money & Weight Serialization**: API returns monetary totals/GST/rates as 2-decimal strings (`"12500.00"`) and weights as 3-decimal strings (`"1000.000"`). Convert at the frontend service layer before `formatINR(paise)` formatting.
+2. **Inline Sandboxed Attachment Previews**: For `<img src>` and PDF screenshot modal previews, use `GET /receipts/:id/attachments/:attId/url` (signed token URLs) or `GET .../preview` with `Authorization` blob fetch; all preview responses carry `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
+3. **Duplicate / Warning Confirmation Prompts**: `POST /receipts` returns structured `422` (`VALIDATION_ERROR` with warning items when `acknowledgeWarnings` is false) or `409 DUPLICATE_PAYMENT_REFERENCE` (`confirmDuplicate: true` required) so the UI can display explicit confirmation modals instead of silently saving dubious UTR/RRN inputs.
+4. **Public Customer Invoice Share**: `POST /sales-invoices/:id/share` returns `{ shareUrl, token, expiresAt, maxDownloads }`; `/api/v1/public/invoices/:token` serves the PDF unauthenticated under `publicShareLimiter`.
+
+### M6 Part B Notes for Frontend Wiring (Payments, Expenses, Notes & Sales Returns)
+1. **Vendor Payments & Customer Refunds**: `PaymentsPage.jsx` should post vendor payments to `POST /api/v1/payments` (`payeeType: 'VENDOR'`) or direct per-purchase payments to `POST /api/v1/purchases/:id/payments`, and customer refunds (`payeeType: 'CUSTOMER'`) when a customer carries excess credit (`outstanding.ledgerBalance < 0`). Handle `422 NEGATIVE_CASH_BLOCKED` and `warnings[]` (`NEGATIVE_CASH_WARNING` / `BANK_OVERDRAFT_WARNING`).
+2. **Expenses & Custom Categories**: Populate category dropdowns from `GET /api/v1/expense-categories` (seeded with the 9 SOW categories); Admin/Accountant category additions auto-provision an Expense GL account if `accountId` is omitted. Wire expense breakdown analytics to `GET /api/v1/reports/expenses/by-category`.
+3. **M5 Weight Shortage Debit Notes**: On Purchase Detail / Notes creation (`NoteForm`), fetch `GET /api/v1/purchases/:id/weight-difference` to auto-prefill `suggestedNotePayload` (`PURCHASE_DEBIT`) when delivered pickups recorded a weight shortage.
+4. **Sales Returns & Auto-Settlement**: `SalesReturn` submission requires line-level `invoiceLineId` + `warehouseId`, blocks quantities exceeding remaining unreturned weight (`422 RETURN_EXCEEDS_INVOICE`), and on approval automatically updates godown stock (`SALES_RETURN`) and invoice `balanceAmount`.
+5. **Vendor Ageing & Overdue Badges**: Use `GET /api/v1/vendors/:id/outstanding`, `GET /api/v1/vendors/:id/payment-history`, and `GET /api/v1/reports/vendor-outstanding` cleanly with string rupees converted to paise only for UI currency formatting.
+
+
+---
+
+## M7 — Part A Books, Statements, GST & Closing Alignment (Read-Only Inspection)
+
+Inspected (read-only) `frontend/src/pages/books/BooksPage.jsx` and `frontend/src/pages/financials/FinancialStatementsPage.jsx`.
+
+### Matches & Integration Notes
+1. **Books Workspace Tabs**: `BooksPage.jsx` models Day Book, Cash Book, Bank Book, General Ledger, and Account Statement views matching `/api/v1/books/day-book`, `/cash-book`, `/bank-book`, `/general-ledger`, and `/accounts/:id/statement`. Ensure Cash Book displays the `negativeBalanceDates` warning banner when cash drops below `0.00` on any day, and Bank Book shows masked `accountNumberMasked` (`****1234`) plus `reconciliationStatus` badges from M6.
+2. **Financial Statements & Stock Valuation Prompt**: `FinancialStatementsPage.jsx` renders Trading & P&L, Balance Sheet, Trial Balance, and Stock Valuation controls. Check `warnings` for `STOCK_NOT_VALUED` (showing a prompt/link to `/stock-valuation`) and `OPENING_BALANCE_UNADJUSTED` (`3999`). Use `difference === "0.00"` / `isBalanced` directly rather than summing rounded UI values.
+3. **Year-End Closing Flow**: Expose `POST /api/v1/financial-years/:id/close` for Owner (`OW`) and Accountant (`AC`), displaying structured `422 PENDING_DOCUMENTS_IN_YEAR` counts (`details.counts`) or `LOCK_DATE_BEFORE_YEAR_END` / `STOCK_NOT_VALUED` links so staff can resolve blockers cleanly; restrict `POST /api/v1/financial-years/:id/reopen` strictly to Owner (`OW`) with a mandatory reason prompt.
+4. **GST Registers Tie-Out**: Display `ledgerTieOut.isMatched` and `ledgerTieOut.difference` on `sales-register`, `purchase-register`, and `summary` screens, and handle `gstApplicable: false` gracefully for Composition/Unregistered companies.
+
+
+---
+
+## M7 — Part B Bank Statements & Reconciliation Alignment (Read-Only Inspection)
+
+Inspected (read-only) `frontend/src/pages/bank/BankStatementsPage.jsx` and `frontend/src/pages/bank/BankReconcilePage.jsx`.
+
+### Matches & Integration Notes
+1. **Statement Upload & Mapping Modal**: Wire `BankStatementsPage.jsx` file uploads to `POST /api/v1/bank/statements` (`bankAccountId` mapped to `companyBankAccountId`, optional `pdfPassword` prompt when `422 PDF_PASSWORD_REQUIRED` or `status === 'FAILED'` with `failureCode === 'PDF_PASSWORD_REQUIRED'`). When `status === 'NEEDS_MAPPING'`, display `headerInfo.sampleRows` & column pickers to `POST /api/v1/bank/statements/:id/reprocess` (with optional `saveTemplateName`).
+2. **Warnings & Review Flags**: Surface clear badges when `balanceCheckPassed === false` (`NEEDS_REVIEW`, `BALANCE_BREAK`, `STATEMENT_GAP`) and `isDuplicateRow === true`.
+3. **Reconciliation Workbench**: Connect `BankReconcilePage.jsx` tabs to `/bank/statements/:id/matches`, `/bank/reconciliation/bank-items`, `/bank/reconciliation/book-items`, `POST /bank/matches/:id/approve`, `POST /bank/matches/manual`, `POST /bank/matches/:id/unmatch` (mandatory reason dialog), and `POST /bank/rows/:id/create-voucher` (prefilled Expense `6007 Bank Charges` / Receipt / Payment / Contra).
+4. **BRS Summary Card**: Render `GET /api/v1/bank/reconciliation` showing all 4 timing/unposted buckets (`lessUnpresentedDeposits`, `addUnpresentedPayments`, `addBankCreditsNotInBooks`, `lessBankDebitsNotInBooks`), `derivedBankBalance` vs `statementBalance`, and `difference` (`"0.00"`).

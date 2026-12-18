@@ -1,8 +1,19 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
 import { LuPrinter, LuChartBar, LuArrowLeft } from 'react-icons/lu';
 import { REPORT_DEFINITIONS } from '@/utils/reportConfigs';
+import * as salesFinanceService from '@/services/salesFinanceService';
+import { rupeesStringToPaise } from '@/services/accountingService';
+import {
+  fetchSalesInvoicesThunk,
+  fetchReceiptsThunk,
+  fetchPaymentsThunk,
+  fetchExpensesThunk,
+} from '@/store/thunks/salesFinanceThunks';
+import { fetchProfitAndLossThunk } from '@/store/slices/accountingSlice';
+import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
+import { fetchPickupsThunk } from '@/store/thunks/pickupThunks';
 import {
   vendorsSelectors,
   customersSelectors,
@@ -15,7 +26,7 @@ import {
   selectFinancialStatements,
 } from '@/store/selectors/erpSelectors';
 import { PAYMENT_MODES, TODAY_ISO } from '@/utils/constants';
-import { formatINR } from '@/utils/formatters';
+import { formatINR, toPaise } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
@@ -29,6 +40,7 @@ import Button from '@/components/ui/Button';
 export default function ReportsPage() {
   const { type } = useParams();
   const navigate = useNavigate();
+  const dispatch = useDispatch();
   const { can } = usePermission();
 
   const visibleReports = useMemo(
@@ -37,6 +49,10 @@ export default function ReportsPage() {
   );
 
   const activeConfig = visibleReports.find((r) => r.key === type) || null;
+  const [liveCustOutstanding, setLiveCustOutstanding] = useState([]);
+  const [liveVendOutstanding, setLiveVendOutstanding] = useState([]);
+  const [liveExpByCat, setLiveExpByCat] = useState([]);
+  const pnlLive = useSelector((state) => state.accounting.profitAndLoss);
 
   const vendors = useSelector(vendorsSelectors.selectAll);
   const customers = useSelector(customersSelectors.selectAll);
@@ -71,6 +87,26 @@ export default function ReportsPage() {
     setFilter('page', 1);
   }, [type, fromDate, toDate, vendorId, customerId, productId, mode, employee, vehicle, status, setFilter]);
 
+  useEffect(() => {
+    if (!activeConfig) return;
+    if (activeConfig.key === 'purchase') dispatch(fetchPurchasesThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'pickup' || activeConfig.key === 'transportation') dispatch(fetchPickupsThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'sales') dispatch(fetchSalesInvoicesThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'receipt') dispatch(fetchReceiptsThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'payment') dispatch(fetchPaymentsThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'expense') {
+      dispatch(fetchExpensesThunk({ pageSize: 100 }));
+      salesFinanceService.fetchExpensesByCategoryReport({ from: fromDate, to: toDate }).then((r) => setLiveExpByCat(Array.isArray(r) ? r : r?.items || [])).catch(() => {});
+    }
+    if (activeConfig.key === 'outstanding' || activeConfig.key === 'customer-ledger' || activeConfig.key === 'vendor-ledger') {
+      salesFinanceService.fetchCustomerOutstandingReport({ pageSize: 100 }).then((r) => setLiveCustOutstanding(r?.report?.items || r?.report || [])).catch(() => {});
+      salesFinanceService.fetchVendorOutstandingReport({ pageSize: 100 }).then((r) => setLiveVendOutstanding(r?.report?.items || r?.report || [])).catch(() => {});
+    }
+    if (activeConfig.key === 'profit-loss') {
+      dispatch(fetchProfitAndLossThunk({ from: fromDate, to: toDate }));
+    }
+  }, [dispatch, activeConfig, fromDate, toDate]);
+
   const rawRows = useMemo(() => {
     if (!activeConfig) return [];
     switch (activeConfig.key) {
@@ -90,21 +126,43 @@ export default function ReportsPage() {
           productName: i.lines?.[0]?.productName || '—',
         }));
       case 'vendor-ledger':
-        return vendors.map((v) => ({
-          id: v.id,
-          vendorId: v.id,
-          code: v.code,
-          name: v.name,
-          ...(vendorBal[v.id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, balancePaise: 0 }),
-        }));
+        return liveVendOutstanding.length > 0
+          ? liveVendOutstanding.map((v) => ({
+              id: v.vendorId || v.partyId || v.id,
+              vendorId: v.vendorId || v.partyId || v.id,
+              code: v.vendorCode || v.code || '—',
+              name: v.vendorName || v.name || '—',
+              openingPaise: toPaise(v.openingBalance || 0),
+              purchasedPaise: toPaise(v.totalPurchased || v.totalBilled || 0),
+              paidPaise: toPaise(v.totalPaid || 0),
+              balancePaise: toPaise(v.outstandingAmount ?? v.netOutstanding ?? v.balance ?? 0),
+            }))
+          : vendors.map((v) => ({
+              id: v.id,
+              vendorId: v.id,
+              code: v.code,
+              name: v.name,
+              ...(vendorBal[v.id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, balancePaise: 0 }),
+            }));
       case 'customer-ledger':
-        return customers.map((c) => ({
-          id: c.id,
-          customerId: c.id,
-          code: c.code,
-          name: c.name,
-          ...(customerBal[c.id] || { openingPaise: 0, invoicedPaise: 0, receivedPaise: 0, balancePaise: 0 }),
-        }));
+        return liveCustOutstanding.length > 0
+          ? liveCustOutstanding.map((c) => ({
+              id: c.customerId || c.partyId || c.id,
+              customerId: c.customerId || c.partyId || c.id,
+              code: c.customerCode || c.code || '—',
+              name: c.customerName || c.name || '—',
+              openingPaise: toPaise(c.openingBalance || 0),
+              invoicedPaise: toPaise(c.totalInvoiced || 0),
+              receivedPaise: toPaise(c.totalReceived || 0),
+              balancePaise: toPaise(c.outstandingAmount ?? c.netOutstanding ?? c.balance ?? 0),
+            }))
+          : customers.map((c) => ({
+              id: c.id,
+              customerId: c.id,
+              code: c.code,
+              name: c.name,
+              ...(customerBal[c.id] || { openingPaise: 0, invoicedPaise: 0, receivedPaise: 0, balancePaise: 0 }),
+            }));
       case 'pickup':
       case 'transportation':
         return pickups.map((p) => ({ ...p, date: p.pickupDate }));
@@ -125,28 +183,65 @@ export default function ReportsPage() {
           reconStatus: r.reconciled ? 'Matched' : 'Not reconciled',
         }));
       case 'expense':
-        return expenses;
+        return expenses.length > 0
+          ? expenses
+          : liveExpByCat.map((c, i) => ({
+              id: c.categoryId || i,
+              voucherNumber: c.categoryCode || 'CAT',
+              date: toDate,
+              category: c.categoryName || c.name,
+              payeeName: `${c.count || 0} voucher(s)`,
+              mode: '—',
+              amountPaise: toPaise(c.totalAmount || 0),
+            }));
       case 'outstanding':
-        return [
-          ...customers
-            .map((c) => ({ id: `c-${c.id}`, partyType: 'Customer (Receivable)', partyName: c.name, balancePaise: customerBal[c.id]?.balancePaise || 0 }))
-            .filter((x) => x.balancePaise > 0),
-          ...vendors
-            .map((v) => ({ id: `v-${v.id}`, partyType: 'Vendor (Payable)', partyName: v.name, balancePaise: vendorBal[v.id]?.balancePaise || 0 }))
-            .filter((x) => x.balancePaise > 0),
-        ];
+        return (liveCustOutstanding.length > 0 || liveVendOutstanding.length > 0)
+          ? [
+              ...liveCustOutstanding.map((c) => ({
+                id: `c-${c.customerId || c.id}`,
+                partyType: 'Customer (Receivable)',
+                partyName: c.customerName || c.name,
+                balancePaise: toPaise(c.outstandingAmount ?? c.netOutstanding ?? c.balance ?? 0),
+              })).filter((x) => x.balancePaise > 0),
+              ...liveVendOutstanding.map((v) => ({
+                id: `v-${v.vendorId || v.id}`,
+                partyType: 'Vendor (Payable)',
+                partyName: v.vendorName || v.name,
+                balancePaise: toPaise(v.outstandingAmount ?? v.netOutstanding ?? v.balance ?? 0),
+              })).filter((x) => x.balancePaise > 0),
+            ]
+          : [
+              ...customers
+                .map((c) => ({ id: `c-${c.id}`, partyType: 'Customer (Receivable)', partyName: c.name, balancePaise: customerBal[c.id]?.balancePaise || 0 }))
+                .filter((x) => x.balancePaise > 0),
+              ...vendors
+                .map((v) => ({ id: `v-${v.id}`, partyType: 'Vendor (Payable)', partyName: v.name, balancePaise: vendorBal[v.id]?.balancePaise || 0 }))
+                .filter((x) => x.balancePaise > 0),
+            ];
       case 'bank-reconciliation':
-        return bankStatements.flatMap((s) => s.rows.map((r) => ({ ...r, statementFile: s.fileName })));
-      case 'profit-loss':
+        return bankStatements.flatMap((s) => (s.rows || []).map((r) => ({ ...r, statementFile: s.fileName || s.originalName })));
+      case 'profit-loss': {
+        const p = pnlLive?.primary || pnlLive;
+        if (p?.summary) {
+          return [
+            { id: 'net-sales', group: 'Trading Revenue', name: 'Net Sales', amountPaise: rupeesStringToPaise(p.summary.netSales) },
+            { id: 'cogs', group: 'Trading Cost', name: 'Cost of Goods Sold', amountPaise: rupeesStringToPaise(p.summary.cogs) },
+            { id: 'gp', group: 'Gross Profit', name: 'Gross Profit', amountPaise: rupeesStringToPaise(p.summary.grossProfit) },
+            { id: 'oi', group: 'Other Income', name: 'Other Income', amountPaise: rupeesStringToPaise(p.summary.otherIncome) },
+            { id: 'ie', group: 'Indirect Expenses', name: 'Indirect Expenses', amountPaise: rupeesStringToPaise(p.summary.indirectExpenses) },
+            { id: 'np', group: 'Summary', name: 'Net Profit / (Loss)', amountPaise: rupeesStringToPaise(p.summary.netProfit) },
+          ];
+        }
         return [
           ...fs.incomeRows.map((r) => ({ id: r.id, group: 'Income', name: r.name, amountPaise: r.closingCreditPaise - r.closingDebitPaise })),
           ...fs.expenseRows.map((r) => ({ id: r.id, group: 'Expense', name: r.name, amountPaise: r.closingDebitPaise - r.closingCreditPaise })),
           { id: 'net', group: 'Summary', name: fs.netProfitPaise >= 0 ? 'Net Profit' : 'Net Loss', amountPaise: fs.netProfitPaise },
         ];
+      }
       default:
         return [];
     }
-  }, [activeConfig, purchases, invoices, vendors, customers, vendorsMap, customersMap, vendorBal, customerBal, pickups, stockData, production, payments, receipts, expenses, bankStatements, fs]);
+  }, [activeConfig, purchases, invoices, vendors, customers, vendorsMap, customersMap, vendorBal, customerBal, pickups, stockData, production, payments, receipts, expenses, bankStatements, fs, liveCustOutstanding, liveVendOutstanding, liveExpByCat, pnlLive, toDate]);
 
   const filteredRows = useMemo(() => {
     if (!activeConfig) return [];

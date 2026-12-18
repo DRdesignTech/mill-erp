@@ -21,6 +21,7 @@ function serializePolicy(policy) {
     minAmount: formatMoney(policy.minAmount),
     maxAmount: policy.maxAmount !== null && policy.maxAmount !== undefined ? formatMoney(policy.maxAmount) : null,
     isActive: policy.isActive,
+    autoApprove: Boolean(policy.autoApprove),
     priority: policy.priority,
     version: policy.version,
     levels: (policy.levels || []).map((lvl) => ({
@@ -36,7 +37,16 @@ function serializePolicy(policy) {
   };
 }
 
-async function resolvePolicyLevels(tx, levels) {
+async function resolvePolicyLevels(tx, levels, autoApprove = false) {
+  if (autoApprove) {
+    if (Array.isArray(levels) && levels.length > 0) {
+      throw new AppError('VALIDATION_ERROR', 'Auto-approve policies must not define approval levels', [
+        { field: 'levels', message: 'Omit or pass empty levels when autoApprove is true' },
+      ]);
+    }
+    return [];
+  }
+
   if (!Array.isArray(levels) || levels.length === 0) {
     throw new AppError('VALIDATION_ERROR', 'At least one approval level is required', [
       { field: 'levels', message: 'Provide at least 1 approval level' },
@@ -149,7 +159,8 @@ async function listPolicies({ entityType = null, isActive = null } = {}) {
 
 async function createPolicy(data, { actorUserId, ip = null, requestId = null }) {
   return prisma.$transaction(async (tx) => {
-    const resolvedLevels = await resolvePolicyLevels(tx, data.levels);
+    const autoApprove = Boolean(data.autoApprove);
+    const resolvedLevels = await resolvePolicyLevels(tx, data.levels, autoApprove);
     const isActive = data.isActive !== undefined ? Boolean(data.isActive) : true;
     const maxAmt = data.maxAmount !== undefined && data.maxAmount !== null && data.maxAmount !== ''
       ? formatMoney(data.maxAmount)
@@ -170,6 +181,7 @@ async function createPolicy(data, { actorUserId, ip = null, requestId = null }) 
         minAmount: formatMoney(data.minAmount),
         maxAmount: maxAmt,
         isActive,
+        autoApprove,
         priority: data.priority ?? 100,
         createdById: actorUserId,
         updatedById: actorUserId,
@@ -213,6 +225,7 @@ async function updatePolicy(id, data, { actorUserId, ip = null, requestId = null
       nextMax = data.maxAmount !== null && data.maxAmount !== '' ? formatMoney(data.maxAmount) : null;
     }
     const nextIsActive = data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive;
+    const nextAutoApprove = data.autoApprove !== undefined ? Boolean(data.autoApprove) : Boolean(existing.autoApprove);
 
     if (nextIsActive) {
       await assertNoRangeOverlap(tx, {
@@ -224,8 +237,12 @@ async function updatePolicy(id, data, { actorUserId, ip = null, requestId = null
     }
 
     let resolvedLevels = null;
-    if (data.levels !== undefined) {
-      resolvedLevels = await resolvePolicyLevels(tx, data.levels);
+    if (data.levels !== undefined || nextAutoApprove !== Boolean(existing.autoApprove)) {
+      resolvedLevels = await resolvePolicyLevels(
+        tx,
+        data.levels !== undefined ? data.levels : existing.levels,
+        nextAutoApprove
+      );
       await tx.approvalPolicyLevel.deleteMany({ where: { policyId: id } });
     }
 
@@ -236,6 +253,7 @@ async function updatePolicy(id, data, { actorUserId, ip = null, requestId = null
         minAmount: nextMin,
         maxAmount: nextMax,
         isActive: nextIsActive,
+        autoApprove: nextAutoApprove,
         priority: data.priority !== undefined ? data.priority : existing.priority,
         version: { increment: 1 },
         updatedById: actorUserId,

@@ -16,6 +16,10 @@ function serializeFy(fy) {
     startDate: formatCalendarDate(fy.startDate),
     endDate: formatCalendarDate(fy.endDate),
     isClosed: fy.isClosed,
+    closedById: fy.closedById || null,
+    closedAt: fy.closedAt || null,
+    closingNote: fy.closingNote || null,
+    closingEntryId: fy.closingEntryId || null,
     createdAt: fy.createdAt,
     updatedAt: fy.updatedAt,
   };
@@ -175,7 +179,8 @@ async function updateLockDate({ lockDate }, { actorUserId, ip = null, requestId 
   return serializeAccountingSettings(updated);
 }
 
-async function resolveOpenFinancialYearAndCheckLock(tx, entryDate) {
+async function resolveOpenFinancialYearAndCheckLock(tx, entryDate, options = {}) {
+  const { allowLockedDateForClosing = false } = options;
   const parsedDate = parseCalendarDate(entryDate);
   if (!parsedDate) {
     throw new AppError('VALIDATION_ERROR', 'entryDate must be a valid YYYY-MM-DD calendar date', [
@@ -188,7 +193,7 @@ async function resolveOpenFinancialYearAndCheckLock(tx, entryDate) {
     where: { singletonKey: 'DEFAULT' },
   });
 
-  if (settings?.lockDate) {
+  if (settings?.lockDate && !allowLockedDateForClosing) {
     const lockStr = formatCalendarDate(settings.lockDate);
     if (dateStr <= lockStr) {
       throw new AppError('PERIOD_LOCKED', `Posting is locked on or before ${lockStr} (attempted ${dateStr})`);

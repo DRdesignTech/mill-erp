@@ -15,14 +15,22 @@ const listQuerySchema = z.object({
   q: z.string().optional(),
   isActive: z.enum(['true', 'false']).optional(),
 });
+const emptyToUndefined = (v) => (v === '' ? undefined : v);
+
 const createSchema = z.object({
+  code: z.preprocess(emptyToUndefined, z.string().trim().min(2).max(30).optional()),
   name: z.string().trim().min(2).max(120),
   address: z.string().trim().max(500).nullable().optional(),
+  capacityKg: z.preprocess(emptyToUndefined, z.coerce.number().min(0).nullable().optional()),
+  managerName: z.string().trim().max(120).nullable().optional(),
   isDefault: z.boolean().optional(),
 });
 const updateSchema = z.object({
+  code: z.preprocess(emptyToUndefined, z.string().trim().min(2).max(30).optional()),
   name: z.string().trim().min(2).max(120).optional(),
   address: z.string().trim().max(500).nullable().optional(),
+  capacityKg: z.preprocess(emptyToUndefined, z.coerce.number().min(0).nullable().optional()),
+  managerName: z.string().trim().max(120).nullable().optional(),
   version: z.coerce.number().int().positive().optional(),
 });
 

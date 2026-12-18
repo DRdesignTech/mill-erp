@@ -106,3 +106,66 @@
    - Confirm single-active-vehicle constraint (`pickups.enforceVehicleSingleActive = true` across `PENDING`/`PICKED_UP`/`IN_TRANSIT`).
    - Confirm `overdueAfterDays = 2` default and whether `expectedDeliveryDate` is mandatory on pickup creation (currently optional).
    - Confirm adjustment approval threshold (`<= 100 kg` Purchase Manager only; `> 100 kg` Purchase Manager -> Owner).
+
+---
+
+## M6 — Sales & Money Assumptions (Part A)
+
+1. **Auto-Approve Approval Policies (`approval_policies.autoApprove`)**: Added `autoApprove: boolean` to M3 `approval_policies`. When a submitted entity matches an active zero-level `autoApprove` policy (`RECEIPT` `<= 50,000`, `PAYMENT` `<= 25,000`, `EXPENSE` `<= 10,000`; `SALES_INVOICE` `autoApprove = false` by default per approval workflow unless enabled), submission logs `AUTO_APPROVED` with `actorId = NULL` and executes the entity's `onApproved` hook inside the same DB transaction.
+2. **Full Party Ledger Settlement Model (`1100` / `2001`)**: Updated `customerReceiptPostingRule` and `vendorPaymentPostingRule` so approved receipts credit `1100 Sundry Debtors` for the full `receivedAmount` (and payments debit `2001 Sundry Creditors` for the full `paidAmount`) directly against the `partyId`, allowing receipts/payments to be allocated or re-allocated across invoices/purchases via `settlements` without generating extra GL transfers between advance and control accounts.
+3. **Strict Payment Reference Text Protection**: `transactionId`, `rrn`, and `utr` accept strings only (`typeof === 'number'` rejected with `422` to protect 12-to-22-digit IDs from precision loss) and emit `LOOKS_LIKE_SPREADSHEET_NUMBER` warnings when scientific notation / trailing `.00` is detected.
+4. **Immutable Invoice PDF Caching**: Approved sales invoices cache their rendered PDF bytes in file storage (`pdfStorageKey` / `pdfSha256`) on first PDF request after approval so subsequent downloads and `GET /api/v1/public/invoices/:token` return identical bytes even if customer or company profile details change later.
+5. **Dual Permission Aliases**: Preserved existing M0 permissions (`sales.*`, `receipts.*`, `documents.view`, `customers.view`) alongside granular M6 permissions (`sales.invoice.*`, `receipts.allocate`, `receipts.attachments.*`, `outstanding.view`, `finance.settings.manage`).
+
+---
+
+## M6 — Sales & Money Assumptions & Client Questions (Part B)
+
+6. **Seeded M6 Default Policies & Rules (Client Confirmation Required)**:
+   - Default `autoApprove` thresholds seeded: `RECEIPT <= ₹1,00,000`, `PAYMENT <= ₹25,000`, `EXPENSE <= ₹10,000` (above these limits require Owner `OW`). `SALES_INVOICE` (`<= ₹1,00,000` AC, `> ₹1,00,000` AC -> OW), `SALES_RETURN` & `CREDIT_NOTE` (`<= ₹50,000` AC, `> ₹50,000` AC -> OW) require explicit approval (`autoApprove = false`).
+   - Confirm whether `paymentModeRules` (`CHEQUE` requires `instrumentNumber`; `UPI` recommends `transactionId`/`rrn`; `NEFT`/`RTGS`/`BANK_TRANSFER` recommend `utr`; `IMPS` recommends `rrn`) should become `REQUIRED` instead of `RECOMMENDED` after staff onboarding.
+7. **Sales Charges Taxability & Round-Off Defaults**:
+   - `sales.chargesTaxable` defaults to `false` (freight/loading/other added after line GST), `sales.roundGrandTotalToRupee` defaults to `true`, and `sales.stockCheck` defaults to `'BLOCK'` (`'WARN'` skips dispatch cleanly when `allowNegativeStock = false`).
+8. **Customer Excess Credit Refunds**:
+   - Customer refunds (`POST /payments` with `payeeType: 'CUSTOMER'`) require `payments.refund.create` (Owner & Accountant only), validate refundable credit directly from locked `1100 Sundry Debtors` ledger balance (`credit - debit - pending refunds`) inside the transaction, and block over-refunds with `422 REFUND_EXCEEDS_CREDIT`.
+9. **Negative Cash Guard (`finance.blockNegativeCash`)**:
+   - Defaults to `false` (returns `NEGATIVE_CASH_WARNING` / `BANK_OVERDRAFT_WARNING` without blocking cash/bank payments or expenses); setting to `true` blocks negative `1001 Cash In Hand` balances with `422 NEGATIVE_CASH_BLOCKED`.
+10. **Daily Overdue Job Cadence & Stages**:
+    - `FINANCE_OVERDUE_CHECK` runs on M4's `background_jobs` queue (daily 1440-minute recurrence + `POST /finance/overdue-check`), emitting idempotent stage-keyed `CUSTOMER_PAYMENT_OVERDUE` (default days `1, 7, 30`) and `VENDOR_PAYMENT_DUE` (days `0, 1, 7, 30`) events under PostgreSQL advisory lock `pg_advisory_xact_lock`.
+
+
+---
+
+## M7 — Books & Reporting Assumptions (Part A)
+
+1. **Closing Entry Visibility Rule (`closingVisibilitySql`)**: All M2/M7 financial reports (`reportService`, Day/Cash/Bank Book, General Ledger, Account Statements, Profit & Loss, Balance Sheet, GST Ledger Tie-Out) default to `includeClosing = false`, excluding any `CLOSING` entry (and any `REVERSAL` of a `CLOSING` entry, guarded with `COALESCE(..., '')`) whenever `fy_je.end_date >= toDate`. Reporting in subsequent financial years (`toDate > prior_fy.end_date`) naturally includes prior-year closing entries in opening balances so Income/Expense start at `0.00` and Retained Earnings/Closing Stock carry forward accurately.
+2. **Stock Valuation & Year-End Continuity**: Year-end closing transfers all `INCOME` and `EXPENSE` balances AND adjusts `1200 Stock in Hand` to match the finalized year-end `stock_valuations` snapshot against `3002 Retained Earnings`. As a result, closed-year Retained Earnings equal the audited P&L Net Profit and the next FY opens cleanly with `Opening Stock == Prior Closing Stock Valuation`.
+3. **Weighted-Average Stock Valuation Cost Basis**: `GET /stock-valuation/suggest` derives point-in-time KG quantities strictly from append-only `stock_movements` (`<= asOn`) and computes weighted-average cost/kg from `APPROVED`/`RETURNED` `purchase_lines` (`SUM(amount) / SUM(weight_kg)`, excluding GST ITC). Items with stock > 0 and zero approved purchases receive `rateSource: "NO_RATE"` for manual entry.
+4. **Dual `/financial-years` & `/accounting/financial-years` Mounts**: Year close (`POST /:id/close`) and reopen (`POST /:id/reopen`) are mounted on both `/api/v1/financial-years` and `/api/v1/accounting/financial-years` to preserve M2 compatibility while matching M7 routes.
+5. **Cash Expense Reconciliation Default**: Created/updated cash expenses (`paymentMode === 'CASH'`) record `reconciliationStatus = 'NOT_APPLICABLE'` (added via `chk_expenses_reconciliation_status` CHECK update) so cash expenses never pollute bank reconciliation queues.
+
+
+---
+
+## M7 — Bank Reconciliation Assumptions, Month-End Checklist & Client Questions (Part B)
+
+### Technical & Accounting Assumptions (Part B)
+6. **Exclusive Reconciliation Path**: An approved `bank_matches` record (`status = 'APPROVED'`) is the **only** mechanism that updates M6 `receipts`, `payments`, and `expenses` to `reconciliationStatus = 'RECONCILED'`, backed by partial unique indexes on `bank_match_lines` (`WHERE is_approved = true`) to guarantee 1-to-1 / many-to-many exclusivity under concurrency.
+7. **Auto-Detection Precedence Over Saved Account Templates**: During statement parsing, `bankImportService` tries standard column-header synonym auto-detection first before falling back to saved `bank_statement_templates` (unless `templateId` was explicitly chosen or `NEEDS_MAPPING` triggered), preventing a custom CSV template on one account from breaking standard Excel statements on the same account.
+8. **Digital PDF Policy & Privacy Rules**: `bank.pdfEnabled` defaults to `false`; when enabled, `pdfStatementParser` uses `pdf-parse` (`PDFParse`) to extract text and rejects scanned/image PDFs (`422 PDF_SCANNED_UNSUPPORTED`). PDF passwords stay in short-lived volatile memory during extraction only and are never stored or logged; bank account numbers are masked (`****1234`) across APIs and logs.
+9. **Reconciliation Date Window & Auto-Approve Defaults**: `bank.dateWindowDays = 3`, `bank.maxStatementRows = 20000`, `bank.autoApproveHighConfidence = false`, `bank.segregationOfDuties = false`, and `bank.unmatchedAlertDays = 7`.
+
+### Accountant Month-End & Year-End Closing Checklist
+1. Ensure all `DRAFT` / `PENDING_APPROVAL` vouchers and `PENDING`/`IN_TRANSIT` pickups for the month are completed or cancelled.
+2. Upload bank statements (`POST /api/v1/bank/statements`), review suggestions (`POST /api/v1/bank/statements/:id/match`), create vouchers for bank charges/interest (`POST /api/v1/bank/rows/:id/create-voucher`), approve matches, and confirm `GET /api/v1/bank/reconciliation` shows `difference = "0.00"`.
+3. Inspect `GET /api/v1/books/cash-book` for any `negativeBalanceDates` warnings.
+4. Reconcile GST Output (`2101`–`2103`) and Input ITC (`1301`–`1303`) using `GET /api/v1/gst/summary` (`ledgerTieOut.isMatched === true`).
+5. Record Closing Stock Valuation (`GET /api/v1/stock-valuation/suggest` -> `POST /api/v1/stock-valuation`).
+6. Verify `GET /api/v1/accounting/reports/trial-balance` (`isBalanced === true`, `3999` warning cleared) and review `profit-and-loss` + `balance-sheet` (`difference === "0.00"`).
+7. Set period lock date (`PUT /api/v1/accounting/settings/lock-date`) on or after period/year end, then close the Financial Year (`POST /api/v1/financial-years/:id/close`).
+
+### Questions for Client Confirmation (M7)
+- Should `bank.segregationOfDuties` (preventing the matcher from approving their own match) and `bank.autoApproveHighConfidence` (auto-approving 100%-confidence UTR/RRN matches) be enabled at go-live?
+- Should `books.showAdvancesSeparately` (reclassifying negative `1100`/`2001` party balances to Customer/Vendor Advances on the Balance Sheet) remain `true` by default for CA statutory presentation?
+- Will internet banking downloads include `.pdf` statements directly (enable `bank.pdfEnabled = true`) or strictly Excel/CSV exports?
+- Confirm `bank.chargeKeywords` and `bank.interestKeywords` lists to customize bank fee and interest auto-suggestions for Gondia local banks.

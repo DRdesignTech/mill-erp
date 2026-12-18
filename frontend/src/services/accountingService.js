@@ -1,4 +1,4 @@
-import { apiRequest, buildQueryString, simulateApi, generateId } from '@/services/apiClient';
+import { apiRequest, buildQueryString } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 export function rupeesStringToPaise(val) {
@@ -45,14 +45,35 @@ export const accountingService = {
     return accountingService.createAccount(account);
   },
 
-  // ---- Financial Years & Period Lock ----
+  // ---- Financial Years, Period Lock & Year Closing (M7) ----
   listFinancialYears: () =>
-    apiRequest(API_ENDPOINTS.ACCOUNTING.FINANCIAL_YEARS, { method: 'GET' }),
+    apiRequest(API_ENDPOINTS.FINANCIAL_YEARS, { method: 'GET' }),
 
   createFinancialYear: (payload = {}) =>
-    apiRequest(API_ENDPOINTS.ACCOUNTING.FINANCIAL_YEARS, {
+    apiRequest(API_ENDPOINTS.FINANCIAL_YEARS, {
       method: 'POST',
       body: payload,
+      headers: {
+        'Idempotency-Key': `fy-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    }),
+
+  closeFinancialYear: (id, payload = {}) =>
+    apiRequest(`${API_ENDPOINTS.FINANCIAL_YEARS}/${id}/close`, {
+      method: 'POST',
+      body: payload,
+      headers: {
+        'Idempotency-Key': `fy-close-${id}-${Date.now()}`,
+      },
+    }),
+
+  reopenFinancialYear: (id, reason) =>
+    apiRequest(`${API_ENDPOINTS.FINANCIAL_YEARS}/${id}/reopen`, {
+      method: 'POST',
+      body: { reason },
+      headers: {
+        'Idempotency-Key': `fy-reopen-${id}-${Date.now()}`,
+      },
     }),
 
   getAccountingSettings: () =>
@@ -129,11 +150,113 @@ export const accountingService = {
       method: 'GET',
     }),
 
-  // ---- M2+ Placeholder (Bank Statements Reconciliation reserved for M7) ----
-  uploadBankStatement: (stmt) =>
-    simulateApi(() => ({
-      ...stmt,
-      id: stmt.id || generateId('stmt'),
-      uploadedAt: new Date().toISOString(),
-    }), 350),
+  // ---- M7 Books ----
+  async getDayBook(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.BOOKS.DAY_BOOK}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  async getCashBook(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.BOOKS.CASH_BOOK}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  async getBankBook(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.BOOKS.BANK_BOOK}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  getGeneralLedger: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.BOOKS.GENERAL_LEDGER}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
+
+  async getAccountStatement(accountId, params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.BOOKS.ACCOUNT_STATEMENT(accountId)}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  // ---- M7 Stock Valuation ----
+  suggestStockValuation: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.STOCK_VALUATION.SUGGEST}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
+
+  async listStockValuations(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.STOCK_VALUATION.ROOT}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { items: res.data || [], meta: res.meta };
+  },
+
+  getStockValuationById: (id) =>
+    apiRequest(`${API_ENDPOINTS.STOCK_VALUATION.ROOT}/${id}`, { method: 'GET' }),
+
+  createStockValuation: (payload) =>
+    apiRequest(API_ENDPOINTS.STOCK_VALUATION.ROOT, {
+      method: 'POST',
+      body: payload,
+      headers: {
+        'Idempotency-Key': `stk-val-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    }),
+
+  // ---- M7 Financial Statements ----
+  getProfitAndLoss: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.REPORTS.PROFIT_AND_LOSS}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
+
+  async getProfitAndLossDrilldown(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.REPORTS.PROFIT_AND_LOSS_DRILLDOWN}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  getBalanceSheet: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.REPORTS.BALANCE_SHEET}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
+
+  // ---- M7 GST Registers & Summary ----
+  async getGstSalesRegister(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.GST.SALES_REGISTER}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  async getGstPurchaseRegister(params = {}) {
+    const res = await apiRequest(
+      `${API_ENDPOINTS.GST.PURCHASE_REGISTER}${buildQueryString(params)}`,
+      { method: 'GET', returnMeta: true }
+    );
+    return { report: res.data, meta: res.meta };
+  },
+
+  getGstHsnSummary: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.GST.HSN_SUMMARY}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
+
+  getGstSummary: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.GST.SUMMARY}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
 };

@@ -11,6 +11,7 @@ import {
   fetchStockLedgerThunk,
   fetchMovementSummaryThunk,
   fetchStockDocumentsThunk,
+  fetchStockDocumentByIdThunk,
   createDispatchThunk,
   reverseStockDocumentThunk,
 } from '@/store/thunks/inventoryThunks';
@@ -55,6 +56,7 @@ export default function StockMovementsPage() {
   const ledgerMeta = useSelector((state) => state.inventory.ledgerMeta);
   const summary = useSelector((state) => state.inventory.movementSummary);
   const documents = useSelector((state) => state.inventory.documents);
+  const selectedDocument = useSelector((state) => state.inventory.selectedDocument);
   const loading = useSelector((state) => state.inventory.loading);
   const saving = useSelector((state) => state.inventory.saving);
 
@@ -72,6 +74,7 @@ export default function StockMovementsPage() {
 
   const [tab, setTab] = useState('ledger'); // 'ledger' | 'documents'
   const [dispatchModal, setDispatchModal] = useState(false);
+  const [docDetailModal, setDocDetailModal] = useState(false);
   const [reverseDoc, setReverseDoc] = useState(null);
   const [form, setForm] = useState({
     documentDate: TODAY_ISO,
@@ -275,6 +278,10 @@ export default function StockMovementsPage() {
           alwaysShowPagination
           itemLabel="documents"
           scrollClassName="overflow-x-auto"
+          onRowClick={(r) => {
+            dispatch(fetchStockDocumentByIdThunk(r.id));
+            setDocDetailModal(true);
+          }}
           columns={[
             alignCol({ key: 'documentNumber', label: 'Document #', render: (r) => <span className="font-bold">{r.documentNumber || 'Draft'}</span> }),
             alignCol({ key: 'type', label: 'Type' }),
@@ -288,7 +295,7 @@ export default function StockMovementsPage() {
               align: 'right',
               render: (r) =>
                 r.status === 'POSTED' && can('inventory.document.reverse') ? (
-                  <Button size="xs" variant="danger" icon={LuRotateCcw} onClick={() => setReverseDoc(r)}>
+                  <Button size="xs" variant="danger" icon={LuRotateCcw} onClick={(e) => { e.stopPropagation(); setReverseDoc(r); }}>
                     Reverse
                   </Button>
                 ) : (
@@ -298,6 +305,44 @@ export default function StockMovementsPage() {
           ]}
         />
       )}
+
+      <Modal open={docDetailModal} onClose={() => setDocDetailModal(false)} title={`Stock Document — ${selectedDocument?.documentNumber || ''}`} size="lg">
+        {selectedDocument ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded border border-border p-3 bg-surface-alt/40">
+              <p><strong>Type:</strong> {selectedDocument.type}</p>
+              <p><strong>Date:</strong> {formatDate(selectedDocument.documentDate)}</p>
+              <p><strong>Weight:</strong> {selectedDocument.totalWeightKg} KG</p>
+              <p><strong>Status:</strong> <Badge status={selectedDocument.status} /></p>
+            </div>
+            {selectedDocument.reason && <p className="text-muted"><strong>Reason:</strong> {selectedDocument.reason}</p>}
+            {(selectedDocument.lines || []).length > 0 && (
+              <div className="overflow-x-auto rounded border border-border">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-alt border-b border-border">
+                    <tr>
+                      <th className="p-2 text-left">Variety</th>
+                      <th className="p-2 text-right">Qty</th>
+                      <th className="p-2 text-right">Weight (KG)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {selectedDocument.lines.map((l) => (
+                      <tr key={l.id}>
+                        <td className="p-2 font-medium">{l.product?.name || l.productId}</td>
+                        <td className="p-2 text-right">{l.quantity} {l.unit}</td>
+                        <td className="p-2 text-right font-semibold">{l.weightKg} KG</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-muted">Loading document details...</p>
+        )}
+      </Modal>
 
       <Modal open={dispatchModal} onClose={() => setDispatchModal(false)} title="Record Outward Stock Dispatch" size="md">
         <form onSubmit={handleDispatchSave} className="space-y-3">

@@ -100,4 +100,71 @@ export const API_ENDPOINTS = {
     ALERTS_CHECK: '/stock/alerts/check',
     SETTINGS: '/stock/settings',
   },
+  // M6: Sales, Receipts, Payments, Expenses, Notes, Finance Settings & Outstanding
+  PUBLIC: {
+    INVOICE_SHARE: (token) => `/public/invoices/${token}`,
+  },
+  SALES_INVOICES: {
+    ROOT: '/sales-invoices',
+    CALCULATE: '/sales-invoices/calculate',
+  },
+  SALES_RETURNS: '/sales-returns',
+  RECEIPTS: '/receipts',
+  PAYMENTS: '/payments',
+  EXPENSE_CATEGORIES: '/expense-categories',
+  EXPENSES: '/expenses',
+  NOTES: '/notes',
+  FINANCE: {
+    PAYMENT_MODE_RULES: '/finance/payment-mode-rules',
+    COMPANY_PROFILE: '/finance/company-profile',
+    OVERDUE_CHECK: '/finance/overdue-check',
+  },
+  CUSTOMERS_FINANCE: {
+    OUTSTANDING: (id) => `/customers/${id}/outstanding`,
+    PAYMENT_HISTORY: (id) => `/customers/${id}/payment-history`,
+  },
+  VENDORS_FINANCE: {
+    OUTSTANDING: (id) => `/vendors/${id}/outstanding`,
+    PAYMENT_HISTORY: (id) => `/vendors/${id}/payment-history`,
+  },
+  REPORTS: {
+    CUSTOMER_OUTSTANDING: '/reports/customer-outstanding',
+    VENDOR_OUTSTANDING: '/reports/vendor-outstanding',
+    EXPENSES_BY_CATEGORY: '/reports/expenses/by-category',
+    PROFIT_AND_LOSS: '/reports/profit-and-loss',
+    PROFIT_AND_LOSS_DRILLDOWN: '/reports/profit-and-loss/drill-down',
+    BALANCE_SHEET: '/reports/balance-sheet',
+  },
+  // M7: Books, Stock Valuation, Financial Statements, GST, Year Closing & Bank Reconciliation
+  FINANCIAL_YEARS: '/financial-years',
+  BOOKS: {
+    DAY_BOOK: '/books/day-book',
+    CASH_BOOK: '/books/cash-book',
+    BANK_BOOK: '/books/bank-book',
+    GENERAL_LEDGER: '/books/general-ledger',
+    ACCOUNT_STATEMENT: (id) => `/books/accounts/${id}/statement`,
+  },
+  STOCK_VALUATION: {
+    ROOT: '/stock-valuation',
+    SUGGEST: '/stock-valuation/suggest',
+  },
+  GST: {
+    SALES_REGISTER: '/gst/sales-register',
+    PURCHASE_REGISTER: '/gst/purchase-register',
+    HSN_SUMMARY: '/gst/hsn-summary',
+    SUMMARY: '/gst/summary',
+  },
+  BANK: {
+    STATEMENTS: '/bank/statements',
+    ROWS: '/bank/rows',
+    MATCHES: '/bank/matches',
+    MANUAL_MATCH: '/bank/matches/manual',
+    RECONCILIATION: '/bank/reconciliation',
+    RECONCILIATION_SUMMARY: '/bank/reconciliation/summary',
+    RECONCILIATION_BOOK_ITEMS: '/bank/reconciliation/book-items',
+    RECONCILIATION_BANK_ITEMS: '/bank/reconciliation/bank-items',
+    RECONCILIATION_AGING_CHECK: '/bank/reconciliation/aging-check',
+    TEMPLATES: '/bank/templates',
+    PARTY_ALIASES: '/bank/party-aliases',
+  },
 };

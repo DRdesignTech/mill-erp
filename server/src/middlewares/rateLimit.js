@@ -32,7 +32,14 @@ const passwordResetLimiter = buildLimiter({
   message: 'Too many password reset requests. Please try again later.',
 });
 
+const publicShareLimiter = buildLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: 'Too many public invoice requests. Please try again later.',
+});
+
 module.exports = {
   loginLimiter,
   passwordResetLimiter,
+  publicShareLimiter,
 };

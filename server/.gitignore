@@ -10,3 +10,5 @@ src/generated/
 
 .env.example
 .gitignore
+
+storage_uploads_test

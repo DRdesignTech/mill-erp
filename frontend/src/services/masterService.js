@@ -71,6 +71,15 @@ export function normalizeParty(party) {
 
 export function normalizeProduct(product) {
   if (!product) return null;
+  const standardRateRupees =
+    product.standardRate !== undefined && product.standardRate !== null && product.standardRate !== ''
+      ? Number(product.standardRate)
+      : null;
+  const defaultRatePerQuintalPaise =
+    standardRateRupees !== null && Number.isFinite(standardRateRupees)
+      ? Math.round(standardRateRupees * 100)
+      : product.defaultRatePerQuintalPaise ?? 0;
+
   return {
     ...product,
     sku: product.code || product.sku || '',
@@ -78,19 +87,24 @@ export function normalizeProduct(product) {
     hsn: product.hsnCode || product.hsn || '',
     defaultUnit: UNIT_FROM_API[product.unit] || product.defaultUnit || 'Quintal',
     gstRate: Number(product.gstRate ?? 0),
+    standardRate: standardRateRupees,
     minStockKg: Number(product.minStock ?? product.minStockKg ?? 0),
-    defaultRatePerQuintalPaise: product.defaultRatePerQuintalPaise ?? 0,
+    defaultRatePerQuintalPaise,
     status: product.isActive === false ? 'Inactive' : 'Active',
   };
 }
 
 export function normalizeWarehouse(wh) {
   if (!wh) return null;
+  const capacityNum =
+    wh.capacityKg !== undefined && wh.capacityKg !== null && wh.capacityKg !== ''
+      ? Number(wh.capacityKg)
+      : 200000;
   return {
     ...wh,
     location: wh.address || wh.location || '',
     status: wh.isActive === false ? 'Inactive' : 'Active',
-    capacityKg: wh.capacityKg ?? 200000,
+    capacityKg: Number.isFinite(capacityNum) ? capacityNum : 200000,
     managerName: wh.managerName || 'Store In-Charge',
   };
 }
@@ -185,13 +199,30 @@ export const masterService = {
   },
 
   async saveProduct(product) {
+    const rawCode = (product.code ?? product.sku)?.trim();
+    const hasRateRupees =
+      product.rateRupees !== undefined && product.rateRupees !== null && String(product.rateRupees).trim() !== '';
+    const standardRateValue =
+      product.standardRate !== undefined
+        ? product.standardRate
+        : hasRateRupees
+        ? Number(product.rateRupees)
+        : product.defaultRatePerQuintalPaise !== undefined && product.defaultRatePerQuintalPaise !== null
+        ? Number((Number(product.defaultRatePerQuintalPaise) / 100).toFixed(2))
+        : undefined;
+
     const body = cleanOptional({
+      code: rawCode ? rawCode.toUpperCase() : undefined,
       categoryId: product.categoryId,
       name: product.name?.trim(),
       unit: UNIT_TO_API[product.unit || product.defaultUnit] || 'QUINTAL',
       bagWeightKg: product.bagWeightKg ? Number(product.bagWeightKg) : undefined,
       hsnCode: (product.hsnCode ?? product.hsn)?.trim(),
       gstRate: product.gstRate !== undefined ? Number(product.gstRate) : 0,
+      standardRate:
+        standardRateValue !== undefined && standardRateValue !== null && Number.isFinite(Number(standardRateValue))
+          ? Number(standardRateValue)
+          : null,
       minStock: Number(product.minStock ?? product.minStockKg ?? 0),
     });
 
@@ -201,20 +232,14 @@ export const masterService = {
         method: 'PATCH',
         body,
       });
-      return normalizeProduct({
-        ...updated,
-        defaultRatePerQuintalPaise: product.defaultRatePerQuintalPaise ?? 0,
-      });
+      return normalizeProduct(updated);
     }
 
     const created = await apiRequest(API_ENDPOINTS.PRODUCTS, {
       method: 'POST',
       body,
     });
-    return normalizeProduct({
-      ...created,
-      defaultRatePerQuintalPaise: product.defaultRatePerQuintalPaise ?? 0,
-    });
+    return normalizeProduct(created);
   },
 
   async activateProduct(id) {
@@ -237,9 +262,16 @@ export const masterService = {
   },
 
   async saveWarehouse(warehouse) {
+    const rawCode = warehouse.code?.trim();
     const body = cleanOptional({
+      code: rawCode ? rawCode.toUpperCase() : undefined,
       name: warehouse.name?.trim(),
       address: (warehouse.address ?? warehouse.location)?.trim(),
+      capacityKg:
+        warehouse.capacityKg !== undefined && warehouse.capacityKg !== null && warehouse.capacityKg !== ''
+          ? Number(warehouse.capacityKg)
+          : undefined,
+      managerName: warehouse.managerName?.trim(),
       isDefault: warehouse.isDefault,
     });
     if (warehouse.id) {
@@ -248,21 +280,13 @@ export const masterService = {
         method: 'PATCH',
         body,
       });
-      return normalizeWarehouse({
-        ...updated,
-        capacityKg: warehouse.capacityKg,
-        managerName: warehouse.managerName,
-      });
+      return normalizeWarehouse(updated);
     }
     const created = await apiRequest(API_ENDPOINTS.WAREHOUSES, {
       method: 'POST',
       body,
     });
-    return normalizeWarehouse({
-      ...created,
-      capacityKg: warehouse.capacityKg,
-      managerName: warehouse.managerName,
-    });
+    return normalizeWarehouse(created);
   },
 
   async makeWarehouseDefault(id) {

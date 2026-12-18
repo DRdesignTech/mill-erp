@@ -3,8 +3,9 @@ const { DEFAULT_SETTINGS } = require('../configs/constants');
 const { AppError } = require('../utils/errors');
 const { logActivity } = require('./activity.service');
 
-async function getSettings() {
-  const rows = await prisma.appSetting.findMany({
+async function getSettings(tx = null) {
+  const client = tx || prisma;
+  const rows = await client.appSetting.findMany({
     orderBy: { key: 'asc' },
   });
 
@@ -16,23 +17,27 @@ async function getSettings() {
   }
 
   return {
-    company: out.company || DEFAULT_SETTINGS.company,
-    operations: out.operations || DEFAULT_SETTINGS.operations,
-    purchase: out.purchase || DEFAULT_SETTINGS.purchase,
-    approval: out.approval || DEFAULT_SETTINGS.approval,
-    import: out.import || DEFAULT_SETTINGS.import,
+    company: { ...DEFAULT_SETTINGS.company, ...(out.company || {}) },
+    operations: { ...DEFAULT_SETTINGS.operations, ...(out.operations || {}) },
+    purchase: { ...DEFAULT_SETTINGS.purchase, ...(out.purchase || {}) },
+    approval: { ...DEFAULT_SETTINGS.approval, ...(out.approval || {}) },
+    import: { ...DEFAULT_SETTINGS.import, ...(out.import || {}) },
     pickups: { ...DEFAULT_SETTINGS.pickups, ...(out.pickups || {}) },
     inventory: { ...DEFAULT_SETTINGS.inventory, ...(out.inventory || {}) },
+    sales: { ...DEFAULT_SETTINGS.sales, ...(out.sales || {}) },
+    finance: { ...DEFAULT_SETTINGS.finance, ...(out.finance || {}) },
+    books: { ...DEFAULT_SETTINGS.books, ...(out.books || {}) },
+    bank: { ...DEFAULT_SETTINGS.bank, ...(out.bank || {}) },
     versions,
   };
 }
 
 async function updateSettings(payload, { actorUserId, actorRoleCode = null, ip = null, requestId = null }) {
-  const allowedKeys = ['company', 'operations', 'purchase', 'approval', 'import', 'pickups', 'inventory'];
+  const allowedKeys = ['company', 'operations', 'purchase', 'approval', 'import', 'pickups', 'inventory', 'sales', 'finance', 'books', 'bank'];
   const keysToUpdate = allowedKeys.filter((k) => payload[k] !== undefined);
 
   if (keysToUpdate.length === 0) {
-    throw new AppError('VALIDATION_ERROR', 'Provide at least one settings section (company, operations, purchase, approval, import, pickups, or inventory)', [
+    throw new AppError('VALIDATION_ERROR', 'Provide at least one settings section (company, operations, purchase, approval, import, pickups, inventory, sales, finance, books, or bank)', [
       { field: 'body', message: 'Nothing to update' },
     ]);
   }

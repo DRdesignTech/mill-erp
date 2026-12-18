@@ -6,6 +6,8 @@ const { processNextJob, getDefaultWorkerId } = require('./services/jobs/jobQueue
 // Register all background job handlers
 require('./services/imports/purchaseImportWorker');
 const { ensureRecurringInventoryJobs } = require('./services/inventory/inventoryJobWorker');
+const { ensureRecurringFinanceJobs } = require('./services/finance/overdueJobWorker');
+const { ensureRecurringBankJobs } = require('./services/bank/bankJobWorker');
 
 let shuttingDown = false;
 
@@ -15,6 +17,12 @@ async function startWorker() {
   logger.info(`Mill ERP Worker (${workerId}) connected to "${dbInfo.db_name}", polling every ${env.WORKER_POLL_MS}ms`);
   await ensureRecurringInventoryJobs().catch((err) => {
     logger.error('Failed to schedule recurring M5 inventory jobs', { error: err?.message });
+  });
+  await ensureRecurringFinanceJobs().catch((err) => {
+    logger.error('Failed to schedule recurring M6 overdue finance jobs', { error: err?.message });
+  });
+  await ensureRecurringBankJobs().catch((err) => {
+    logger.error('Failed to schedule recurring M7 bank aging jobs', { error: err?.message });
   });
 
   while (!shuttingDown) {

@@ -1,16 +1,37 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuCircleCheck, LuBan, LuPrinter } from 'react-icons/lu';
+import {
+  LuPlus,
+  LuCircleCheck,
+  LuCircleX,
+  LuBan,
+  LuPrinter,
+  LuSend,
+  LuRefreshCw,
+  LuPaperclip,
+  LuUpload,
+} from 'react-icons/lu';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
-import { savePaymentThunk } from '@/store/slices/salesFinanceSlice';
-import { approvePaymentThunk, cancelPaymentThunk } from '@/store/thunks/salesFinanceThunks';
+import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
+import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
+import {
+  fetchPaymentsThunk,
+  fetchPaymentByIdThunk,
+  savePaymentThunk,
+  submitPaymentThunk,
+  approvePaymentThunk,
+  rejectPaymentThunk,
+  cancelPaymentThunk,
+  allocatePaymentThunk,
+} from '@/store/thunks/salesFinanceThunks';
+import * as salesFinanceService from '@/services/salesFinanceService';
 import { TODAY_ISO } from '@/utils/constants';
 import { isNotFutureDate } from '@/utils/validators';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
 import { useTableFilters } from '@/hooks/useTableFilters';
-import { addActivityLog, pushToast } from '@/store/actions';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
@@ -23,80 +44,141 @@ import MoneyInput from '@/components/shared/MoneyInput';
 import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import PrintLayout from '@/components/shared/PrintLayout';
+import AttachmentViewer from '@/components/shared/AttachmentViewer';
+
+function todayCalendarIso() {
+  return new Date().toISOString().slice(0, 10) || TODAY_ISO;
+}
+
+const UI_STATUS_TO_API = {
+  Draft: 'DRAFT',
+  'Pending Approval': 'PENDING_APPROVAL',
+  Approved: 'APPROVED',
+  Rejected: 'REJECTED',
+  Cancelled: 'CANCELLED',
+};
 
 export default function PaymentsPage() {
   const dispatch = useDispatch();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
+  const fileInputRef = useRef(null);
+
   const payments = useSelector((state) => state.salesFinance.payments);
-  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.status === 'Approved'));
+  const selectedPayment = useSelector((state) => state.salesFinance.selectedPayment);
+  const loading = useSelector((state) => state.salesFinance.loading);
+  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.rawStatus === 'APPROVED' || p.status === 'Approved'));
   const vendors = useSelector(vendorsSelectors.selectAll);
   const customers = useSelector(customersSelectors.selectAll);
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const customersMap = useSelector(customersSelectors.selectEntities);
-  const currentUser = useSelector((state) => state.auth.currentUser);
+
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', pageSize: 12 });
 
   const [open, setOpen] = useState(false);
+  const [detailTarget, setDetailTarget] = useState(null);
+  const [allocPurchaseId, setAllocPurchaseId] = useState('');
+  const [allocAmountPaise, setAllocAmountPaise] = useState(0);
+  const [allocSaving, setAllocSaving] = useState(false);
   const [printVoucher, setPrintVoucher] = useState(null);
-  const [cancelTarget, setCancelTarget] = useState(null);
+  const [actionDialog, setActionDialog] = useState(null); // { mode: 'reject' | 'cancel', row }
   const [form, setForm] = useState({
-    paymentType: 'Vendor Payment',
-    date: TODAY_ISO,
-    partyId: vendors[0]?.id || '',
+    payeeType: 'VENDOR',
+    date: todayCalendarIso(),
+    partyId: '',
     purchaseId: '',
     amountPaise: 2500000,
-    payment: { mode: 'NEFT', bankAccountId: 'acc-bank-hdfc', transactionId: '', rrn: '', utr: '', remarks: '' },
+    submitNow: true,
+    payment: { mode: 'NEFT', companyBankAccountId: null, bankAccountId: '', transactionId: '', rrn: '', utr: '', remarks: '' },
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const loadList = () => {
+    const params = { pageSize: 100 };
+    if (filters.type !== 'ALL') params.payeeType = filters.type;
+    if (filters.status !== 'ALL') params.status = UI_STATUS_TO_API[filters.status] || filters.status;
+    if (filters.q) params.q = filters.q;
+    dispatch(fetchPaymentsThunk(params));
+  };
+
+  useEffect(() => {
+    if (can('vendors.view')) dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
+    if (can('customers.view')) dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
+    if (can('purchases.view')) dispatch(fetchPurchasesThunk({ status: 'APPROVED', pageSize: 100 }));
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.type, filters.status, filters.q]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
     return payments
       .map((p) => ({
         ...p,
-        partyName: p.partyType === 'customer' ? customersMap[p.partyId]?.name : vendorsMap[p.partyId]?.name || p.partyId,
+        partyName:
+          p.party?.name ||
+          (p.partyType === 'customer' ? customersMap[p.partyId]?.name : vendorsMap[p.partyId]?.name) ||
+          p.partyId,
       }))
       .filter((p) => {
-        if (filters.type !== 'ALL' && p.paymentType !== filters.type) return false;
+        if (filters.type !== 'ALL' && p.payeeType !== filters.type) return false;
         if (filters.status !== 'ALL' && p.status !== filters.status) return false;
-        if (q && !p.voucherNumber.toLowerCase().includes(q) && !(p.partyName || '').toLowerCase().includes(q)) return false;
+        if (
+          q &&
+          !(p.voucherNumber || '').toLowerCase().includes(q) &&
+          !(p.partyName || '').toLowerCase().includes(q) &&
+          !(p.utr || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
         return true;
       });
   }, [payments, vendorsMap, customersMap, filters]);
 
-  const handleSave = async (e) => {
-    e.preventDefault();
+  const submitSave = async (extra = {}) => {
     setError('');
+    if (!form.partyId) return setError('Select a party.');
     if (!isNotFutureDate(form.date)) return setError('Payment date cannot be in the future.');
     if (!(form.amountPaise > 0)) return setError('Amount must be greater than 0.');
+
     setSaving(true);
     try {
-      const partyType = form.paymentType === 'Customer Refund' ? 'customer' : 'vendor';
-      const saved = await dispatch(
+      await dispatch(
         savePaymentThunk({
-          date: form.date,
-          paymentType: form.paymentType,
-          partyType,
+          payeeType: form.payeeType,
           partyId: form.partyId,
-          purchaseId: form.paymentType === 'Vendor Payment' && form.purchaseId ? form.purchaseId : null,
-          amountPaise: form.amountPaise,
-          mode: form.payment.mode,
-          bankAccountId: form.payment.bankAccountId,
-          transactionId: form.payment.transactionId || '',
-          rrn: String(form.payment.rrn || '').trim(),
-          utr: String(form.payment.utr || '').trim(),
-          remarks: form.payment.remarks || '',
-          status: can('payments.approve') ? 'Approved' : 'Pending Approval',
-          reconciled: false,
-          createdBy: currentUser?.id,
-          createdAt: new Date().toISOString(),
-          approvedBy: can('payments.approve') ? currentUser?.id : null,
+          paymentDate: form.date,
+          amount: (form.amountPaise / 100).toFixed(2),
+          paymentMode: salesFinanceService.toApiMode(form.payment.mode),
+          companyBankAccountId:
+            form.payment.mode === 'Cash'
+              ? null
+              : form.payment.companyBankAccountId || form.payment.bankAccountId || null,
+          transactionId: form.payment.transactionId?.trim() || null,
+          rrn: form.payment.rrn?.trim() || null,
+          utr: form.payment.utr?.trim() || null,
+          transactionDate: form.date,
+          instrumentNumber: form.payment.instrumentNumber?.trim() || null,
+          instrumentDate: form.payment.instrumentDate || null,
+          remarks: form.payment.remarks?.trim() || null,
+          allocations:
+            form.payeeType === 'VENDOR' && form.purchaseId
+              ? [{ purchaseId: form.purchaseId, amount: (form.amountPaise / 100).toFixed(2) }]
+              : undefined,
+          submit: form.submitNow,
+          ...extra,
         })
       ).unwrap();
-      dispatch(addActivityLog({ userId: currentUser?.id, userName: currentUser?.name, roleCode: currentUser?.roleCode, module: 'Payment', action: 'Created', details: `${saved.voucherNumber} (${formatINR(form.amountPaise)})` }));
-      dispatch(pushToast({ type: 'success', message: `${saved.voucherNumber} saved.` }));
       setOpen(false);
+    } catch (err) {
+      if (err?.details?.requiresAcknowledgement && !extra.acknowledgeWarnings) {
+        const ok = window.confirm(`${err.details.warnings?.join('\n') || err.message}\n\nProceed anyway?`);
+        if (ok) return submitSave({ ...extra, acknowledgeWarnings: true });
+      } else if (err?.code === 'DUPLICATE_PAYMENT_REFERENCE' && !extra.confirmDuplicate) {
+        const ok = window.confirm(`${err.message}\n\nConfirm duplicate payment reference?`);
+        if (ok) return submitSave({ ...extra, confirmDuplicate: true });
+      } else {
+        setError(err?.message || 'Failed to save payment');
+      }
     } finally {
       setSaving(false);
     }
@@ -105,17 +187,17 @@ export default function PaymentsPage() {
   const payCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
   const columns = [
-    payCol({ key: 'voucherNumber', label: 'Payment #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber}</span> }),
+    payCol({ key: 'voucherNumber', label: 'Payment #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber || 'DRAFT'}</span> }),
     payCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
-    payCol({ key: 'paymentType', label: 'Type', render: (r) => renderTruncated(r.paymentType, 'max-w-[80px] xl:max-w-[130px]') }),
-    payCol({ key: 'partyName', label: 'Vendor / Payee', sortable: true, render: (r) => renderTruncated(r.partyName, 'max-w-[74px] xl:max-w-[155px] 2xl:max-w-[210px]') }),
+    payCol({ key: 'paymentType', label: 'Type', render: (r) => renderTruncated(r.paymentType, 'max-w-[85px] xl:max-w-[130px]') }),
+    payCol({ key: 'partyName', label: 'Vendor / Payee', sortable: true, render: (r) => renderTruncated(r.partyName, 'max-w-[80px] xl:max-w-[155px] 2xl:max-w-[210px]') }),
     payCol({ key: 'mode', label: 'Mode' }),
     payCol({
       key: 'utr',
       label: 'RRN / UTR',
       cellClassName: 'tabular-nums-slashed',
-      exportValue: (r) => r.utr || r.rrn || '—',
-      render: (r) => renderTruncated(r.utr || r.rrn || '—', 'max-w-[75px] xl:max-w-[125px]'),
+      exportValue: (r) => r.utr || r.rrn || r.transactionId || '—',
+      render: (r) => renderTruncated(r.utr || r.rrn || r.transactionId || '—', 'max-w-[75px] xl:max-w-[125px]'),
     }),
     payCol({
       key: 'amountPaise',
@@ -124,15 +206,9 @@ export default function PaymentsPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className="font-bold">{formatINR(r.amountPaise)}</span>,
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.amountPaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.amountPaise || 0), 0)),
     }),
-    payCol({
-      key: 'status',
-      label: 'Status',
-      headerClassName: '!pl-3.5',
-      cellClassName: '!pl-3.5',
-      render: (r) => <Badge status={r.status} className={COMPACT_BADGE} />,
-    }),
+    payCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
     payCol({
       key: 'actions',
       label: 'Actions',
@@ -144,29 +220,61 @@ export default function PaymentsPage() {
             size="xs"
             variant="ghost"
             className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+            icon={LuPaperclip}
+            onClick={() => {
+              setDetailTarget(r);
+              dispatch(fetchPaymentByIdThunk(r.id));
+            }}
+            title="Details & Attachments"
+          />
+          <Button
+            size="xs"
+            variant="ghost"
+            className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
             icon={LuPrinter}
             onClick={() => setPrintVoucher(r)}
             aria-label="Print"
             title="Print"
           />
-          {can('payments.approve') && r.status === 'Pending Approval' && (
+          {can('payments.create') && (r.rawStatus === 'DRAFT' || r.rawStatus === 'REJECTED') && (
             <Button
               size="xs"
               variant="outline"
-              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={LuCircleCheck}
-              onClick={() => dispatch(approvePaymentThunk(r.id))}
+              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3 [&>svg]:w-3"
+              icon={LuSend}
+              onClick={() => dispatch(submitPaymentThunk({ id: r.id }))}
             >
-              Approve
+              Submit
             </Button>
           )}
-          {can('payments.cancel') && r.status === 'Approved' && (
+          {can('payments.approve') && r.rawStatus === 'PENDING_APPROVAL' && (
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={LuCircleCheck}
+                onClick={() => dispatch(approvePaymentThunk(r.id))}
+              >
+                Approve
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="!h-6 !w-6 !p-0 text-danger [&>svg]:h-3.5 [&>svg]:w-3.5"
+                icon={LuCircleX}
+                onClick={() => setActionDialog({ mode: 'reject', row: r })}
+                title="Reject"
+              />
+            </>
+          )}
+          {can('payments.cancel') && r.rawStatus !== 'CANCELLED' && (
             <Button
               size="xs"
               variant="ghost"
               className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
               icon={LuBan}
-              onClick={() => setCancelTarget(r)}
+              onClick={() => setActionDialog({ mode: 'cancel', row: r })}
               aria-label="Cancel"
               title="Cancel"
             />
@@ -176,23 +284,43 @@ export default function PaymentsPage() {
     }),
   ];
 
+  const activeDetail = selectedPayment?.id === detailTarget?.id ? selectedPayment : detailTarget;
+
   return (
     <div>
       <PageHeader
         title="Vendor Payments, Advances & Customer Refunds"
-        subtitle="Manage outgoing vendor settlements, mandi advances, and excess-credit customer refunds"
-        actions={can('payments.create') && <Button size="sm" icon={LuPlus} onClick={() => setOpen(true)}>New Payment Voucher</Button>}
+        subtitle="Outgoing settlements, purchase allocations, and customer refunds posted to the ledger"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadList}>
+              Refresh
+            </Button>
+            {can('payments.create') && (
+              <Button
+                size="sm"
+                icon={LuPlus}
+                onClick={() => {
+                  setError('');
+                  setForm((prev) => ({ ...prev, partyId: prev.partyId || vendors[0]?.id || '' }));
+                  setOpen(true);
+                }}
+              >
+                New Payment Voucher
+              </Button>
+            )}
+          </div>
+        }
       />
 
-      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher # or party..." onReset={resetFilters}>
+      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher #, UTR, or party..." onReset={resetFilters}>
         <Select
           value={filters.type}
           onChange={(e) => setFilter('type', e.target.value)}
           options={[
-            { value: 'ALL', label: 'All Payment Types' },
-            { value: 'Vendor Payment', label: 'Vendor Payment' },
-            { value: 'Vendor Advance', label: 'Vendor Advance' },
-            { value: 'Customer Refund', label: 'Customer Refund' },
+            { value: 'ALL', label: 'All Payee Types' },
+            { value: 'VENDOR', label: 'Vendor Payment' },
+            { value: 'CUSTOMER', label: 'Customer Refund' },
           ]}
         />
         <Select
@@ -200,8 +328,10 @@ export default function PaymentsPage() {
           onChange={(e) => setFilter('status', e.target.value)}
           options={[
             { value: 'ALL', label: 'All Status' },
-            { value: 'Approved', label: 'Approved' },
+            { value: 'Draft', label: 'Draft' },
             { value: 'Pending Approval', label: 'Pending Approval' },
+            { value: 'Approved', label: 'Approved' },
+            { value: 'Rejected', label: 'Rejected' },
             { value: 'Cancelled', label: 'Cancelled' },
           ]}
         />
@@ -210,6 +340,7 @@ export default function PaymentsPage() {
       <DataTable
         columns={columns}
         data={rows}
+        loading={loading}
         sortBy={filters.sortBy}
         sortDir={filters.sortDir}
         onSort={setSort}
@@ -226,42 +357,70 @@ export default function PaymentsPage() {
       />
 
       <Modal open={open} onClose={() => setOpen(false)} title="Record Outgoing Payment / Refund" size="lg">
-        <form onSubmit={handleSave} className="space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitSave();
+          }}
+          className="space-y-3"
+        >
           {error && <p className="text-xs text-danger">{error}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Select
               label="Voucher Type"
-              options={['Vendor Payment', 'Vendor Advance', 'Customer Refund']}
-              value={form.paymentType}
+              options={[
+                { value: 'VENDOR', label: 'Vendor Payment' },
+                ...(can('payments.refund.create') ? [{ value: 'CUSTOMER', label: 'Customer Refund' }] : []),
+              ]}
+              value={form.payeeType}
               onChange={(e) =>
                 setForm({
                   ...form,
-                  paymentType: e.target.value,
-                  partyId: e.target.value === 'Customer Refund' ? customers[0]?.id : vendors[0]?.id,
+                  payeeType: e.target.value,
+                  partyId: e.target.value === 'CUSTOMER' ? customers[0]?.id || '' : vendors[0]?.id || '',
+                  purchaseId: '',
                 })
               }
             />
             <Select
-              label={form.paymentType === 'Customer Refund' ? 'Customer' : 'Vendor'}
-              options={(form.paymentType === 'Customer Refund' ? customers : vendors).map((p) => ({ value: p.id, label: p.name }))}
+              label={form.payeeType === 'CUSTOMER' ? 'Customer' : 'Vendor'}
+              required
+              options={(form.payeeType === 'CUSTOMER' ? customers : vendors).map((p) => ({ value: p.id, label: p.name }))}
               value={form.partyId}
-              onChange={(e) => setForm({ ...form, partyId: e.target.value })}
+              onChange={(e) => setForm({ ...form, partyId: e.target.value, purchaseId: '' })}
             />
-            <Input label="Payment Date" required type="date" max={TODAY_ISO} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            <Input
+              label="Payment Date"
+              required
+              type="date"
+              max={todayCalendarIso()}
+              value={form.date}
+              onChange={(e) => setForm({ ...form, date: e.target.value })}
+            />
           </div>
-          {form.paymentType === 'Vendor Payment' && (
+          {form.payeeType === 'VENDOR' && (
             <Select
-              label="Purchase Reference (Optional)"
-              placeholder="On Account / Multiple Bills"
+              label="Allocate to Purchase (Optional)"
+              placeholder="On Account / Advance"
               value={form.purchaseId}
               onChange={(e) => setForm({ ...form, purchaseId: e.target.value })}
-              options={purchases.filter((p) => p.vendorId === form.partyId).map((p) => ({ value: p.id, label: `${p.voucherNumber} (${formatINR(p.finalAmountPaise)})` }))}
+              options={purchases
+                .filter((p) => p.vendorId === form.partyId)
+                .map((p) => ({ value: p.id, label: `${p.voucherNumber} (${formatINR(p.finalAmountPaise)})` }))}
             />
           )}
           <div className="max-w-xs">
             <MoneyInput label="Payment Amount" required valuePaise={form.amountPaise} onChangePaise={(p) => setForm({ ...form, amountPaise: p })} />
           </div>
           <PaymentDetailsForm value={form.payment} onChange={(v) => setForm({ ...form, payment: v })} />
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={form.submitNow}
+              onChange={(e) => setForm({ ...form, submitNow: e.target.checked })}
+            />
+            Submit for approval immediately upon saving
+          </label>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Save Payment</Button>
@@ -269,30 +428,194 @@ export default function PaymentsPage() {
         </form>
       </Modal>
 
+      <Modal
+        open={Boolean(activeDetail)}
+        onClose={() => {
+          setDetailTarget(null);
+          setAllocPurchaseId('');
+          setAllocAmountPaise(0);
+        }}
+        title={`Payment ${activeDetail?.voucherNumber || ''} — Settlements & Attachments`}
+        size="lg"
+      >
+        {activeDetail && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p><strong>Party:</strong> {activeDetail.partyName || activeDetail.party?.name}</p>
+                <p className="text-muted">Allocated: {formatINR(activeDetail.allocatedPaise)} • Unallocated: {formatINR(activeDetail.unallocatedPaise)}</p>
+              </div>
+              {canAny(['payments.attachments.upload', 'payments.create']) && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.pdf"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      await salesFinanceService.uploadPaymentAttachment(activeDetail.id, file);
+                      dispatch(fetchPaymentByIdThunk(activeDetail.id));
+                      dispatch(pushToast({ type: 'success', title: 'Uploaded', message: file.name }));
+                    }}
+                  />
+                  <Button size="xs" variant="outline" icon={LuUpload} onClick={() => fileInputRef.current?.click()}>
+                    Upload Proof
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {activeDetail.payeeType === 'VENDOR' && (
+              <div className="rounded-lg border border-border p-3 space-y-2">
+                <p className="font-bold text-main">Purchase Allocations</p>
+                {(activeDetail.allocations || []).length > 0 ? (
+                  <div className="space-y-1.5">
+                    {activeDetail.allocations.map((alloc) => (
+                      <div key={alloc.id} className="flex items-center justify-between gap-2 rounded bg-surface-alt px-2.5 py-1.5">
+                        <div>
+                          <span className="font-semibold">{alloc.targetNumber || alloc.purchaseNumber || alloc.targetId}</span>
+                          <span className="ml-2 text-muted">{formatINR(Math.round(Number(alloc.amount || 0) * 100))}</span>
+                          {alloc.status && <span className="ml-2 text-[11px] text-muted">({alloc.status})</span>}
+                        </div>
+                        {canAny(['payments.allocate', 'payments.edit']) &&
+                          activeDetail.rawStatus === 'APPROVED' &&
+                          alloc.status !== 'REVERSED' && (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              className="text-danger"
+                              disabled={allocSaving}
+                              onClick={async () => {
+                                const reason = window.prompt('Reason for deallocation (min 3 characters):');
+                                if (!reason || reason.trim().length < 3) return;
+                                setAllocSaving(true);
+                                try {
+                                  await salesFinanceService.deallocatePayment(activeDetail.id, {
+                                    settlementId: alloc.id,
+                                    reason: reason.trim(),
+                                  });
+                                  await dispatch(fetchPaymentByIdThunk(activeDetail.id));
+                                  loadList();
+                                  dispatch(pushToast({ type: 'info', title: 'Allocation Reversed', message: alloc.targetNumber || '' }));
+                                } catch (err) {
+                                  dispatch(pushToast({ type: 'error', title: 'Deallocation Failed', message: err?.message || 'Unable to deallocate.' }));
+                                } finally {
+                                  setAllocSaving(false);
+                                }
+                              }}
+                            >
+                              Deallocate
+                            </Button>
+                          )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-muted">No purchase allocations linked yet.</p>
+                )}
+
+                {activeDetail.rawStatus === 'APPROVED' &&
+                  (activeDetail.unallocatedPaise || 0) > 0 &&
+                  canAny(['payments.allocate', 'payments.create']) && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!allocPurchaseId || allocAmountPaise <= 0) return;
+                        setAllocSaving(true);
+                        try {
+                          await dispatch(
+                            allocatePaymentThunk({
+                              id: activeDetail.id,
+                              allocations: [
+                                {
+                                  purchaseId: allocPurchaseId,
+                                  amount: (allocAmountPaise / 100).toFixed(2),
+                                },
+                              ],
+                            })
+                          ).unwrap();
+                          setAllocPurchaseId('');
+                          setAllocAmountPaise(0);
+                          await dispatch(fetchPaymentByIdThunk(activeDetail.id));
+                          loadList();
+                        } finally {
+                          setAllocSaving(false);
+                        }
+                      }}
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-border items-end"
+                    >
+                      <Select
+                        label="Allocate to Purchase"
+                        placeholder="Select purchase"
+                        value={allocPurchaseId}
+                        onChange={(e) => setAllocPurchaseId(e.target.value)}
+                        options={purchases
+                          .filter((p) => p.vendorId === activeDetail.partyId)
+                          .map((p) => ({ value: p.id, label: `${p.voucherNumber} (${formatINR(p.finalAmountPaise)})` }))}
+                      />
+                      <MoneyInput
+                        label="Allocate Amount"
+                        valuePaise={allocAmountPaise}
+                        onChangePaise={setAllocAmountPaise}
+                      />
+                      <Button type="submit" size="xs" loading={allocSaving} disabled={!allocPurchaseId || allocAmountPaise <= 0}>
+                        Allocate
+                      </Button>
+                    </form>
+                  )}
+              </div>
+            )}
+
+            <AttachmentViewer
+              attachments={activeDetail.attachments || []}
+              emptyText="No payment proof uploaded yet."
+              customGetUrl={(att) => salesFinanceService.getPaymentAttachmentUrl(activeDetail.id, att.id)}
+              onDelete={async (att) => {
+                await salesFinanceService.deletePaymentAttachment(activeDetail.id, att.id);
+                dispatch(fetchPaymentByIdThunk(activeDetail.id));
+              }}
+            />
+          </div>
+        )}
+      </Modal>
+
       <Modal open={Boolean(printVoucher)} onClose={() => setPrintVoucher(null)} title="Payment Voucher Print View" size="lg">
         {printVoucher && (
           <PrintLayout documentTitle={printVoucher.paymentType} voucherNumber={printVoucher.voucherNumber}>
             <div className="text-xs space-y-2">
-              <p><strong>Paid To:</strong> {printVoucher.partyType === 'customer' ? customersMap[printVoucher.partyId]?.name : vendorsMap[printVoucher.partyId]?.name}</p>
+              <p><strong>Paid To:</strong> {printVoucher.partyName}</p>
               <p><strong>Date:</strong> {formatDate(printVoucher.date)}</p>
               <p><strong>Mode:</strong> {printVoucher.mode} {printVoucher.utr ? `(UTR: ${printVoucher.utr})` : ''}</p>
               <p className="text-base font-bold pt-2 tabular-nums-slashed">Amount Paid: {formatINR(printVoucher.amountPaise)}</p>
-              <p className="text-muted">Remarks: {printVoucher.remarks}</p>
+              {printVoucher.remarks && <p className="text-muted">Remarks: {printVoucher.remarks}</p>}
             </div>
           </PrintLayout>
         )}
       </Modal>
 
       <ConfirmDialog
-        open={Boolean(cancelTarget)}
-        onClose={() => setCancelTarget(null)}
+        open={Boolean(actionDialog)}
+        onClose={() => setActionDialog(null)}
         onConfirm={async (reason) => {
-          await dispatch(cancelPaymentThunk({ id: cancelTarget.id, reason })).unwrap();
-          setCancelTarget(null);
+          const { mode, row } = actionDialog;
+          if (mode === 'reject') await dispatch(rejectPaymentThunk({ id: row.id, comment: reason })).unwrap();
+          else await dispatch(cancelPaymentThunk({ id: row.id, reason })).unwrap();
+          setActionDialog(null);
         }}
-        title={`Cancel ${cancelTarget?.voucherNumber || ''}`}
-        message="Cancel this payment voucher and reverse ledger entries?"
-        confirmLabel="Cancel Payment"
+        title={
+          actionDialog?.mode === 'reject'
+            ? `Reject ${actionDialog?.row?.voucherNumber || ''}`
+            : `Cancel ${actionDialog?.row?.voucherNumber || ''}`
+        }
+        message={
+          actionDialog?.mode === 'reject'
+            ? 'Enter rejection comments (min 3 characters).'
+            : 'Cancel this payment voucher and reverse ledger entries?'
+        }
+        confirmLabel={actionDialog?.mode === 'reject' ? 'Reject' : 'Cancel Payment'}
         confirmVariant="danger"
         requireReason
       />

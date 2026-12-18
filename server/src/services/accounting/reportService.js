@@ -5,6 +5,7 @@ const { parseCalendarDate, formatCalendarDate, getTodayIstDateString } = require
 const { formatMoney, formatSignedBalance, toDecimal, Decimal } = require('../../utils/money');
 const { SYSTEM_ACCOUNT_CODES } = require('../../utils/defaultChartOfAccounts');
 const { resolveAccountByCode } = require('./accountResolver');
+const { closingVisibilitySql, parseBooleanFlag } = require('./closingVisibility');
 
 function normalizeReportDateRange({ from, to }) {
   const fromDate = parseCalendarDate(from);
@@ -28,7 +29,7 @@ function normalizeReportDateRange({ from, to }) {
 /**
  * Account Ledger / Party Statement computed via PostgreSQL aggregates and window functions.
  */
-async function getAccountLedgerReport({ accountId, from, to, partyId = null, page = 1, pageSize = 50 }) {
+async function getAccountLedgerReport({ accountId, from, to, partyId = null, includeClosing = false, page = 1, pageSize = 50 }) {
   const account = await prisma.account.findUnique({
     where: { id: accountId },
     include: { group: { select: { id: true, code: true, name: true, nature: true } } },
@@ -56,6 +57,7 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
   const partyFilterSql = partyId
     ? Prisma.sql`AND jl."party_id" = ${partyId}::uuid`
     : Prisma.empty;
+  const closingFilterSql = closingVisibilitySql(toDate, includeClosing);
 
   const defaultZeroSide = account.normalSide === 'CREDIT' ? 'CR' : 'DR';
 
@@ -66,9 +68,12 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
       COALESCE(SUM(jl."credit"), 0)::text AS open_credit
     FROM "journal_lines" jl
     JOIN "journal_entries" je ON je."id" = jl."entry_id"
+    JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
+    LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
     WHERE jl."account_id" = ${accountId}::uuid
       ${partyFilterSql}
       AND je."entry_date" < ${fromDate}::date
+      ${closingFilterSql}
   `;
   const openDr = toDecimal(openingRows[0]?.open_debit || '0');
   const openCr = toDecimal(openingRows[0]?.open_credit || '0');
@@ -82,10 +87,13 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
       COALESCE(SUM(jl."credit"), 0)::text AS period_credit
     FROM "journal_lines" jl
     JOIN "journal_entries" je ON je."id" = jl."entry_id"
+    JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
+    LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
     WHERE jl."account_id" = ${accountId}::uuid
       ${partyFilterSql}
       AND je."entry_date" >= ${fromDate}::date
       AND je."entry_date" <= ${toDate}::date
+      ${closingFilterSql}
   `;
   const totalCount = periodRows[0]?.total_count || 0;
   const periodDebit = toDecimal(periodRows[0]?.period_debit || '0');
@@ -121,6 +129,8 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
         )) AS running_signed
       FROM "journal_lines" jl
       JOIN "journal_entries" je ON je."id" = jl."entry_id"
+      JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
+      LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
       LEFT JOIN "parties" p ON p."id" = jl."party_id"
       LEFT JOIN "journal_entries" rev_origin ON rev_origin."id" = je."reverses_entry_id"
       LEFT JOIN "journal_entries" rev_by ON rev_by."reverses_entry_id" = je."id"
@@ -128,6 +138,7 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
         ${partyFilterSql}
         AND je."entry_date" >= ${fromDate}::date
         AND je."entry_date" <= ${toDate}::date
+        ${closingFilterSql}
     )
     SELECT
       line_id,
@@ -213,7 +224,7 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, pag
 /**
  * Party Statement computed on the party's control account (1100 Sundry Debtors / 2001 Sundry Creditors).
  */
-async function getPartyStatementReport({ partyId, from, to, page = 1, pageSize = 50 }) {
+async function getPartyStatementReport({ partyId, from, to, includeClosing = false, page = 1, pageSize = 50 }) {
   const party = await prisma.party.findUnique({
     where: { id: partyId },
     select: { id: true, code: true, name: true, type: true },
@@ -233,6 +244,7 @@ async function getPartyStatementReport({ partyId, from, to, page = 1, pageSize =
     from,
     to,
     partyId: party.id,
+    includeClosing,
     page,
     pageSize,
   });
@@ -241,7 +253,7 @@ async function getPartyStatementReport({ partyId, from, to, page = 1, pageSize =
 /**
  * Trial Balance grouped by account group, computed from SQL aggregates over journal_lines.
  */
-async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {}) {
+async function getTrialBalanceReport({ asOn = null, from = null, to = null, includeClosing = false, hideZero = false } = {}) {
   let fromDate = null;
   let toDate = null;
   let fromStr = null;
@@ -280,6 +292,10 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
     }
   }
 
+  const includeClosingFlag = parseBooleanFlag(includeClosing, false);
+  const hideZeroFlag = parseBooleanFlag(hideZero, false);
+  const closingFilterSql = closingVisibilitySql(toDate, includeClosingFlag);
+
   const rawRows = await prisma.$queryRaw`
     WITH acct_agg AS (
       SELECT
@@ -290,7 +306,10 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
         COALESCE(SUM(CASE WHEN je."entry_date" >= ${fromDate}::date AND je."entry_date" <= ${toDate}::date THEN jl."credit" ELSE 0 END), 0) AS period_credit
       FROM "journal_lines" jl
       JOIN "journal_entries" je ON je."id" = jl."entry_id"
+      JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
+      LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
       WHERE je."entry_date" <= ${toDate}::date
+        ${closingFilterSql}
       GROUP BY jl."account_id"
     )
     SELECT
@@ -316,6 +335,7 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
   `;
 
   const groupMap = new Map();
+  const warnings = [];
   let grandOpeningDr = new Decimal(0);
   let grandOpeningCr = new Decimal(0);
   let grandPeriodDr = new Decimal(0);
@@ -329,6 +349,30 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
     const pDebit = toDecimal(r.period_debit).toDecimalPlaces(2);
     const pCredit = toDecimal(r.period_credit).toDecimalPlaces(2);
     const closeSigned = openSigned.plus(pDebit).minus(pCredit).toDecimalPlaces(2);
+
+    if (
+      r.account_code === SYSTEM_ACCOUNT_CODES.OPENING_BALANCE_ADJUSTMENT &&
+      !closeSigned.isZero()
+    ) {
+      warnings.push({
+        code: 'OPENING_BALANCE_UNADJUSTED',
+        message: `Account ${r.account_code} (${r.account_name}) has an unadjusted balance of ${formatMoney(closeSigned.abs())} ${closeSigned.gt(0) ? 'DR' : 'CR'}`,
+        accountId: r.account_id,
+        accountCode: r.account_code,
+        amount: formatMoney(closeSigned.abs()),
+        side: closeSigned.gt(0) ? 'DR' : 'CR',
+      });
+    }
+
+    if (
+      hideZeroFlag &&
+      openSigned.isZero() &&
+      pDebit.isZero() &&
+      pCredit.isZero() &&
+      closeSigned.isZero()
+    ) {
+      continue;
+    }
 
     const openPair = formatSignedBalance(openSigned, defaultSide);
     const closePair = formatSignedBalance(closeSigned, defaultSide);
@@ -408,6 +452,8 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
     asOn: toStr,
     from: fromStr,
     to: toStr,
+    includeClosing: includeClosingFlag,
+    hideZero: hideZeroFlag,
     groups,
     totals: {
       openingDebit: formatMoney(grandOpeningDr),
@@ -419,10 +465,12 @@ async function getTrialBalanceReport({ asOn = null, from = null, to = null } = {
     },
     difference: formatMoney(difference.abs()),
     isBalanced: difference.isZero(),
+    warnings,
   };
 }
 
 module.exports = {
+  normalizeReportDateRange,
   getAccountLedgerReport,
   getPartyStatementReport,
   getTrialBalanceReport,

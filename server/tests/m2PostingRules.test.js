@@ -11,7 +11,10 @@ const { buildVendorPaymentPostingLines } = require('../src/services/accounting/p
 const { buildExpensePostingLines } = require('../src/services/accounting/postingRules/expensePostingRule');
 const {
   buildCreditNotePostingLines,
+  buildSalesDebitNotePostingLines,
   buildDebitNotePostingLines,
+  buildPurchaseCreditNotePostingLines,
+  buildAdjustmentNotePostingLines,
 } = require('../src/services/accounting/postingRules/creditDebitNotePostingRule');
 
 function assertBalancedLines(lines, label) {
@@ -94,26 +97,37 @@ test('Sales Invoice and Sales Return rules balance with freight recovery, GST Ou
   assert.equal(srLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SALES_RETURNS).debit, '1000.00');
 });
 
-test('Receipts, Payments (with advances), Expenses (paid/unpaid), and Credit/Debit Notes balance', () => {
+test('Receipts, Payments (M6 on-account), Expenses (paid/unpaid), and all 4 Credit/Debit Note types balance', () => {
   const rctLines = buildCustomerReceiptPostingLines({
     customerId: 'cust-1',
     bankOrCashAccountId: 'bank-ledger-1',
     amountReceived: '25000.00',
-    allocatedAmount: '20000.00',
   });
   assertBalancedLines(rctLines, 'CustomerReceipt');
-  assert.equal(rctLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).credit, '20000.00');
-  assert.equal(rctLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.ADVANCES_FROM_CUSTOMERS).credit, '5000.00');
+  assert.equal(rctLines.length, 2);
+  assert.equal(rctLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).credit, '25000.00');
+  assert.equal(rctLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).partyId, 'cust-1');
 
   const payLines = buildVendorPaymentPostingLines({
+    payeeType: 'VENDOR',
     vendorId: 'vnd-1',
     bankOrCashAccountCode: SYSTEM_ACCOUNT_CODES.CASH_IN_HAND,
     amountPaid: '15000.00',
-    allocatedAmount: '10000.00',
   });
   assertBalancedLines(payLines, 'VendorPayment');
-  assert.equal(payLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS).debit, '10000.00');
-  assert.equal(payLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.ADVANCES_TO_VENDORS).debit, '5000.00');
+  assert.equal(payLines.length, 2);
+  assert.equal(payLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS).debit, '15000.00');
+  assert.equal(payLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS).partyId, 'vnd-1');
+
+  const refundLines = buildVendorPaymentPostingLines({
+    payeeType: 'CUSTOMER',
+    payeeId: 'cust-1',
+    bankOrCashAccountCode: SYSTEM_ACCOUNT_CODES.CASH_IN_HAND,
+    amountPaid: '2500.00',
+  });
+  assertBalancedLines(refundLines, 'CustomerRefund');
+  assert.equal(refundLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).debit, '2500.00');
+  assert.equal(refundLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).partyId, 'cust-1');
 
   const expUnpaid = buildExpensePostingLines({
     expenseAccountCode: SYSTEM_ACCOUNT_CODES.ELECTRICITY,
@@ -124,10 +138,21 @@ test('Receipts, Payments (with advances), Expenses (paid/unpaid), and Credit/Deb
   assert.equal(expUnpaid.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.OTHER_PAYABLES).credit, '4200.50');
 
   const cnLines = buildCreditNotePostingLines({ customerId: 'cust-1', taxableAmount: '500.00', cgstAmount: '12.50', sgstAmount: '12.50' });
-  assertBalancedLines(cnLines, 'CreditNote');
+  assertBalancedLines(cnLines, 'SalesCreditNote');
+
+  const sdnLines = buildSalesDebitNotePostingLines({ customerId: 'cust-1', taxableAmount: '400.00', igstAmount: '20.00' });
+  assertBalancedLines(sdnLines, 'SalesDebitNote');
+  assert.equal(sdnLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS).debit, '420.00');
 
   const dnLines = buildDebitNotePostingLines({ vendorId: 'vnd-1', goodsAmount: '300.00', igstAmount: '15.00' });
-  assertBalancedLines(dnLines, 'DebitNote');
+  assertBalancedLines(dnLines, 'PurchaseDebitNote');
+
+  const pcnLines = buildPurchaseCreditNotePostingLines({ vendorId: 'vnd-1', goodsAmount: '600.00', cgstAmount: '15.00', sgstAmount: '15.00' });
+  assertBalancedLines(pcnLines, 'PurchaseCreditNote');
+  assert.equal(pcnLines.find((l) => l.accountCode === SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS).credit, '630.00');
+
+  const viaDispatch = buildAdjustmentNotePostingLines({ noteType: 'PURCHASE_DEBIT', partyId: 'vnd-1', taxableAmount: '100.00', igstAmount: '5.00' });
+  assertBalancedLines(viaDispatch, 'AdjustmentDispatch');
 });
 
 test('Purchase rule supports M3 structured ADD and DEDUCT charges with custom account codes', () => {

@@ -916,9 +916,206 @@ async function getStockDocumentById(id) {
   return fetchFullDocument(prisma, id);
 }
 
+/**
+ * M6 Hook: Creates posted DISPATCH StockDocument(s) with sourceType='SALES_INVOICE' inside invoice approval tx.
+ */
+async function createInvoiceDispatchesInTx(
+  tx,
+  { invoiceId, invoiceNumber, invoiceDate, lines, actorUserId, stockCheckMode = 'BLOCK', ip = null, requestId = null }
+) {
+  const settings = await stockService.getInventorySettings(tx);
+  const dateStr = formatCalendarDate(invoiceDate);
+  const parsedDate = parseCalendarDate(dateStr);
+  const fyStartMonth = settings.operations.financialYearStartMonth || 4;
+
+  // Group invoice lines by warehouseId so each StockDocument corresponds cleanly to one warehouse
+  const byWh = new Map();
+  for (const l of lines) {
+    if (!byWh.has(l.warehouseId)) byWh.set(l.warehouseId, []);
+    byWh.get(l.warehouseId).push(l);
+  }
+
+  const allPairs = lines.map((l) => ({ warehouseId: l.warehouseId, productId: l.productId }));
+  const balMap = await stockService.lockStockBalancePairs(tx, allPairs);
+
+  // If stockCheckMode === 'WARN' and allowNegativeStock is false, detect shortfall before attempting movements
+  if (stockCheckMode === 'WARN' && !settings.inventory.allowNegativeStock) {
+    const requiredByPair = new Map();
+    for (const l of lines) {
+      const k = `${l.warehouseId}:${l.productId}`;
+      requiredByPair.set(k, (requiredByPair.get(k) || new Decimal(0)).plus(toDecimal(l.quantityKg)));
+    }
+    const shortages = [];
+    for (const [k, reqKg] of requiredByPair.entries()) {
+      const availKg = balMap.get(k) || new Decimal(0);
+      if (availKg.lt(reqKg)) {
+        shortages.push(`${k} (avail ${formatQty(availKg)} KG < req ${formatQty(reqKg)} KG)`);
+      }
+    }
+    if (shortages.length > 0) {
+      return {
+        skippedDueToWarn: true,
+        primaryDocumentId: null,
+        documents: [],
+        warning: `Stock dispatch skipped under sales.stockCheck=WARN: insufficient stock for ${shortages.join('; ')}`,
+      };
+    }
+  }
+
+  const createdDocs = [];
+  for (const [whId, whLines] of byWh.entries()) {
+    const totalWhKg = whLines.reduce((sum, l) => sum.plus(toDecimal(l.quantityKg)), new Decimal(0));
+    const docNumber = await nextVoucherNumber(tx, 'DSP', parsedDate, fyStartMonth);
+
+    const doc = await tx.stockDocument.create({
+      data: {
+        documentNumber: docNumber,
+        type: 'DISPATCH',
+        documentDate: parsedDate,
+        warehouseId: whId,
+        direction: 'OUT',
+        status: 'POSTED',
+        reason: `Dispatch for Sales Invoice ${invoiceNumber}`,
+        reference: invoiceNumber,
+        sourceType: 'SALES_INVOICE',
+        sourceId: invoiceId,
+        totalWeightKg: formatQty(totalWhKg),
+        createdById: actorUserId,
+        approvedById: actorUserId,
+        approvedAt: new Date(),
+        postedAt: new Date(),
+        lines: {
+          create: whLines.map((l, idx) => ({
+            lineNo: idx + 1,
+            productId: l.productId,
+            quantity: formatQty(l.quantity),
+            unit: l.unit,
+            bagWeightKg: l.bagWeightKg ? formatQty(l.bagWeightKg) : null,
+            weightKg: formatQty(l.quantityKg),
+            remarks: `Invoice ${invoiceNumber} line ${l.lineNo}`,
+          })),
+        },
+      },
+      include: { lines: { orderBy: { lineNo: 'asc' } } },
+    });
+
+    for (const dl of doc.lines) {
+      await stockService.postMovement(
+        tx,
+        {
+          postingKey: `STOCK_DOC:${doc.id}:DISPATCH:${dl.id}`,
+          movementDate: dateStr,
+          warehouseId: whId,
+          productId: dl.productId,
+          movementType: 'DISPATCH',
+          enteredQuantity: formatQty(dl.quantity),
+          enteredUnit: dl.unit,
+          bagWeightKg: dl.bagWeightKg ? String(dl.bagWeightKg) : null,
+          sourceType: 'STOCK_DOCUMENT',
+          sourceId: doc.id,
+          sourceLineId: dl.id,
+          sourceNumber: invoiceNumber,
+          reason: `Sales Dispatch ${docNumber} for Invoice ${invoiceNumber}`,
+          createdById: actorUserId,
+        },
+        { ip, requestId }
+      );
+    }
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'STOCK_DISPATCH_POSTED',
+      entityType: 'stock_document',
+      entityId: doc.id,
+      after: { documentNumber: docNumber, warehouseId: whId, sourceType: 'SALES_INVOICE', sourceId: invoiceId },
+      ip,
+      requestId,
+    });
+
+    createdDocs.push(doc);
+  }
+
+  return {
+    skippedDueToWarn: false,
+    primaryDocumentId: createdDocs[0]?.id || null,
+    documents: createdDocs,
+    warning: null,
+  };
+}
+
+/**
+ * M6 Hook: Reverses all POSTED DISPATCH StockDocuments belonging to a cancelled SalesInvoice.
+ */
+async function reverseInvoiceDispatchesInTx(
+  tx,
+  { invoiceId, invoiceNumber, dispatchDocumentId = null, reason, reversalDate, actorUserId, ip = null, requestId = null }
+) {
+  const docs = await tx.stockDocument.findMany({
+    where: {
+      status: 'POSTED',
+      OR: [
+        { sourceType: 'SALES_INVOICE', sourceId: invoiceId },
+        ...(dispatchDocumentId ? [{ id: dispatchDocumentId }] : []),
+      ],
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  if (docs.length === 0) return [];
+
+  const revDateStr = reversalDate;
+  const reversed = [];
+  for (const doc of docs) {
+    await tx.$executeRaw`SELECT "id" FROM "stock_documents" WHERE "id" = ${doc.id}::uuid FOR UPDATE`;
+    const movements = await tx.stockMovement.findMany({
+      where: { sourceType: 'STOCK_DOCUMENT', sourceId: doc.id, reversedBy: null },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    await stockService.lockStockBalancePairs(
+      tx,
+      movements.map((m) => ({ warehouseId: m.warehouseId, productId: m.productId }))
+    );
+
+    for (const mov of movements) {
+      await stockService.reverseMovement(
+        tx,
+        {
+          movementId: mov.id,
+          postingKey: `STOCK_DOC:${doc.id}:REV:${mov.id}`,
+          reversalDate: revDateStr,
+          sourceType: 'REVERSAL',
+          sourceId: doc.id,
+          sourceLineId: mov.sourceLineId,
+          sourceNumber: invoiceNumber,
+          reason: `Invoice ${invoiceNumber} cancelled: ${reason}`,
+          createdById: actorUserId,
+        },
+        { ip, requestId, insufficientErrorCode: 'INSUFFICIENT_STOCK_TO_REVERSE' }
+      );
+    }
+
+    const updatedDoc = await tx.stockDocument.update({
+      where: { id: doc.id },
+      data: {
+        status: 'REVERSED',
+        reversedById: actorUserId,
+        reversedAt: new Date(),
+        reverseReason: reason,
+        version: { increment: 1 },
+      },
+    });
+    reversed.push(updatedDoc);
+  }
+
+  return reversed;
+}
+
 module.exports = {
   serializeStockDocument,
   createDispatch,
+  createInvoiceDispatchesInTx,
+  reverseInvoiceDispatchesInTx,
   createTransfer,
   createOpeningStock,
   createAdjustment,

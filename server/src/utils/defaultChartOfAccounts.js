@@ -43,6 +43,7 @@ const DEFAULT_ACCOUNTS = [
   { code: '4002', name: 'Sales Returns', groupCode: 'INCOME', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: false },
   { code: '4100', name: 'Other Income', groupCode: 'INCOME', controlType: 'NONE', normalSide: 'CREDIT', allowManualPosting: true },
   { code: '4200', name: 'Round Off Gain', groupCode: 'INCOME', controlType: 'NONE', normalSide: 'CREDIT', allowManualPosting: true },
+  { code: '4300', name: 'Interest Received', groupCode: 'INCOME', controlType: 'NONE', normalSide: 'CREDIT', allowManualPosting: true },
 
   // Direct Expenses (EXPENSE -> DEBIT, except contra 5002)
   { code: '5001', name: 'Purchase', groupCode: 'DIR_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: false },
@@ -59,6 +60,7 @@ const DEFAULT_ACCOUNTS = [
   { code: '6004', name: 'Warehouse', groupCode: 'IND_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: true },
   { code: '6005', name: 'Office', groupCode: 'IND_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: true },
   { code: '6006', name: 'Other Expenses', groupCode: 'IND_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: true },
+  { code: '6007', name: 'Bank Charges', groupCode: 'IND_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: true },
   { code: '6100', name: 'Round Off Loss', groupCode: 'IND_EXP', controlType: 'NONE', normalSide: 'DEBIT', allowManualPosting: true },
 ];
 
@@ -85,6 +87,7 @@ const SYSTEM_ACCOUNT_CODES = {
   SALES_RETURNS: '4002',
   OTHER_INCOME: '4100',
   ROUND_OFF_GAIN: '4200',
+  INTEREST_RECEIVED: '4300',
   PURCHASE: '5001',
   PURCHASE_RETURNS: '5002',
   TRANSPORTATION: '5100',
@@ -97,6 +100,7 @@ const SYSTEM_ACCOUNT_CODES = {
   WAREHOUSE: '6004',
   OFFICE: '6005',
   OTHER_EXPENSES: '6006',
+  BANK_CHARGES: '6007',
   ROUND_OFF_LOSS: '6100',
 };
 

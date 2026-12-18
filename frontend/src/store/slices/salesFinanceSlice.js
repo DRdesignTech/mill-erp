@@ -1,275 +1,391 @@
-import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { SEED_INVOICES, SEED_SALES_NOTES } from '@/dummyData/invoices';
-import { SEED_RECEIPTS } from '@/dummyData/receipts';
-import { SEED_PAYMENTS, SEED_EXPENSES } from '@/dummyData/paymentsExpenses';
-import { salesFinanceService } from '@/services/salesFinanceService';
-import { formatVoucherNumber } from '@/utils/formatters';
-import { VOUCHER_PREFIXES } from '@/utils/constants';
+import { createSlice } from '@reduxjs/toolkit';
 import { resetDemoAction } from '@/store/actions';
 import {
+  fetchSalesInvoicesThunk,
+  fetchSalesInvoiceByIdThunk,
+  saveSalesInvoiceThunk,
+  submitSalesInvoiceThunk,
+  approveSalesInvoiceThunk,
+  rejectSalesInvoiceThunk,
+  returnSalesInvoiceThunk,
   cancelInvoiceThunk,
+  cloneSalesInvoiceThunk,
+  fetchReceiptsThunk,
+  fetchReceiptByIdThunk,
+  saveReceiptThunk,
+  submitReceiptThunk,
   approveReceiptThunk,
+  rejectReceiptThunk,
   cancelReceiptThunk,
+  allocateReceiptThunk,
+  deallocateReceiptThunk,
+  uploadReceiptAttachmentThunk,
+  deleteReceiptAttachmentThunk,
+  fetchPaymentsThunk,
+  fetchPaymentByIdThunk,
+  savePaymentThunk,
+  submitPaymentThunk,
   approvePaymentThunk,
+  rejectPaymentThunk,
   cancelPaymentThunk,
+  allocatePaymentThunk,
+  fetchExpenseCategoriesThunk,
+  createExpenseCategoryThunk,
+  fetchExpensesThunk,
+  saveExpenseThunk,
+  submitExpenseThunk,
   approveExpenseThunk,
+  rejectExpenseThunk,
+  cancelExpenseThunk,
+  fetchNotesThunk,
+  createNoteThunk,
+  submitNoteThunk,
+  approveNoteThunk,
+  rejectNoteThunk,
+  cancelNoteThunk,
+  fetchSalesReturnsThunk,
+  createSalesReturnThunk,
+  submitSalesReturnThunk,
+  approveSalesReturnThunk,
+  rejectSalesReturnThunk,
+  cancelSalesReturnThunk,
+  fetchPaymentModeRulesThunk,
+  updatePaymentModeRulesThunk,
+  fetchFinanceCompanyProfileThunk,
+  updateFinanceCompanyProfileThunk,
 } from '@/store/thunks/salesFinanceThunks';
-import { approveBankMatchThunk } from '@/store/thunks/bankReconciliationThunks';
 
 const getInitialState = () => ({
-  invoices: SEED_INVOICES,
-  salesNotes: SEED_SALES_NOTES,
-  receipts: SEED_RECEIPTS,
-  payments: SEED_PAYMENTS,
-  expenses: SEED_EXPENSES,
-  nextInvoiceSeq: SEED_INVOICES.length + 1,
-  nextReceiptSeq: SEED_RECEIPTS.length + 1,
-  nextPaymentSeq: SEED_PAYMENTS.length + 1,
-  nextExpenseSeq: SEED_EXPENSES.length + 1,
-  nextNoteSeq: 5,
+  invoices: [],
+  invoicesMeta: { page: 1, pageSize: 25, total: 0 },
+  selectedInvoice: null,
+
+  receipts: [],
+  receiptsMeta: { page: 1, pageSize: 25, total: 0 },
+  selectedReceipt: null,
+
+  payments: [],
+  paymentsMeta: { page: 1, pageSize: 25, total: 0 },
+  selectedPayment: null,
+
+  expenseCategories: [],
+  expenses: [],
+  expensesMeta: { page: 1, pageSize: 25, total: 0 },
+
+  notes: [],
+  notesMeta: { page: 1, pageSize: 25, total: 0 },
+  salesReturns: [],
+  salesReturnsMeta: { page: 1, pageSize: 25, total: 0 },
+  salesNotes: [],
+
+  paymentModeRules: [],
+  companyProfile: null,
+
   loading: false,
+  saving: false,
   error: null,
 });
 
-export const saveInvoiceThunk = createAsyncThunk('salesFinance/saveInvoice', async (inv, { getState }) => {
-  const seq = getState().salesFinance.nextInvoiceSeq;
-  return salesFinanceService.saveInvoice({
-    ...inv,
-    invoiceNumber: inv.invoiceNumber || formatVoucherNumber(VOUCHER_PREFIXES.invoice, seq),
-  });
-});
+function upsertById(list, item) {
+  if (!item?.id) return;
+  const idx = list.findIndex((x) => x.id === item.id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...item };
+  } else {
+    list.unshift(item);
+  }
+}
 
-export const saveSalesNoteThunk = createAsyncThunk('salesFinance/saveSalesNote', async (note, { getState }) => {
-  const seq = getState().salesFinance.nextNoteSeq;
-  const prefix =
-    note.noteType === 'Debit Note'
-      ? VOUCHER_PREFIXES.debitNote
-      : note.noteType === 'Credit Note'
-      ? VOUCHER_PREFIXES.creditNote
-      : VOUCHER_PREFIXES.salesReturn;
-  return salesFinanceService.saveSalesNote({
-    ...note,
-    noteNumber: note.noteNumber || formatVoucherNumber(prefix, seq),
-  });
-});
-
-export const saveReceiptThunk = createAsyncThunk('salesFinance/saveReceipt', async (rct, { getState }) => {
-  const seq = getState().salesFinance.nextReceiptSeq;
-  return salesFinanceService.saveReceipt({
-    ...rct,
-    receiptNumber: rct.receiptNumber || formatVoucherNumber(VOUCHER_PREFIXES.receipt, seq),
-  });
-});
-
-export const savePaymentThunk = createAsyncThunk('salesFinance/savePayment', async (pay, { getState }) => {
-  const seq = getState().salesFinance.nextPaymentSeq;
-  return salesFinanceService.savePayment({
-    ...pay,
-    voucherNumber: pay.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.payment, seq),
-  });
-});
-
-export const saveExpenseThunk = createAsyncThunk('salesFinance/saveExpense', async (exp, { getState }) => {
-  const seq = getState().salesFinance.nextExpenseSeq;
-  return salesFinanceService.saveExpense({
-    ...exp,
-    voucherNumber: exp.voucherNumber || formatVoucherNumber(VOUCHER_PREFIXES.expense, seq),
-  });
-});
-
-function recomputeInvoiceStatus(state, invoiceId) {
-  if (!invoiceId) return;
-  const inv = state.invoices.find((i) => i.id === invoiceId);
-  if (!inv || inv.status === 'Draft' || inv.status === 'Cancelled') return;
-  const paid = state.receipts
-    .filter((r) => r.invoiceId === invoiceId && r.status === 'Approved')
-    .reduce((sum, r) => sum + (Number(r.amountPaise) || 0), 0);
-  if (paid >= inv.grandTotalPaise) inv.status = 'Paid';
-  else if (paid > 0) inv.status = 'Partially Paid';
-  else inv.status = 'Issued';
+function rebuildCombinedSalesNotes(state) {
+  state.salesNotes = [...state.salesReturns, ...state.notes];
 }
 
 const salesFinanceSlice = createSlice({
   name: 'salesFinance',
   initialState: getInitialState(),
   reducers: {
-    updateInvoiceStatus(state, action) {
-      const { id, status, cancelReason, approvedBy } = action.payload;
-      const inv = state.invoices.find((i) => i.id === id);
-      if (inv) {
-        inv.status = status;
-        if (cancelReason !== undefined) inv.cancelReason = cancelReason;
-        if (approvedBy) inv.approvedBy = approvedBy;
-      }
+    clearSelectedInvoice(state) {
+      state.selectedInvoice = null;
     },
-    updateReceiptStatus(state, action) {
-      const { id, status, approvedBy, approvedAt, cancelReason, reconciled } = action.payload;
-      const rct = state.receipts.find((r) => r.id === id);
-      if (rct) {
-        if (status !== undefined) rct.status = status;
-        if (approvedBy) rct.approvedBy = approvedBy;
-        if (approvedAt) rct.approvedAt = approvedAt;
-        if (cancelReason !== undefined) rct.cancelReason = cancelReason;
-        if (reconciled !== undefined) rct.reconciled = reconciled;
-        recomputeInvoiceStatus(state, rct.invoiceId);
-      }
+    clearSelectedReceipt(state) {
+      state.selectedReceipt = null;
     },
-    updatePaymentStatus(state, action) {
-      const { id, status, approvedBy, approvedAt, cancelReason, reconciled } = action.payload;
-      const pay = state.payments.find((p) => p.id === id);
-      if (pay) {
-        if (status !== undefined) pay.status = status;
-        if (approvedBy) pay.approvedBy = approvedBy;
-        if (approvedAt) pay.approvedAt = approvedAt;
-        if (cancelReason !== undefined) pay.cancelReason = cancelReason;
-        if (reconciled !== undefined) pay.reconciled = reconciled;
-      }
+    clearSelectedPayment(state) {
+      state.selectedPayment = null;
     },
-    updateExpenseStatus(state, action) {
-      const { id, status, approvedBy, cancelReason } = action.payload;
-      const exp = state.expenses.find((e) => e.id === id);
-      if (exp) {
-        exp.status = status;
-        if (approvedBy) exp.approvedBy = approvedBy;
-        if (cancelReason !== undefined) exp.cancelReason = cancelReason;
-      }
-    },
-    syncInvoiceStatusForReceipt(state, action) {
-      recomputeInvoiceStatus(state, action.payload);
+    clearSalesFinanceError(state) {
+      state.error = null;
     },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(saveInvoiceThunk.pending, (state) => {
+      .addCase(resetDemoAction, () => getInitialState())
+
+      // Sales Invoices
+      .addCase(fetchSalesInvoicesThunk.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
-      .addCase(saveInvoiceThunk.fulfilled, (state, action) => {
+      .addCase(fetchSalesInvoicesThunk.fulfilled, (state, action) => {
         state.loading = false;
-        const idx = state.invoices.findIndex((i) => i.id === action.payload.id);
-        if (idx >= 0) {
-          state.invoices[idx] = action.payload;
-        } else {
-          state.invoices.unshift(action.payload);
-          state.nextInvoiceSeq += 1;
-        }
-        recomputeInvoiceStatus(state, action.payload.id);
+        state.invoices = action.payload.items || [];
+        state.invoicesMeta = action.payload.meta || state.invoicesMeta;
       })
-      .addCase(saveSalesNoteThunk.fulfilled, (state, action) => {
-        state.salesNotes.unshift(action.payload);
-        state.nextNoteSeq += 1;
+      .addCase(fetchSalesInvoicesThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
       })
-      .addCase(saveReceiptThunk.pending, (state) => {
+      .addCase(fetchSalesInvoiceByIdThunk.pending, (state) => {
         state.loading = true;
+        state.error = null;
       })
-      .addCase(saveReceiptThunk.fulfilled, (state, action) => {
+      .addCase(fetchSalesInvoiceByIdThunk.fulfilled, (state, action) => {
         state.loading = false;
-        const idx = state.receipts.findIndex((r) => r.id === action.payload.id);
-        if (idx >= 0) {
-          state.receipts[idx] = action.payload;
-        } else {
-          state.receipts.unshift(action.payload);
-          state.nextReceiptSeq += 1;
-        }
-        recomputeInvoiceStatus(state, action.payload.invoiceId);
+        state.selectedInvoice = action.payload || null;
+        upsertById(state.invoices, action.payload);
       })
-      .addCase(savePaymentThunk.pending, (state) => {
-        state.loading = true;
-      })
-      .addCase(savePaymentThunk.fulfilled, (state, action) => {
+      .addCase(fetchSalesInvoiceByIdThunk.rejected, (state, action) => {
         state.loading = false;
-        const idx = state.payments.findIndex((p) => p.id === action.payload.id);
-        if (idx >= 0) {
-          state.payments[idx] = action.payload;
-        } else {
-          state.payments.unshift(action.payload);
-          state.nextPaymentSeq += 1;
-        }
+        state.error = action.payload?.message || action.error?.message;
       })
-      .addCase(saveExpenseThunk.pending, (state) => {
-        state.loading = true;
+      .addCase(saveSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
       })
-      .addCase(saveExpenseThunk.fulfilled, (state, action) => {
-        state.loading = false;
-        const idx = state.expenses.findIndex((e) => e.id === action.payload.id);
-        if (idx >= 0) {
-          state.expenses[idx] = action.payload;
-        } else {
-          state.expenses.unshift(action.payload);
-          state.nextExpenseSeq += 1;
-        }
+      .addCase(submitSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        if (state.selectedInvoice?.id === action.payload?.id) state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
+      })
+      .addCase(approveSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        if (state.selectedInvoice?.id === action.payload?.id) state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
+      })
+      .addCase(rejectSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        if (state.selectedInvoice?.id === action.payload?.id) state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
+      })
+      .addCase(returnSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        if (state.selectedInvoice?.id === action.payload?.id) state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
       })
       .addCase(cancelInvoiceThunk.fulfilled, (state, action) => {
-        const { id, status, cancelReason } = action.payload;
-        const inv = state.invoices.find((i) => i.id === id);
-        if (inv) {
-          inv.status = status;
-          inv.cancelReason = cancelReason;
-        }
+        state.saving = false;
+        if (state.selectedInvoice?.id === action.payload?.id) state.selectedInvoice = action.payload;
+        upsertById(state.invoices, action.payload);
+      })
+      .addCase(cloneSalesInvoiceThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertById(state.invoices, action.payload);
+      })
+
+      // Customer Receipts
+      .addCase(fetchReceiptsThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchReceiptsThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.receipts = action.payload.items || [];
+        state.receiptsMeta = action.payload.meta || state.receiptsMeta;
+      })
+      .addCase(fetchReceiptsThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
+      .addCase(fetchReceiptByIdThunk.fulfilled, (state, action) => {
+        state.selectedReceipt = action.payload || null;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(saveReceiptThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(submitReceiptThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
       })
       .addCase(approveReceiptThunk.fulfilled, (state, action) => {
-        const { id, status, approvedBy, approvedAt } = action.payload;
-        const rct = state.receipts.find((r) => r.id === id);
-        if (rct) {
-          rct.status = status;
-          rct.approvedBy = approvedBy;
-          rct.approvedAt = approvedAt;
-          recomputeInvoiceStatus(state, rct.invoiceId);
-        }
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(rejectReceiptThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
       })
       .addCase(cancelReceiptThunk.fulfilled, (state, action) => {
-        const { id, status, cancelReason } = action.payload;
-        const rct = state.receipts.find((r) => r.id === id);
-        if (rct) {
-          rct.status = status;
-          rct.cancelReason = cancelReason;
-          recomputeInvoiceStatus(state, rct.invoiceId);
-        }
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(allocateReceiptThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(deallocateReceiptThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(uploadReceiptAttachmentThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+      .addCase(deleteReceiptAttachmentThunk.fulfilled, (state, action) => {
+        if (state.selectedReceipt?.id === action.payload?.id) state.selectedReceipt = action.payload;
+        upsertById(state.receipts, action.payload);
+      })
+
+      // Payments
+      .addCase(fetchPaymentsThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchPaymentsThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.payments = action.payload.items || [];
+        state.paymentsMeta = action.payload.meta || state.paymentsMeta;
+      })
+      .addCase(fetchPaymentsThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
+      .addCase(fetchPaymentByIdThunk.fulfilled, (state, action) => {
+        state.selectedPayment = action.payload || null;
+        upsertById(state.payments, action.payload);
+      })
+      .addCase(savePaymentThunk.fulfilled, (state, action) => {
+        state.selectedPayment = action.payload;
+        upsertById(state.payments, action.payload);
+      })
+      .addCase(submitPaymentThunk.fulfilled, (state, action) => {
+        upsertById(state.payments, action.payload);
       })
       .addCase(approvePaymentThunk.fulfilled, (state, action) => {
-        const { id, status, approvedBy, approvedAt } = action.payload;
-        const pay = state.payments.find((p) => p.id === id);
-        if (pay) {
-          pay.status = status;
-          pay.approvedBy = approvedBy;
-          pay.approvedAt = approvedAt;
-        }
+        upsertById(state.payments, action.payload);
+      })
+      .addCase(rejectPaymentThunk.fulfilled, (state, action) => {
+        upsertById(state.payments, action.payload);
       })
       .addCase(cancelPaymentThunk.fulfilled, (state, action) => {
-        const { id, status, cancelReason } = action.payload;
-        const pay = state.payments.find((p) => p.id === id);
-        if (pay) {
-          pay.status = status;
-          pay.cancelReason = cancelReason;
-        }
+        upsertById(state.payments, action.payload);
+      })
+      .addCase(allocatePaymentThunk.fulfilled, (state, action) => {
+        upsertById(state.payments, action.payload);
+      })
+
+      // Expenses & Categories
+      .addCase(fetchExpenseCategoriesThunk.fulfilled, (state, action) => {
+        state.expenseCategories = Array.isArray(action.payload) ? action.payload : [];
+      })
+      .addCase(createExpenseCategoryThunk.fulfilled, (state, action) => {
+        if (action.payload) state.expenseCategories.push(action.payload);
+      })
+      .addCase(fetchExpensesThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchExpensesThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.expenses = action.payload.items || [];
+        state.expensesMeta = action.payload.meta || state.expensesMeta;
+      })
+      .addCase(fetchExpensesThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
+      .addCase(saveExpenseThunk.fulfilled, (state, action) => {
+        upsertById(state.expenses, action.payload);
+      })
+      .addCase(submitExpenseThunk.fulfilled, (state, action) => {
+        upsertById(state.expenses, action.payload);
       })
       .addCase(approveExpenseThunk.fulfilled, (state, action) => {
-        const { id, status, approvedBy } = action.payload;
-        const exp = state.expenses.find((e) => e.id === id);
-        if (exp) {
-          exp.status = status;
-          exp.approvedBy = approvedBy;
-        }
+        upsertById(state.expenses, action.payload);
       })
-      .addCase(approveBankMatchThunk.fulfilled, (state, action) => {
-        const { matchedType, matchedId } = action.payload;
-        if (matchedType === 'Receipt') {
-          const rct = state.receipts.find((r) => r.id === matchedId);
-          if (rct) rct.reconciled = true;
-        } else if (matchedType === 'Payment') {
-          const pay = state.payments.find((p) => p.id === matchedId);
-          if (pay) pay.reconciled = true;
-        }
+      .addCase(rejectExpenseThunk.fulfilled, (state, action) => {
+        upsertById(state.expenses, action.payload);
       })
-      .addCase(resetDemoAction, () => getInitialState());
+      .addCase(cancelExpenseThunk.fulfilled, (state, action) => {
+        upsertById(state.expenses, action.payload);
+      })
+
+      // Notes & Sales Returns
+      .addCase(fetchNotesThunk.fulfilled, (state, action) => {
+        state.notes = action.payload.items || [];
+        state.notesMeta = action.payload.meta || state.notesMeta;
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(createNoteThunk.fulfilled, (state, action) => {
+        upsertById(state.notes, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(submitNoteThunk.fulfilled, (state, action) => {
+        upsertById(state.notes, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(approveNoteThunk.fulfilled, (state, action) => {
+        upsertById(state.notes, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(rejectNoteThunk.fulfilled, (state, action) => {
+        upsertById(state.notes, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(cancelNoteThunk.fulfilled, (state, action) => {
+        upsertById(state.notes, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(fetchSalesReturnsThunk.fulfilled, (state, action) => {
+        state.salesReturns = action.payload.items || [];
+        state.salesReturnsMeta = action.payload.meta || state.salesReturnsMeta;
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(createSalesReturnThunk.fulfilled, (state, action) => {
+        upsertById(state.salesReturns, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(submitSalesReturnThunk.fulfilled, (state, action) => {
+        upsertById(state.salesReturns, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(approveSalesReturnThunk.fulfilled, (state, action) => {
+        upsertById(state.salesReturns, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(rejectSalesReturnThunk.fulfilled, (state, action) => {
+        upsertById(state.salesReturns, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+      .addCase(cancelSalesReturnThunk.fulfilled, (state, action) => {
+        upsertById(state.salesReturns, action.payload);
+        rebuildCombinedSalesNotes(state);
+      })
+
+      // Finance Settings
+      .addCase(fetchPaymentModeRulesThunk.fulfilled, (state, action) => {
+        state.paymentModeRules = Array.isArray(action.payload) ? action.payload : [];
+      })
+      .addCase(updatePaymentModeRulesThunk.fulfilled, (state, action) => {
+        state.paymentModeRules = Array.isArray(action.payload) ? action.payload : state.paymentModeRules;
+      })
+      .addCase(fetchFinanceCompanyProfileThunk.fulfilled, (state, action) => {
+        state.companyProfile = action.payload || null;
+      })
+      .addCase(updateFinanceCompanyProfileThunk.fulfilled, (state, action) => {
+        state.companyProfile = action.payload || null;
+      });
   },
 });
 
 export const {
-  updateInvoiceStatus,
-  updateReceiptStatus,
-  updatePaymentStatus,
-  updateExpenseStatus,
-  syncInvoiceStatusForReceipt,
+  clearSelectedInvoice,
+  clearSelectedReceipt,
+  clearSelectedPayment,
+  clearSalesFinanceError,
 } = salesFinanceSlice.actions;
 
 export default salesFinanceSlice.reducer;

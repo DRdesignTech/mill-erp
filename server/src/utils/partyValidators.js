@@ -27,6 +27,10 @@ const partyBaseBodySchema = z.object({
   addressLine2: optionalTrimmed(200),
   city: optionalTrimmed(80),
   state: optionalTrimmed(80),
+  stateCode: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+    z.string().trim().regex(/^\d{2}$/, 'stateCode must be a 2-digit GST state code').nullable().optional()
+  ),
   pincode: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
     z.string().trim().regex(PINCODE_RE, 'Pincode must be 6 digits').nullable().optional()

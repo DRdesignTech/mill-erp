@@ -201,3 +201,195 @@ export const fetchTrialBalanceThunk = createAsyncThunk(
     }
   }
 );
+
+// ---- M7 Year Closing & Reopen ----
+export const closeFinancialYearThunk = createAsyncThunk(
+  'accounting/closeFinancialYear',
+  async ({ id, note }, { rejectWithValue }) => {
+    try {
+      return await accountingService.closeFinancialYear(id, note ? { note } : {});
+    } catch (err) {
+      return rejectError(err, 'Failed to close financial year', rejectWithValue);
+    }
+  }
+);
+
+export const reopenFinancialYearThunk = createAsyncThunk(
+  'accounting/reopenFinancialYear',
+  async ({ id, reason }, { rejectWithValue }) => {
+    try {
+      return await accountingService.reopenFinancialYear(id, reason);
+    } catch (err) {
+      return rejectError(err, 'Failed to reopen financial year', rejectWithValue);
+    }
+  }
+);
+
+// ---- M7 Books ----
+export const fetchDayBookThunk = createAsyncThunk(
+  'accounting/fetchDayBook',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getDayBook(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Day Book', rejectWithValue);
+    }
+  }
+);
+
+export const fetchCashBookThunk = createAsyncThunk(
+  'accounting/fetchCashBook',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getCashBook(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Cash Book', rejectWithValue);
+    }
+  }
+);
+
+export const fetchBankBookThunk = createAsyncThunk(
+  'accounting/fetchBankBook',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getBankBook(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Bank Book', rejectWithValue);
+    }
+  }
+);
+
+export const fetchGeneralLedgerThunk = createAsyncThunk(
+  'accounting/fetchGeneralLedger',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getGeneralLedger(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load General Ledger', rejectWithValue);
+    }
+  }
+);
+
+export const fetchAccountStatementThunk = createAsyncThunk(
+  'accounting/fetchAccountStatement',
+  async ({ accountId, ...params }, { rejectWithValue }) => {
+    try {
+      return await accountingService.getAccountStatement(accountId, params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Account Statement', rejectWithValue);
+    }
+  }
+);
+
+// ---- M7 Stock Valuation ----
+export const suggestStockValuationThunk = createAsyncThunk(
+  'accounting/suggestStockValuation',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.suggestStockValuation(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to suggest stock valuation', rejectWithValue);
+    }
+  }
+);
+
+export const fetchStockValuationsThunk = createAsyncThunk(
+  'accounting/fetchStockValuations',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.listStockValuations(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load stock valuations', rejectWithValue);
+    }
+  }
+);
+
+export const createStockValuationThunk = createAsyncThunk(
+  'accounting/createStockValuation',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await accountingService.createStockValuation(payload);
+    } catch (err) {
+      return rejectError(err, 'Failed to save stock valuation', rejectWithValue);
+    }
+  }
+);
+
+// ---- M7 Financial Statements ----
+export const fetchProfitAndLossThunk = createAsyncThunk(
+  'accounting/fetchProfitAndLoss',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getProfitAndLoss(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Profit & Loss', rejectWithValue);
+    }
+  }
+);
+
+export const fetchProfitAndLossDrilldownThunk = createAsyncThunk(
+  'accounting/fetchProfitAndLossDrilldown',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getProfitAndLossDrilldown(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load P&L drill-down', rejectWithValue);
+    }
+  }
+);
+
+export const fetchBalanceSheetThunk = createAsyncThunk(
+  'accounting/fetchBalanceSheet',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getBalanceSheet(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load Balance Sheet', rejectWithValue);
+    }
+  }
+);
+
+// ---- M7 GST Reports ----
+export const fetchGstSalesRegisterThunk = createAsyncThunk(
+  'accounting/fetchGstSalesRegister',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getGstSalesRegister(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load GST Sales Register', rejectWithValue);
+    }
+  }
+);
+
+export const fetchGstPurchaseRegisterThunk = createAsyncThunk(
+  'accounting/fetchGstPurchaseRegister',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getGstPurchaseRegister(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load GST Purchase Register', rejectWithValue);
+    }
+  }
+);
+
+export const fetchGstHsnSummaryThunk = createAsyncThunk(
+  'accounting/fetchGstHsnSummary',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getGstHsnSummary(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load HSN Summary', rejectWithValue);
+    }
+  }
+);
+
+export const fetchGstSummaryThunk = createAsyncThunk(
+  'accounting/fetchGstSummary',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await accountingService.getGstSummary(params);
+    } catch (err) {
+      return rejectError(err, 'Failed to load GST Summary', rejectWithValue);
+    }
+  }
+);

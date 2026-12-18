@@ -4,6 +4,7 @@ const financialYearService = require('../services/accounting/financialYearServic
 const journalService = require('../services/accounting/journalService');
 const openingBalanceService = require('../services/accounting/openingBalanceService');
 const reportService = require('../services/accounting/reportService');
+const yearClosingService = require('../services/accounting/yearClosingService');
 
 function actorCtx(req) {
   return {
@@ -107,6 +108,26 @@ async function getTrialBalanceReport(req, res) {
   return sendSuccess(res, data);
 }
 
+async function closeFinancialYear(req, res) {
+  const { id } = req.validatedParams || req.params;
+  const data = await yearClosingService.closeFinancialYear(id, req.validatedBody || req.body || {}, {
+    actorUserId: req.user.id,
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, data);
+}
+
+async function reopenFinancialYear(req, res) {
+  const { id } = req.validatedParams || req.params;
+  const data = await yearClosingService.reopenFinancialYear(id, req.validatedBody || req.body, {
+    actorUserId: req.user.id,
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, data);
+}
+
 module.exports = {
   listGroups,
   listAccounts,
@@ -115,6 +136,8 @@ module.exports = {
   updateAccount,
   listFinancialYears,
   createFinancialYear,
+  closeFinancialYear,
+  reopenFinancialYear,
   getAccountingSettings,
   updateLockDate,
   createJournalEntry,
