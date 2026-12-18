@@ -16,9 +16,11 @@ const APPROVAL_ENTITY_TYPES = [
   'PURCHASE',
   'PURCHASE_RETURN',
   'STOCK_ADJUSTMENT',
+  'SALES_INVOICE',
+  'SALES_RETURN',
+  'CREDIT_NOTE',
   'RECEIPT',
   'PAYMENT',
-  'SALES_INVOICE',
   'EXPENSE',
 ];
 
@@ -47,8 +49,9 @@ const createPolicySchema = z.object({
   minAmount: decimalOrNumber,
   maxAmount: decimalOrNumber.nullable().optional(),
   isActive: z.boolean().optional(),
+  autoApprove: z.boolean().optional(),
   priority: z.coerce.number().int().min(1).max(9999).optional(),
-  levels: z.array(levelSchema).min(1, 'At least one approval level is required'),
+  levels: z.array(levelSchema).optional().default([]),
 });
 
 const updatePolicySchema = z.object({
@@ -57,14 +60,18 @@ const updatePolicySchema = z.object({
   minAmount: decimalOrNumber.optional(),
   maxAmount: decimalOrNumber.nullable().optional(),
   isActive: z.boolean().optional(),
+  autoApprove: z.boolean().optional(),
   priority: z.coerce.number().int().min(1).max(9999).optional(),
-  levels: z.array(levelSchema).min(1).optional(),
+  levels: z.array(levelSchema).optional(),
 });
 
 const APPROVER_PERMS = [
   'purchases.approve',
   'purchases.return.approve',
   'inventory.adjustment.approve',
+  'sales.invoice.approve',
+  'sales.return.approve',
+  'notes.approve',
   'receipts.approve',
   'payments.approve',
   'expenses.approve',

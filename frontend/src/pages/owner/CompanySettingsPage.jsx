@@ -15,6 +15,14 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import CompanyBankAccountsCard from '@/components/shared/CompanyBankAccountsCard';
 import AccountingPeriodsCard from '@/components/shared/AccountingPeriodsCard';
+import {
+  fetchPaymentModeRulesThunk,
+  updatePaymentModeRulesThunk,
+  fetchFinanceCompanyProfileThunk,
+  updateFinanceCompanyProfileThunk,
+  runOverdueCheckThunk,
+} from '@/store/thunks/salesFinanceThunks';
+import Select from '@/components/ui/Select';
 
 export default function CompanySettingsPage() {
   const dispatch = useDispatch();
@@ -23,6 +31,13 @@ export default function CompanySettingsPage() {
   const settingsLoading = useSelector((state) => state.admin.settingsLoading);
   const settingsError = useSelector((state) => state.admin.settingsError);
   const settingsSaving = useSelector((state) => state.admin.settingsSaving);
+  const paymentModeRules = useSelector((state) => state.salesFinance.paymentModeRules);
+  const financeProfile = useSelector((state) => state.salesFinance.companyProfile);
+
+  const [rulesDraft, setRulesDraft] = useState(null);
+  const [gstSchemeDraft, setGstSchemeDraft] = useState(null);
+  const [termsDraft, setTermsDraft] = useState(null);
+  const [financeSaving, setFinanceSaving] = useState(false);
 
   const [companyDraft, setCompanyDraft] = useState(null);
   const [opsDraft, setOpsDraft] = useState(null);
@@ -34,6 +49,13 @@ export default function CompanySettingsPage() {
 
   useEffect(() => {
     dispatch(fetchCompanySettingsThunk());
+    if (can('finance.settings.manage') || can('receipts.view') || can('payments.view')) {
+      dispatch(fetchPaymentModeRulesThunk());
+    }
+    if (can('finance.settings.manage') || can('admin.settings')) {
+      dispatch(fetchFinanceCompanyProfileThunk());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
 
   const company = companyDraft || settings?.company || null;
@@ -437,6 +459,120 @@ export default function CompanySettingsPage() {
 
       {can('accounting.periods.view') && (
         <AccountingPeriodsCard canManage={can('accounting.periods.manage')} />
+      )}
+
+      {(can('finance.settings.manage') || can('admin.settings')) && (
+        <Card
+          title="Finance, GST Profile & Payment Mode Reference Rules"
+          subtitle="Configure payment mode RRN/UTR requirements, GST scheme, invoice footer terms, and trigger overdue scans"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => dispatch(runOverdueCheckThunk())}
+            >
+              Run Overdue Check Now
+            </Button>
+          }
+        >
+          <div className="space-y-4 text-xs">
+            {financeProfile && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <Select
+                  label="GST Scheme"
+                  value={gstSchemeDraft ?? financeProfile.gstScheme ?? 'REGULAR'}
+                  onChange={(e) => setGstSchemeDraft(e.target.value)}
+                  options={[
+                    { value: 'REGULAR', label: 'Regular' },
+                    { value: 'COMPOSITION', label: 'Composition' },
+                    { value: 'UNREGISTERED', label: 'Unregistered' },
+                  ]}
+                />
+                <Input
+                  label="Invoice Terms & Conditions"
+                  value={termsDraft ?? financeProfile.termsAndConditions ?? ''}
+                  onChange={(e) => setTermsDraft(e.target.value)}
+                  containerClassName="sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {(rulesDraft || paymentModeRules || []).length > 0 && (
+              <div className="overflow-x-auto rounded border border-border">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-alt border-b border-border">
+                    <tr>
+                      <th className="p-2 text-left">Payment Mode</th>
+                      <th className="p-2 text-left">Transaction ID</th>
+                      <th className="p-2 text-left">RRN</th>
+                      <th className="p-2 text-left">UTR</th>
+                      <th className="p-2 text-left">Instrument #</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {(rulesDraft || paymentModeRules).map((rule, idx) => (
+                      <tr key={rule.mode}>
+                        <td className="p-2 font-semibold">{rule.mode}</td>
+                        {['transactionIdRule', 'rrnRule', 'utrRule', 'instrumentNumberRule'].map((field) => (
+                          <td key={field} className="p-1.5">
+                            <select
+                              value={rule[field] || 'OPTIONAL'}
+                              disabled={!can('finance.settings.manage')}
+                              onChange={(e) => {
+                                const next = (rulesDraft || paymentModeRules).map((r, i) =>
+                                  i === idx ? { ...r, [field]: e.target.value } : r
+                                );
+                                setRulesDraft(next);
+                              }}
+                              className="rounded border border-border bg-surface px-2 py-1 text-xs"
+                            >
+                              <option value="OPTIONAL">Optional</option>
+                              <option value="RECOMMENDED">Recommended</option>
+                              <option value="REQUIRED">Required</option>
+                            </select>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {can('finance.settings.manage') && (
+              <div className="flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  loading={financeSaving}
+                  onClick={async () => {
+                    setFinanceSaving(true);
+                    try {
+                      if (rulesDraft) {
+                        await dispatch(updatePaymentModeRulesThunk(rulesDraft)).unwrap();
+                        setRulesDraft(null);
+                      }
+                      if (gstSchemeDraft !== null || termsDraft !== null) {
+                        await dispatch(
+                          updateFinanceCompanyProfileThunk({
+                            ...(gstSchemeDraft ? { gstScheme: gstSchemeDraft } : {}),
+                            ...(termsDraft !== null ? { termsAndConditions: termsDraft } : {}),
+                            version: financeProfile?.version,
+                          })
+                        ).unwrap();
+                        setGstSchemeDraft(null);
+                        setTermsDraft(null);
+                      }
+                    } finally {
+                      setFinanceSaving(false);
+                    }
+                  }}
+                >
+                  Save Finance Rules
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
       )}
     </div>
   );

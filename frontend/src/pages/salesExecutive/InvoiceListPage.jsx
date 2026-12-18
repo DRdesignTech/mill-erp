@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useEffect, useMemo } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuEye, LuPencil } from 'react-icons/lu';
+import { LuPlus, LuEye, LuPencil, LuRefreshCw } from 'react-icons/lu';
 import { customersSelectors } from '@/store/slices/mastersSlice';
-import { selectInvoiceBalances } from '@/store/selectors/erpSelectors';
-import { INVOICE_STATUSES } from '@/utils/constants';
+import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
+import { fetchSalesInvoicesThunk } from '@/store/thunks/salesFinanceThunks';
+import { INVOICE_STATUSES, TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
@@ -23,36 +24,88 @@ const COL_OPTS = {
 const invCol = (col) => alignCol(col, COL_OPTS);
 
 export default function InvoiceListPage() {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
+
   const invoices = useSelector((state) => state.salesFinance.invoices);
+  const loading = useSelector((state) => state.salesFinance.loading);
   const customersMap = useSelector(customersSelectors.selectEntities);
-  const invBalances = useSelector(selectInvoiceBalances);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ status: 'ALL', sortBy: 'date', sortDir: 'desc', pageSize: 8 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({
+    status: 'ALL',
+    sortBy: 'date',
+    sortDir: 'desc',
+    pageSize: 12,
+  });
+
+  const loadList = () => {
+    const params = { pageSize: 100 };
+    if (filters.status === 'Overdue') params.overdueOnly = 'true';
+    else if (filters.status === 'Draft') params.status = 'DRAFT';
+    else if (filters.status === 'Pending Approval') params.status = 'PENDING_APPROVAL';
+    else if (filters.status === 'Issued') params.paymentStatus = 'UNPAID';
+    else if (filters.status === 'Partially Paid') params.paymentStatus = 'PARTIAL';
+    else if (filters.status === 'Paid') params.paymentStatus = 'PAID';
+    else if (filters.status === 'Cancelled') params.status = 'CANCELLED';
+    if (filters.q) params.q = filters.q;
+    dispatch(fetchSalesInvoicesThunk(params));
+  };
+
+  useEffect(() => {
+    if (can('customers.view')) {
+      dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
+    }
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.status, filters.q]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
+    const today = new Date().toISOString().slice(0, 10) || TODAY_ISO;
     return invoices
       .map((inv) => {
-        const bal = invBalances[inv.id] || { receivedPaise: 0, balancePaise: inv.grandTotalPaise, isOverdue: false };
+        const customerName = inv.customer?.name || customersMap[inv.customerId]?.name || inv.customerId;
+        const receivedPaise = inv.receivedPaise ?? 0;
+        const balancePaise = inv.balancePaise ?? Math.max(0, (inv.grandTotalPaise || 0) - receivedPaise);
+        const isOverdue =
+          inv.rawStatus === 'APPROVED' &&
+          inv.paymentStatus !== 'PAID' &&
+          balancePaise > 0 &&
+          inv.dueDate &&
+          inv.dueDate < today;
         return {
           ...inv,
-          customerName: customersMap[inv.customerId]?.name || inv.customerId,
-          receivedPaise: bal.receivedPaise,
-          balancePaise: bal.balancePaise,
-          displayStatus: bal.isOverdue ? 'Overdue' : inv.status,
+          customerName,
+          receivedPaise,
+          balancePaise,
+          displayStatus: isOverdue ? 'Overdue' : inv.status,
         };
       })
       .filter((inv) => {
         if (filters.status === 'Overdue' && inv.displayStatus !== 'Overdue') return false;
-        else if (filters.status !== 'ALL' && filters.status !== 'Overdue' && inv.status !== filters.status) return false;
-        if (q && !inv.invoiceNumber.toLowerCase().includes(q) && !inv.customerName.toLowerCase().includes(q)) return false;
+        if (filters.status !== 'ALL' && filters.status !== 'Overdue' && inv.status !== filters.status) return false;
+        if (
+          q &&
+          !(inv.invoiceNumber || '').toLowerCase().includes(q) &&
+          !(inv.customerName || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
         return true;
       });
-  }, [invoices, customersMap, invBalances, filters]);
+  }, [invoices, customersMap, filters]);
+
+  const canCreate = canAny(['sales.invoice.create', 'sales.create']);
+  const canEdit = canAny(['sales.invoice.update', 'sales.edit']);
+  const canExport = canAny(['sales.export', 'sales.invoice.view.all', 'sales.view']);
 
   const columns = [
-    invCol({ key: 'invoiceNumber', label: 'Invoice #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.invoiceNumber}</span> }),
+    invCol({
+      key: 'invoiceNumber',
+      label: 'Invoice #',
+      sortable: true,
+      render: (r) => <span className="font-bold tabular-nums-slashed">{r.invoiceNumber || 'DRAFT'}</span>,
+    }),
     invCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
     invCol({ key: 'dueDate', label: 'Due Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.dueDate) }),
     invCol({ key: 'customerName', label: 'Customer', sortable: true, render: (r) => renderTruncated(r.customerName, 'max-w-[90px] xl:max-w-[165px]') }),
@@ -63,7 +116,7 @@ export default function InvoiceListPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className="font-bold">{formatINR(r.grandTotalPaise)}</span>,
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.grandTotalPaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.grandTotalPaise || 0), 0)),
     }),
     invCol({
       key: 'receivedPaise',
@@ -71,7 +124,7 @@ export default function InvoiceListPage() {
       align: 'right',
       cellClassName: 'tabular-nums-slashed',
       render: (r) => formatINR(r.receivedPaise),
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.receivedPaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.receivedPaise || 0), 0)),
     }),
     invCol({
       key: 'balancePaise',
@@ -80,7 +133,7 @@ export default function InvoiceListPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className={r.balancePaise > 0 ? 'text-warning font-bold' : 'text-success'}>{formatINR(r.balancePaise)}</span>,
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.balancePaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.balancePaise || 0), 0)),
     }),
     invCol({ key: 'displayStatus', label: 'Status', render: (r) => <Badge status={r.displayStatus} className={COMPACT_BADGE} /> }),
     invCol({
@@ -99,7 +152,7 @@ export default function InvoiceListPage() {
             title="View"
             onClick={() => navigate(`/sales/invoices/${r.id}`)}
           />
-          {can('sales.edit') && r.status === 'Draft' && (
+          {canEdit && (r.rawStatus === 'DRAFT' || r.rawStatus === 'RETURNED') && (
             <Button
               size="xs"
               variant="ghost"
@@ -119,13 +172,18 @@ export default function InvoiceListPage() {
     <div>
       <PageHeader
         title="Sales Invoices"
-        subtitle="Customer billing with GST (CGST+SGST / IGST), mode of payment, RRN/UTR, and partial receipt tracking"
+        subtitle="Customer billing with GST (CGST+SGST / IGST), credit-limit checks, PDF sharing, and settlement tracking"
         actions={
-          can('sales.create') && (
-            <Button size="sm" icon={LuPlus} onClick={() => navigate('/sales/invoices/new')}>
-              New Sales Invoice
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadList}>
+              Refresh
             </Button>
-          )
+            {canCreate && (
+              <Button size="sm" icon={LuPlus} onClick={() => navigate('/sales/invoices/new')}>
+                New Sales Invoice
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -137,6 +195,7 @@ export default function InvoiceListPage() {
             { value: 'ALL', label: 'All Statuses' },
             { value: 'Overdue', label: 'Overdue' },
             ...INVOICE_STATUSES.map((s) => ({ value: s, label: s })),
+            { value: 'Pending Approval', label: 'Pending Approval' },
           ]}
         />
       </FilterBar>
@@ -144,6 +203,7 @@ export default function InvoiceListPage() {
       <DataTable
         columns={columns}
         data={rows}
+        loading={loading}
         sortBy={filters.sortBy}
         sortDir={filters.sortDir}
         onSort={setSort}
@@ -157,7 +217,7 @@ export default function InvoiceListPage() {
         scrollClassName="overflow-x-auto"
         onRowClick={(r) => navigate(`/sales/invoices/${r.id}`)}
         showTotals
-        exportFileName={can('sales.export') ? 'mill-erp-invoices' : undefined}
+        exportFileName={canExport ? 'mill-erp-invoices' : undefined}
       />
     </div>
   );

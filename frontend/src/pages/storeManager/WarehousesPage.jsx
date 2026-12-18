@@ -82,7 +82,7 @@ export default function WarehousesPage() {
             size="sm"
             icon={LuPlus}
             onClick={() => {
-              setForm({ code: `GDN-${String.fromCharCode(65 + warehouses.length)}`, name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
+              setForm({ code: '', name: '', location: '', capacityKg: 200000, managerName: 'Santosh Jadhav', status: 'Active' });
               setOpen(true);
             }}
           >
@@ -161,7 +161,12 @@ export default function WarehousesPage() {
 
       <Modal open={open} onClose={() => setOpen(false)} title={form.id ? 'Edit Godown' : 'New Godown'} size="sm">
         <form onSubmit={handleSave} className="space-y-3">
-          <Input label="Godown Code" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <Input
+            label="Godown Code (Optional — Auto if blank)"
+            placeholder="Auto-generated if blank (e.g. WH-06)"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+          />
           <Input label="Godown Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <Input label="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
           <div className="grid grid-cols-2 gap-3">

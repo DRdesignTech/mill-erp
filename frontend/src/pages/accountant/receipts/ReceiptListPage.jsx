@@ -1,8 +1,11 @@
-import { useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useEffect, useMemo } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuEye, LuPaperclip } from 'react-icons/lu';
+import { LuPlus, LuEye, LuPaperclip, LuRefreshCw } from 'react-icons/lu';
 import { customersSelectors } from '@/store/slices/mastersSlice';
+import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
+import { fetchReceiptsThunk } from '@/store/thunks/salesFinanceThunks';
+import { toApiMode } from '@/services/salesFinanceService';
 import { PAYMENT_MODES, VOUCHER_STATUSES } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE } from '@/utils/tableColumns';
@@ -21,30 +24,67 @@ const COL_OPTS = {
 };
 const rctCol = (col) => alignCol(col, COL_OPTS);
 
+const UI_STATUS_TO_API = {
+  Draft: 'DRAFT',
+  'Pending Approval': 'PENDING_APPROVAL',
+  Approved: 'APPROVED',
+  Rejected: 'REJECTED',
+  Cancelled: 'CANCELLED',
+};
+
 export default function ReceiptListPage() {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
+
   const receipts = useSelector((state) => state.salesFinance.receipts);
-  const invoices = useSelector((state) => state.salesFinance.invoices);
+  const loading = useSelector((state) => state.salesFinance.loading);
   const customersMap = useSelector(customersSelectors.selectEntities);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ status: 'ALL', mode: 'ALL', sortBy: 'date', sortDir: 'desc', pageSize: 8 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({
+    status: 'ALL',
+    mode: 'ALL',
+    sortBy: 'date',
+    sortDir: 'desc',
+    pageSize: 12,
+  });
+
+  const loadList = () => {
+    const params = { pageSize: 100 };
+    if (filters.status !== 'ALL') params.status = UI_STATUS_TO_API[filters.status] || filters.status;
+    if (filters.mode !== 'ALL') params.paymentMode = toApiMode(filters.mode);
+    if (filters.q) params.q = filters.q;
+    dispatch(fetchReceiptsThunk(params));
+  };
+
+  useEffect(() => {
+    if (can('customers.view')) {
+      dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
+    }
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.status, filters.mode, filters.q]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
     return receipts
-      .map((r) => ({
-        ...r,
-        customerName: customersMap[r.customerId]?.name || r.customerId,
-        invoiceNumber: invoices.find((i) => i.id === r.invoiceId)?.invoiceNumber || 'Advance / Opening',
-        proofCount: (r.screenshots || []).length,
-      }))
+      .map((r) => {
+        const customerName = r.customer?.name || customersMap[r.customerId]?.name || r.customerId;
+        const firstTarget = r.allocations?.[0]?.targetNumber || r.invoiceNumber || (r.allocatedPaise > 0 ? 'Allocated' : 'On Account / Advance');
+        const proofCount = r.attachmentCount ?? (r.attachments || []).length;
+        return {
+          ...r,
+          customerName,
+          invoiceNumber: firstTarget,
+          proofCount,
+        };
+      })
       .filter((r) => {
         if (filters.status !== 'ALL' && r.status !== filters.status) return false;
         if (filters.mode !== 'ALL' && r.mode !== filters.mode) return false;
         if (
           q &&
-          !r.receiptNumber.toLowerCase().includes(q) &&
-          !r.customerName.toLowerCase().includes(q) &&
+          !(r.receiptNumber || '').toLowerCase().includes(q) &&
+          !(r.customerName || '').toLowerCase().includes(q) &&
           !(r.utr || '').toLowerCase().includes(q) &&
           !(r.rrn || '').toLowerCase().includes(q)
         ) {
@@ -52,10 +92,10 @@ export default function ReceiptListPage() {
         }
         return true;
       });
-  }, [receipts, invoices, customersMap, filters]);
+  }, [receipts, customersMap, filters]);
 
   const columns = [
-    rctCol({ key: 'receiptNumber', label: 'Receipt #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.receiptNumber}</span> }),
+    rctCol({ key: 'receiptNumber', label: 'Receipt #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.receiptNumber || 'DRAFT'}</span> }),
     rctCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
     rctCol({ key: 'customerName', label: 'Customer', sortable: true, render: (r) => renderTruncated(r.customerName, 'max-w-[64px] xl:max-w-[125px] 2xl:max-w-[170px]') }),
     rctCol({ key: 'invoiceNumber', label: 'Inv Ref', cellClassName: 'tabular-nums-slashed', render: (r) => renderTruncated(r.invoiceNumber, 'max-w-[70px] xl:max-w-[115px]') }),
@@ -86,7 +126,7 @@ export default function ReceiptListPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className="font-bold">{formatINR(r.amountPaise)}</span>,
-      footer: (list) => formatINR(list.reduce((s, r) => s + r.amountPaise, 0)),
+      footer: (list) => formatINR(list.reduce((s, r) => s + (r.amountPaise || 0), 0)),
     }),
     rctCol({
       key: 'reconciled',
@@ -126,11 +166,16 @@ export default function ReceiptListPage() {
         title="Customer Receipts & Payment Screenshots"
         subtitle="Record incoming payments with RRN/UTR & screenshot proofs. Bank verification happens separately in Bank Reconciliation."
         actions={
-          can('receipts.create') && (
-            <Button size="sm" icon={LuPlus} onClick={() => navigate('/receipts/new')}>
-              New Receipt
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadList}>
+              Refresh
             </Button>
-          )
+            {can('receipts.create') && (
+              <Button size="sm" icon={LuPlus} onClick={() => navigate('/receipts/new')}>
+                New Receipt
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -150,6 +195,7 @@ export default function ReceiptListPage() {
       <DataTable
         columns={columns}
         data={rows}
+        loading={loading}
         sortBy={filters.sortBy}
         sortDir={filters.sortDir}
         onSort={setSort}

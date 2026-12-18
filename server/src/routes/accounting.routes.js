@@ -100,7 +100,7 @@ const listJournalsQuerySchema = z.object({
     z.enum([
       'MANUAL_JOURNAL', 'CONTRA', 'OPENING_BALANCE',
       'PURCHASE', 'PURCHASE_RETURN', 'SALES_INVOICE', 'SALES_RETURN',
-      'RECEIPT', 'PAYMENT', 'EXPENSE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'REVERSAL',
+      'RECEIPT', 'PAYMENT', 'EXPENSE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'REVERSAL', 'CLOSING',
     ]).optional()
   ),
   sourceType: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -126,6 +126,7 @@ const ledgerReportQuerySchema = z.object({
   from: z.string().trim().regex(isoDateRegex, 'from must be YYYY-MM-DD'),
   to: z.string().trim().regex(isoDateRegex, 'to must be YYYY-MM-DD'),
   partyId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  includeClosing: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().max(200).optional(),
 });
@@ -134,6 +135,7 @@ const partyStatementQuerySchema = z.object({
   partyId: z.string().uuid('Valid partyId is required'),
   from: z.string().trim().regex(isoDateRegex, 'from must be YYYY-MM-DD'),
   to: z.string().trim().regex(isoDateRegex, 'to must be YYYY-MM-DD'),
+  includeClosing: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().max(200).optional(),
 });
@@ -142,6 +144,8 @@ const trialBalanceQuerySchema = z.object({
   asOn: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
   from: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
   to: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+  includeClosing: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
+  hideZero: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
 });
 
 async function guardPartyStatementPermission(req, _res, next) {
@@ -177,6 +181,8 @@ router.patch('/accounts/:id', requirePermission('accounting.accounts.manage'), v
 // Financial Years & Lock Date
 router.get('/financial-years', requirePermission('accounting.periods.view'), accountingController.listFinancialYears);
 router.post('/financial-years', requirePermission('accounting.periods.manage'), validate({ body: createFySchema }), accountingController.createFinancialYear);
+router.post('/financial-years/:id/close', requirePermission('year.close'), idempotency, validate({ params: idParamSchema, body: z.object({ note: z.string().trim().max(500).nullable().optional() }).optional().default({}) }), accountingController.closeFinancialYear);
+router.post('/financial-years/:id/reopen', requirePermission('year.reopen'), idempotency, validate({ params: idParamSchema, body: z.object({ reason: z.string().trim().min(5).max(500) }) }), accountingController.reopenFinancialYear);
 router.get('/settings', requirePermission('accounting.periods.view'), accountingController.getAccountingSettings);
 router.put('/settings/lock-date', requirePermission('accounting.periods.manage'), validate({ body: updateLockDateSchema }), accountingController.updateLockDate);
 

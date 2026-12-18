@@ -28,12 +28,14 @@ const historyQuerySchema = z.object({
   status: z.preprocess(emptyToUndefined, z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED']).optional()),
 });
 const createSchema = z.object({
+  code: z.preprocess(emptyToUndefined, z.string().trim().min(2).max(30).optional()),
   categoryId: z.string().uuid('Valid categoryId is required'),
   name: z.string().trim().min(2).max(120),
   unit: z.enum(['KG', 'QUINTAL', 'TON', 'BAG']),
   bagWeightKg: z.coerce.number().positive().nullable().optional(),
   hsnCode: z.string().trim().max(16).nullable().optional(),
   gstRate: z.coerce.number().min(0).max(100).nullable().optional(),
+  standardRate: z.preprocess(emptyToUndefined, z.coerce.number().min(0).nullable().optional()),
   minStock: z.coerce.number().min(0).default(0),
 });
 const updateSchema = createSchema.partial().extend({

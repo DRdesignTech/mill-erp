@@ -1,6 +1,6 @@
 const express = require('express');
 const authenticate = require('../middlewares/authenticate');
-const { requirePermission } = require('../middlewares/requirePermission');
+const { requirePermission, requireAnyPermission } = require('../middlewares/requirePermission');
 const authController = require('../controllers/auth.controller');
 const roleController = require('../controllers/role.controller');
 const healthRoutes = require('./health.routes');
@@ -25,9 +25,27 @@ const approvalRoutes = require('./approval.routes');
 const purchaseImportRoutes = require('./purchaseImport.routes');
 const pickupRoutes = require('./pickup.routes');
 const inventoryRoutes = require('./inventory.routes');
+const salesInvoiceRoutes = require('./salesInvoice.routes');
+const receiptRoutes = require('./receipt.routes');
+const financeRoutes = require('./finance.routes');
+const publicRoutes = require('./public.routes');
+const paymentRoutes = require('./payment.routes');
+const { expenseRouter, expenseCategoryRouter } = require('./expense.routes');
+const noteRoutes = require('./note.routes');
+const salesReturnRoutes = require('./salesReturn.routes');
+const booksRoutes = require('./books.routes');
+const stockValuationRoutes = require('./stockValuation.routes');
+const financialsRoutes = require('./financials.routes');
+const gstRoutes = require('./gst.routes');
+const financialYearsRoutes = require('./financialYears.routes');
+const bankRoutes = require('./bank.routes');
+require('../services/bank/bankJobWorker');
+const financeController = require('../controllers/finance.controller');
+const expenseController = require('../controllers/expense.controller');
 // Register M5 inventory/pickup hooks on M3 approval/cancellation pipelines and M4 job queue
 require('../services/inventory/m5PurchaseHooks');
 require('../services/inventory/inventoryJobWorker');
+require('../services/finance/overdueJobWorker');
 const purchaseController = require('../controllers/purchase.controller');
 const validate = require('../middlewares/validate');
 const { z } = require('zod');
@@ -85,5 +103,126 @@ router.get(
   }),
   purchaseController.getVendorPurchaseHistory
 );
+
+// M6 Sales, Receipts, Outstanding & Finance Settings routes (Part A)
+router.use('/public', publicRoutes);
+router.use('/sales-invoices', salesInvoiceRoutes);
+router.use('/receipts', receiptRoutes);
+router.use('/finance', financeRoutes);
+
+const customerIdParamSchema = z.object({ id: z.string().uuid('Invalid customer ID') });
+const customerHistoryQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CANCELLED']).optional()),
+  paymentMode: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['CASH', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'BANK_TRANSFER', 'CHEQUE', 'OTHER']).optional()),
+  from: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  to: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+});
+const customerOutstandingReportQuery = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  sort: z.string().optional(),
+  q: z.string().optional(),
+  asOfDate: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  overdueOnly: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).optional()),
+  nonZeroOnly: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).optional()),
+});
+
+router.get(
+  '/customers/:id/outstanding',
+  authenticate,
+  requireAnyPermission(['outstanding.view', 'customers.view', 'receipts.view']),
+  validate({
+    params: customerIdParamSchema,
+    query: z.object({ asOfDate: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()) }),
+  }),
+  financeController.getCustomerOutstanding
+);
+router.get(
+  '/customers/:id/payment-history',
+  authenticate,
+  requireAnyPermission(['outstanding.view', 'receipts.view', 'receipts.view.all']),
+  validate({ params: customerIdParamSchema, query: customerHistoryQuerySchema }),
+  financeController.getCustomerPaymentHistory
+);
+router.get(
+  '/reports/customer-outstanding',
+  authenticate,
+  requireAnyPermission(['outstanding.view', 'reports.finance', 'reports.sales']),
+  validate({ query: customerOutstandingReportQuery }),
+  financeController.getCustomerOutstandingReport
+);
+
+// M6 Sales, Money & Reports routes (Part B)
+router.use('/payments', paymentRoutes);
+router.use('/expense-categories', expenseCategoryRouter);
+router.use('/expenses', expenseRouter);
+router.use('/notes', noteRoutes);
+router.use('/sales-returns', salesReturnRoutes);
+
+const vendorIdParamSchema = z.object({ id: z.string().uuid('Invalid vendor ID') });
+const vendorHistoryQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CANCELLED']).optional()),
+  paymentMode: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['CASH', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'BANK_TRANSFER', 'CHEQUE', 'OTHER']).optional()),
+  from: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  to: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+});
+const vendorOutstandingReportQuery = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  sort: z.string().optional(),
+  q: z.string().optional(),
+  asOfDate: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  overdueOnly: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).optional()),
+  nonZeroOnly: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).optional()),
+});
+
+router.get(
+  '/vendors/:id/outstanding',
+  authenticate,
+  requireAnyPermission(['vendors.view', 'payments.view', 'reports.finance', 'reports.purchase']),
+  validate({
+    params: vendorIdParamSchema,
+    query: z.object({ asOfDate: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()) }),
+  }),
+  financeController.getVendorOutstanding
+);
+router.get(
+  '/vendors/:id/payment-history',
+  authenticate,
+  requireAnyPermission(['payments.view', 'reports.finance', 'reports.purchase']),
+  validate({ params: vendorIdParamSchema, query: vendorHistoryQuerySchema }),
+  financeController.getVendorPaymentHistory
+);
+router.get(
+  '/reports/vendor-outstanding',
+  authenticate,
+  requireAnyPermission(['reports.finance', 'reports.purchase', 'payments.view']),
+  validate({ query: vendorOutstandingReportQuery }),
+  financeController.getVendorOutstandingReport
+);
+router.get(
+  '/reports/expenses/by-category',
+  authenticate,
+  requireAnyPermission(['expenses.view', 'reports.finance']),
+  validate({
+    query: z.object({
+      from: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+      to: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+    }),
+  }),
+  expenseController.getByCategoryReport
+);
+
+// M7 Part A Books, Stock Valuation, Financial Statements, GST & Year Closing routes
+router.use('/books', booksRoutes);
+router.use('/stock-valuation', stockValuationRoutes);
+router.use('/reports', financialsRoutes);
+router.use('/gst', gstRoutes);
+router.use('/financial-years', financialYearsRoutes);
+router.use('/bank', bankRoutes);
 
 module.exports = router;

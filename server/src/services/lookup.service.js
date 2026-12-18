@@ -55,6 +55,7 @@ async function lookupProducts({ q = '', categoryId } = {}) {
       bagWeightKg: true,
       hsnCode: true,
       gstRate: true,
+      standardRate: true,
       category: { select: { id: true, code: true, name: true } },
     },
   });
@@ -68,6 +69,8 @@ async function lookupWarehouses() {
       id: true,
       code: true,
       name: true,
+      capacityKg: true,
+      managerName: true,
       isDefault: true,
     },
   });

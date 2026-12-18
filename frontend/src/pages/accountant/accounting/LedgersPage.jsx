@@ -68,6 +68,7 @@ export default function LedgersPage() {
   const [accountId, setAccountId] = useState(urlAccountId || '');
   const [livePage, setLivePage] = useState(1);
   const [livePageSize, setLivePageSize] = useState(25);
+  const [includeClosing, setIncludeClosing] = useState(false);
   const [reportError, setReportError] = useState('');
 
   const { filters, setFilter, setSort } = useTableFilters({ pageSize: 12 });
@@ -137,6 +138,7 @@ export default function LedgersPage() {
           partyId: activeVendorId,
           from: fromDate,
           to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
           page: livePage,
           pageSize: livePageSize,
         })
@@ -147,6 +149,7 @@ export default function LedgersPage() {
           partyId: activeCustomerId,
           from: fromDate,
           to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
           page: livePage,
           pageSize: livePageSize,
         })
@@ -164,6 +167,7 @@ export default function LedgersPage() {
             accountId: targetAccId,
             from: fromDate,
             to: toDate,
+            includeClosing: includeClosing ? 'true' : 'false',
             page: livePage,
             pageSize: livePageSize,
           })
@@ -182,7 +186,7 @@ export default function LedgersPage() {
   useEffect(() => {
     fetchActiveReport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, activeVendorId, activeCustomerId, activeAccountId, purchaseAccount?.id, salesAccount?.id, fromDate, toDate, livePage, livePageSize]);
+  }, [tab, activeVendorId, activeCustomerId, activeAccountId, purchaseAccount?.id, salesAccount?.id, fromDate, toDate, includeClosing, livePage, livePageSize]);
 
   // Legacy M2+ fallback data (e.g. Expense Ledger or before UUIDs load)
   const fallbackFiltered = useMemo(() => {
@@ -397,6 +401,18 @@ export default function LedgersPage() {
               setLivePage(1);
             }}
           />
+          <label className="flex items-center gap-2 text-xs text-muted pb-2 cursor-pointer select-none lg:col-span-4">
+            <input
+              type="checkbox"
+              checked={includeClosing}
+              onChange={(e) => {
+                setIncludeClosing(e.target.checked);
+                setLivePage(1);
+              }}
+              className="h-4 w-4 accent-truffle"
+            />
+            Include Year-End Closing Entries (M7)
+          </label>
         </div>
       </Card>
 

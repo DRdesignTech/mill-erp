@@ -1,18 +1,49 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuArrowLeft, LuShare2, LuMail, LuReceipt, LuBan, LuPencil } from 'react-icons/lu';
+import {
+  LuArrowLeft,
+  LuShare2,
+  LuMail,
+  LuReceipt,
+  LuBan,
+  LuPencil,
+  LuSend,
+  LuCircleCheck,
+  LuCircleX,
+  LuCornerDownLeft,
+  LuCopy,
+  LuDownload,
+  LuUpload,
+  LuTrash2,
+  LuLink,
+} from 'react-icons/lu';
 import { customersSelectors } from '@/store/slices/mastersSlice';
-import { selectInvoiceBalances } from '@/store/selectors/erpSelectors';
-import { cancelInvoiceThunk } from '@/store/thunks/salesFinanceThunks';
+import {
+  fetchSalesInvoiceByIdThunk,
+  submitSalesInvoiceThunk,
+  approveSalesInvoiceThunk,
+  rejectSalesInvoiceThunk,
+  returnSalesInvoiceThunk,
+  cancelInvoiceThunk,
+  cloneSalesInvoiceThunk,
+} from '@/store/thunks/salesFinanceThunks';
+import * as salesFinanceService from '@/services/salesFinanceService';
+import { triggerBlobDownload, resolveApiHostUrl } from '@/services/apiClient';
+import { pushToast } from '@/store/actions';
 import { buildInvoiceJournal } from '@/utils/accounting';
-import { formatINR, formatDate } from '@/utils/formatters';
+import { formatINR, formatDate, toPaise } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import PrintLayout from '@/components/shared/PrintLayout';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
+import Input from '@/components/ui/Input';
+import MoneyInput from '@/components/shared/MoneyInput';
+import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
+import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import ApprovalTimeline from '@/components/shared/ApprovalTimeline';
 import JournalEntryPreview from '@/components/shared/JournalEntryPreview';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
@@ -21,17 +52,60 @@ export default function InvoiceDetailPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
+  const fileInputRef = useRef(null);
 
-  const invoice = useSelector((state) => state.salesFinance.invoices.find((i) => i.id === id));
+  const invoice = useSelector((state) => {
+    if (state.salesFinance.selectedInvoice?.id === id) return state.salesFinance.selectedInvoice;
+    return state.salesFinance.invoices.find((i) => i.id === id) || null;
+  });
+  const loading = useSelector((state) => state.salesFinance.loading);
   const customersMap = useSelector(customersSelectors.selectEntities);
-  const invBalances = useSelector(selectInvoiceBalances);
-  const linkedReceipts = useSelector((state) => state.salesFinance.receipts.filter((r) => r.invoiceId === id));
-  const [cancelOpen, setCancelOpen] = useState(false);
 
-  const customer = invoice ? customersMap[invoice.customerId] : null;
-  const bal = invoice ? invBalances[invoice.id] || { receivedPaise: 0, balancePaise: invoice.grandTotalPaise } : { receivedPaise: 0, balancePaise: 0 };
-  const journalLines = useMemo(() => buildInvoiceJournal(invoice, customer?.name), [invoice, customer]);
+  const [linkedReceipts, setLinkedReceipts] = useState([]);
+  const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'override'
+  const [payModal, setPayModal] = useState(false);
+  const [payAmountPaise, setPayAmountPaise] = useState(0);
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payDetails, setPayDetails] = useState({ mode: 'UPI', transactionId: '', rrn: '', utr: '', bankUpiDetails: '', remarks: '' });
+  const [shareModal, setShareModal] = useState(false);
+  const [latestShareUrl, setLatestShareUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const reloadPayments = () => {
+    if (!id) return;
+    salesFinanceService.listInvoicePayments(id).then((list) => {
+      setLinkedReceipts(Array.isArray(list) ? list : []);
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!id) return;
+    dispatch(fetchSalesInvoiceByIdThunk(id));
+    reloadPayments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch, id]);
+
+  const customer = invoice?.customer || (invoice ? customersMap[invoice.customerId] : null);
+  const receivedPaise = invoice?.receivedPaise ?? 0;
+  const balancePaise = invoice?.balancePaise ?? Math.max(0, (invoice?.grandTotalPaise || 0) - receivedPaise);
+
+  const journalLines = useMemo(() => {
+    if (invoice?.journalEntry?.lines?.length) {
+      return invoice.journalEntry.lines.map((l) => ({
+        accountId: l.accountId,
+        accountName: l.account?.name || l.accountCode || 'Account',
+        partyName: l.party?.name || customer?.name,
+        debitPaise: toPaise(l.debit),
+        creditPaise: toPaise(l.credit),
+      }));
+    }
+    return buildInvoiceJournal(invoice, customer?.name);
+  }, [invoice, customer]);
+
+  if (loading && !invoice) {
+    return <div className="p-8 text-center text-xs text-muted">Loading sales invoice...</div>;
+  }
 
   if (!invoice) {
     return (
@@ -42,27 +116,149 @@ export default function InvoiceDetailPage() {
     );
   }
 
+  const isIntraState = invoice.supplyType ? invoice.supplyType === 'INTRA_STATE' : invoice.isIntraState !== false;
+  const rawStatus = invoice.rawStatus || 'DRAFT';
+  const canEdit = canAny(['sales.invoice.update', 'sales.edit']) && (rawStatus === 'DRAFT' || rawStatus === 'RETURNED');
+  const canSubmit = canAny(['sales.invoice.submit', 'sales.invoice.create', 'sales.create']) && (rawStatus === 'DRAFT' || rawStatus === 'RETURNED');
+  const canApprove = can('sales.invoice.approve') && rawStatus === 'PENDING_APPROVAL';
+  const canCancel = canAny(['sales.invoice.cancel', 'sales.cancel', 'sales.invoice.update', 'sales.edit']) && rawStatus !== 'CANCELLED';
+  const canShare = canAny(['sales.invoice.share', 'sales.invoice.view.all', 'sales.view']) && rawStatus === 'APPROVED';
+
+  const handleDownloadPdf = async (size = 'A4') => {
+    setBusy(true);
+    try {
+      const { blob, filename } = await salesFinanceService.downloadSalesInvoicePdf(
+        invoice.id,
+        size,
+        `${invoice.invoiceNumber || 'invoice'}-${size}.pdf`
+      );
+      triggerBlobDownload(blob, filename);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', title: 'PDF Failed', message: err?.message || 'Unable to generate PDF' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateShare = async () => {
+    setBusy(true);
+    try {
+      const res = await salesFinanceService.createInvoiceShareLink(invoice.id, { expiresInDays: 14 });
+      const rawUrl = res?.publicUrl || (res?.token ? `/api/v1/public/invoices/${res.token}` : '');
+      const fullUrl = resolveApiHostUrl(rawUrl);
+      setLatestShareUrl(fullUrl);
+      if (navigator.clipboard && fullUrl) {
+        navigator.clipboard.writeText(fullUrl).catch(() => {});
+      }
+      dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+      dispatch(pushToast({ type: 'success', title: 'Share Link Created', message: 'Public PDF link copied to clipboard.' }));
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', title: 'Share Failed', message: err?.message }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecordDirectPayment = async (e, extra = {}) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (!(payAmountPaise > 0)) return;
+    setBusy(true);
+    try {
+      await salesFinanceService.recordInvoicePayment(invoice.id, {
+        receiptDate: payDate,
+        receivedAmount: (payAmountPaise / 100).toFixed(2),
+        paymentMode: salesFinanceService.toApiMode(payDetails.mode),
+        companyBankAccountId: payDetails.companyBankAccountId || null,
+        transactionId: payDetails.transactionId || null,
+        rrn: payDetails.rrn || null,
+        utr: payDetails.utr || null,
+        bankUpiDetails: payDetails.bankUpiDetails || null,
+        instrumentNumber: payDetails.instrumentNumber || null,
+        instrumentDate: payDetails.instrumentDate || null,
+        remarks: payDetails.remarks || `Payment for ${invoice.invoiceNumber}`,
+        submit: true,
+        ...extra,
+      });
+      setPayModal(false);
+      dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+      reloadPayments();
+      dispatch(pushToast({ type: 'success', title: 'Receipt Recorded', message: `${formatINR(payAmountPaise)} applied to ${invoice.invoiceNumber}` }));
+    } catch (err) {
+      if (err?.details?.requiresAcknowledgement && !extra.acknowledgeWarnings) {
+        const ok = window.confirm(`${err.details.warnings?.join('\n') || err.message}\n\nContinue anyway?`);
+        if (ok) return handleRecordDirectPayment(null, { ...extra, acknowledgeWarnings: true });
+      } else if (err?.code === 'DUPLICATE_PAYMENT_REFERENCE' && !extra.confirmDuplicate) {
+        const ok = window.confirm(`${err.message}\n\nConfirm recording with duplicate reference?`);
+        if (ok) return handleRecordDirectPayment(null, { ...extra, confirmDuplicate: true });
+      } else {
+        dispatch(pushToast({ type: 'error', title: 'Payment Failed', message: err?.message }));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const shareText = encodeURIComponent(
-    `Tax Invoice ${invoice.invoiceNumber} from Julfkar Rice & Pulses Mill\nDate: ${formatDate(invoice.date)}\nAmount: ${formatINR(invoice.grandTotalPaise)}\nBalance Due: ${formatINR(bal.balancePaise)}`
+    `Tax Invoice ${invoice.invoiceNumber || ''} from Julfkar Rice & Pulses Mill\nDate: ${formatDate(invoice.date)}\nAmount: ${formatINR(invoice.grandTotalPaise)}\nBalance Due: ${formatINR(balancePaise)}${latestShareUrl ? `\nView PDF: ${latestShareUrl}` : ''}`
   );
 
   return (
     <div className="space-y-4">
       <div className="no-print">
         <PageHeader
-          title={invoice.invoiceNumber}
+          title={invoice.invoiceNumber || 'Draft Invoice'}
           subtitle={`Customer: ${customer?.name || invoice.customerId} • Date: ${formatDate(invoice.date)}`}
-          badge={<Badge status={bal.isOverdue ? 'Overdue' : invoice.status} />}
+          badge={<Badge status={invoice.status} />}
           actions={
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/sales/invoices')}>Back</Button>
-              {can('sales.edit') && invoice.status === 'Draft' && (
+              {canEdit && (
                 <Button variant="outline" size="sm" icon={LuPencil} onClick={() => navigate(`/sales/invoices/${invoice.id}/edit`)}>Edit</Button>
               )}
-              {can('receipts.create') && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' && bal.balancePaise > 0 && (
-                <Button size="sm" icon={LuReceipt} onClick={() => navigate(`/receipts/new?customerId=${invoice.customerId}&invoiceId=${invoice.id}`)}>
-                  Record Receipt
+              {canSubmit && (
+                <Button size="sm" icon={LuSend} loading={busy} onClick={() => setDialog('submit')}>Submit</Button>
+              )}
+              {canApprove && (
+                <>
+                  <Button size="sm" icon={LuCircleCheck} loading={busy} onClick={() => setDialog('approve')}>Approve</Button>
+                  <Button size="sm" variant="outline" icon={LuCornerDownLeft} onClick={() => setDialog('return')}>Return</Button>
+                  <Button size="sm" variant="danger" icon={LuCircleX} onClick={() => setDialog('reject')}>Reject</Button>
+                </>
+              )}
+              {canAny(['sales.invoice.create', 'sales.create']) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={LuCopy}
+                  loading={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const cloned = await dispatch(cloneSalesInvoiceThunk(invoice.id)).unwrap();
+                      navigate(`/sales/invoices/${cloned.id}/edit`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Clone
                 </Button>
+              )}
+              <Button variant="outline" size="sm" icon={LuDownload} loading={busy} onClick={() => handleDownloadPdf('A4')}>PDF (A4)</Button>
+              {can('receipts.create') && rawStatus === 'APPROVED' && balancePaise > 0 && (
+                <Button
+                  size="sm"
+                  icon={LuReceipt}
+                  onClick={() => {
+                    setPayAmountPaise(balancePaise);
+                    setPayModal(true);
+                  }}
+                >
+                  Record Payment
+                </Button>
+              )}
+              {canShare && (
+                <Button variant="outline" size="sm" icon={LuLink} onClick={() => setShareModal(true)}>Share Link</Button>
               )}
               <a
                 href={`https://wa.me/?text=${shareText}`}
@@ -70,7 +266,7 @@ export default function InvoiceDetailPage() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-main hover:bg-surface-alt"
               >
-                <LuShare2 className="h-3.5 w-3.5" /> WhatsApp (Text)
+                <LuShare2 className="h-3.5 w-3.5" /> WhatsApp
               </a>
               <a
                 href={`mailto:${customer?.email || ''}?subject=${encodeURIComponent(`Invoice ${invoice.invoiceNumber}`)}&body=${shareText}`}
@@ -78,28 +274,28 @@ export default function InvoiceDetailPage() {
               >
                 <LuMail className="h-3.5 w-3.5" /> Email
               </a>
-              {can('sales.cancel') && invoice.status !== 'Cancelled' && (
-                <Button variant="danger" size="sm" icon={LuBan} onClick={() => setCancelOpen(true)}>Cancel</Button>
+              {canCancel && (
+                <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>Cancel</Button>
               )}
             </div>
           }
         />
       </div>
 
-      <PrintLayout documentTitle="Tax Invoice" voucherNumber={invoice.invoiceNumber}>
+      <PrintLayout documentTitle="Tax Invoice" voucherNumber={invoice.invoiceNumber || 'DRAFT'}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5 text-xs">
           <div className="rounded border border-border/70 p-3">
             <p className="text-[11px] font-bold uppercase text-muted">Billed To</p>
             <p className="text-sm font-bold text-main mt-0.5">{customer?.name}</p>
             <p className="text-muted mt-0.5">{invoice.billingAddress}</p>
-            <p className="mt-1 tabular-nums-slashed">GSTIN: <strong>{invoice.gstin || 'Unregistered'}</strong></p>
+            <p className="mt-1 tabular-nums-slashed">GSTIN: <strong>{invoice.gstin || 'Unregistered'}</strong> ({isIntraState ? 'Intra-state' : 'Inter-state'})</p>
           </div>
           <div className="rounded border border-border/70 p-3">
-            <p className="text-[11px] font-bold uppercase text-muted">Invoice &amp; Payment Metadata</p>
+            <p className="text-[11px] font-bold uppercase text-muted">Invoice Metadata</p>
             <p className="mt-0.5">Invoice Date: <strong>{formatDate(invoice.date)}</strong> • Due: <strong>{formatDate(invoice.dueDate)}</strong></p>
-            <p className="mt-0.5">Mode: <strong>{invoice.paymentInfo?.mode || '—'}</strong></p>
-            {invoice.paymentInfo?.utr && <p className="tabular-nums-slashed">UTR: <strong>{invoice.paymentInfo.utr}</strong></p>}
-            {invoice.paymentInfo?.rrn && <p className="tabular-nums-slashed">RRN: <strong>{invoice.paymentInfo.rrn}</strong></p>}
+            <p className="mt-0.5">Dispatch Doc: <strong>{invoice.dispatchDocument?.documentNumber || 'Pending Approval'}</strong></p>
+            {invoice.vehicleNumber && <p className="mt-0.5">Vehicle: <strong>{invoice.vehicleNumber}</strong></p>}
+            {invoice.remarks && <p className="mt-0.5 text-muted">{invoice.remarks}</p>}
           </div>
         </div>
 
@@ -133,7 +329,7 @@ export default function InvoiceDetailPage() {
         <div className="flex justify-end">
           <dl className="w-full sm:w-72 space-y-1.5 text-xs">
             <div className="flex justify-between"><dt className="text-muted">Taxable Amount</dt><dd className="tabular-nums-slashed">{formatINR(invoice.taxableTotalPaise)}</dd></div>
-            {invoice.isIntraState ? (
+            {isIntraState ? (
               <>
                 <div className="flex justify-between"><dt className="text-muted">CGST</dt><dd className="tabular-nums-slashed">{formatINR(invoice.cgstPaise)}</dd></div>
                 <div className="flex justify-between"><dt className="text-muted">SGST</dt><dd className="tabular-nums-slashed">{formatINR(invoice.sgstPaise)}</dd></div>
@@ -141,10 +337,10 @@ export default function InvoiceDetailPage() {
             ) : (
               <div className="flex justify-between"><dt className="text-muted">IGST</dt><dd className="tabular-nums-slashed">{formatINR(invoice.igstPaise)}</dd></div>
             )}
-            <div className="flex justify-between"><dt className="text-muted">Transport &amp; Loading</dt><dd className="tabular-nums-slashed">{formatINR((invoice.transportChargesPaise || 0) + (invoice.loadingChargesPaise || 0))}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Charges</dt><dd className="tabular-nums-slashed">{formatINR(invoice.chargesTotalPaise)}</dd></div>
             <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold"><dt>Grand Total</dt><dd className="tabular-nums-slashed">{formatINR(invoice.grandTotalPaise)}</dd></div>
-            <div className="flex justify-between text-success"><dt>Amount Received</dt><dd className="tabular-nums-slashed">{formatINR(bal.receivedPaise)}</dd></div>
-            <div className="flex justify-between font-bold text-accent"><dt>Balance Due</dt><dd className="tabular-nums-slashed">{formatINR(bal.balancePaise)}</dd></div>
+            <div className="flex justify-between text-success"><dt>Amount Received</dt><dd className="tabular-nums-slashed">{formatINR(receivedPaise)}</dd></div>
+            <div className="flex justify-between font-bold text-accent"><dt>Balance Due</dt><dd className="tabular-nums-slashed">{formatINR(balancePaise)}</dd></div>
           </dl>
         </div>
       </PrintLayout>
@@ -152,48 +348,179 @@ export default function InvoiceDetailPage() {
       <div className="no-print grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-4">
           <JournalEntryPreview entries={journalLines} />
-          <Card title="Receipts Against This Invoice" subtitle={`${linkedReceipts.length} receipt(s)`}>
+          <Card
+            title="Receipts & Settlements Against Invoice"
+            subtitle={`${linkedReceipts.length} settlement(s)`}
+            action={
+              can('receipts.create') && rawStatus === 'APPROVED' && balancePaise > 0 && (
+                <Button size="xs" variant="outline" onClick={() => navigate(`/receipts/new?customerId=${invoice.customerId}&invoiceId=${invoice.id}`)}>
+                  Full Receipt Form
+                </Button>
+              )
+            }
+          >
             {linkedReceipts.length === 0 ? (
-              <p className="text-xs text-muted">No receipts recorded yet.</p>
+              <p className="text-xs text-muted">No receipts allocated yet.</p>
             ) : (
               <div className="space-y-2">
-                {linkedReceipts.map((r) => (
+                {linkedReceipts.map((s) => (
                   <div
-                    key={r.id}
-                    onClick={() => navigate(`/receipts/${r.id}`)}
+                    key={s.id || s.receiptId}
+                    onClick={() => s.receipt?.id && navigate(`/receipts/${s.receipt.id}`)}
                     className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs hover:bg-surface-alt cursor-pointer"
                   >
                     <div>
-                      <span className="font-bold">{r.receiptNumber}</span>
-                      <span className="text-muted ml-2">{formatDate(r.date)} • {r.mode}</span>
+                      <span className="font-bold">{s.receipt?.receiptNumber || s.sourceNumber || 'Receipt'}</span>
+                      <span className="text-muted ml-2">{formatDate(s.receipt?.receiptDate || s.settledAt)} • {s.receipt?.paymentMode || ''}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold tabular-nums-slashed">{formatINR(r.amountPaise)}</span>
-                      <Badge status={r.status} />
+                      <span className="font-bold tabular-nums-slashed">{formatINR(toPaise(s.amount || s.allocatedAmount))}</span>
+                      <Badge status={s.receipt?.status || 'Approved'} />
                     </div>
                   </div>
                 ))}
               </div>
             )}
           </Card>
+
+          <Card
+            title="Invoice Supporting Attachments"
+            action={
+              canEdit && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      await salesFinanceService.uploadInvoiceAttachment(invoice.id, file);
+                      dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+                    }}
+                  />
+                  <Button size="xs" variant="outline" icon={LuUpload} onClick={() => fileInputRef.current?.click()}>
+                    Upload File
+                  </Button>
+                </>
+              )
+            }
+          >
+            <AttachmentViewer
+              attachments={invoice.attachments || []}
+              emptyText="No invoice attachments uploaded."
+              customGetUrl={(att) => salesFinanceService.getInvoiceAttachmentUrl(invoice.id, att.id)}
+              onDelete={
+                canEdit
+                  ? async (att) => {
+                      await salesFinanceService.deleteInvoiceAttachment(invoice.id, att.id);
+                      dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+                    }
+                  : undefined
+              }
+            />
+          </Card>
         </div>
+
         <Card title="Audit Trail">
           <ApprovalTimeline record={invoice} />
         </Card>
       </div>
 
+      {/* Record Quick Payment Modal */}
+      <Modal open={payModal} onClose={() => setPayModal(false)} title={`Record Payment for ${invoice.invoiceNumber}`} size="lg">
+        <form onSubmit={handleRecordDirectPayment} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Receipt Date" required type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+            <MoneyInput label="Received Amount" required valuePaise={payAmountPaise} onChangePaise={setPayAmountPaise} />
+          </div>
+          <PaymentDetailsForm value={payDetails} onChange={setPayDetails} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setPayModal(false)}>Cancel</Button>
+            <Button type="submit" loading={busy}>Record Receipt</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Public Share Links Modal */}
+      <Modal open={shareModal} onClose={() => setShareModal(false)} title="Share Invoice PDF Link" size="md">
+        <div className="space-y-3 text-xs">
+          <div className="flex justify-between items-center">
+            <p className="text-muted">Generate a secure downloadable PDF link (valid 14 days).</p>
+            <Button size="sm" icon={LuLink} loading={busy} onClick={handleCreateShare}>Generate Link</Button>
+          </div>
+          {latestShareUrl && (
+            <div className="rounded border border-success/40 bg-success-soft p-2.5">
+              <p className="font-semibold text-success mb-1">Generated Share Link (Copied):</p>
+              <p className="break-all text-main select-all">{latestShareUrl}</p>
+            </div>
+          )}
+          {(invoice.shareLinks || []).length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-border">
+              <p className="font-semibold text-main">Active &amp; Past Links</p>
+              {invoice.shareLinks.map((lnk) => (
+                <div key={lnk.id} className="flex items-center justify-between rounded border border-border px-2.5 py-2">
+                  <div>
+                    <p className="font-medium">Downloads: {lnk.downloadCount}{lnk.maxDownloads ? ` / ${lnk.maxDownloads}` : ''}</p>
+                    <p className="text-muted">Expires: {formatDate(lnk.expiresAt)} {lnk.isRevoked ? '• Revoked' : ''}</p>
+                  </div>
+                  {!lnk.isRevoked && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={LuTrash2}
+                      onClick={async () => {
+                        await salesFinanceService.revokeInvoiceShareLink(invoice.id, lnk.id);
+                        dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+                      }}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
+
       <ConfirmDialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
-        onConfirm={async (reason) => {
-          await dispatch(cancelInvoiceThunk({ id: invoice.id, reason })).unwrap();
-          setCancelOpen(false);
+        open={Boolean(dialog)}
+        onClose={() => setDialog(null)}
+        onConfirm={async (text) => {
+          setBusy(true);
+          try {
+            if (dialog === 'submit') await dispatch(submitSalesInvoiceThunk({ id: invoice.id, comment: text || undefined })).unwrap();
+            else if (dialog === 'override') await dispatch(submitSalesInvoiceThunk({ id: invoice.id, overrideCreditLimit: true, overrideReason: text })).unwrap();
+            else if (dialog === 'approve') await dispatch(approveSalesInvoiceThunk({ id: invoice.id, comment: text || undefined })).unwrap();
+            else if (dialog === 'reject') await dispatch(rejectSalesInvoiceThunk({ id: invoice.id, comment: text })).unwrap();
+            else if (dialog === 'return') await dispatch(returnSalesInvoiceThunk({ id: invoice.id, comment: text })).unwrap();
+            else if (dialog === 'cancel') await dispatch(cancelInvoiceThunk({ id: invoice.id, reason: text })).unwrap();
+            setDialog(null);
+          } catch (err) {
+            if (dialog === 'submit' && err?.code === 'CREDIT_LIMIT_EXCEEDED' && can('sales.creditlimit.override')) {
+              setDialog('override');
+            } else {
+              dispatch(pushToast({ type: 'error', title: 'Action failed', message: err?.message }));
+            }
+          } finally {
+            setBusy(false);
+          }
         }}
-        title="Cancel Sales Invoice"
-        message={`Cancel ${invoice.invoiceNumber}? Stock dispatch and Customer Ledger impact will be reversed.`}
-        confirmLabel="Cancel Invoice"
-        confirmVariant="danger"
-        requireReason
+        title={
+          dialog === 'submit' ? 'Submit Invoice' :
+          dialog === 'override' ? 'Override Customer Credit Limit' :
+          dialog === 'approve' ? 'Approve Invoice' :
+          dialog === 'reject' ? 'Reject Invoice' :
+          dialog === 'return' ? 'Return Invoice for Changes' :
+          'Cancel Sales Invoice'
+        }
+        message={`Proceed on ${invoice.invoiceNumber || 'this invoice'}?`}
+        confirmLabel="Confirm"
+        confirmVariant={dialog === 'cancel' || dialog === 'reject' ? 'danger' : 'primary'}
+        requireReason={dialog === 'reject' || dialog === 'return' || dialog === 'cancel' || dialog === 'override'}
       />
     </div>
   );

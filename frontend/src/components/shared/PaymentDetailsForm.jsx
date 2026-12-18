@@ -1,31 +1,60 @@
-import { useSelector } from 'react-redux';
+import { useState, useEffect } from 'react';
+import { masterService } from '@/services/masterService';
 import { PAYMENT_MODES } from '@/utils/constants';
-import { ACCOUNT_IDS } from '@/utils/accounting';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 
 /**
  * Shared Payment Details Form reused by Invoice, Receipt, Payment & Expense screens.
- * Keeps RRN, UTR, Transaction ID as strings to preserve leading zeros.
+ * Keeps RRN, UTR, Transaction ID as strings to preserve leading zeros and resolves
+ * real Company Bank Account UUIDs from the backend.
  */
 export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarning }) {
-  const banks = useSelector((state) => state.admin?.companySettings?.banks || []);
+  const [companyBanks, setCompanyBanks] = useState([]);
   const mode = value.mode || 'UPI';
+
+  useEffect(() => {
+    let active = true;
+    masterService
+      .listCompanyBankAccounts()
+      .then((list) => {
+        if (!active) return;
+        const rows = Array.isArray(list) ? list.filter((b) => b.isActive !== false) : [];
+        setCompanyBanks(rows);
+        const currentBankId = value.companyBankAccountId || value.bankAccountId || '';
+        const isUuid = /^[0-9a-f-]{36}$/i.test(currentBankId);
+        if (mode !== 'Cash' && rows.length > 0 && !isUuid) {
+          const def = rows.find((b) => b.isDefault) || rows[0];
+          onChange({
+            ...value,
+            companyBankAccountId: def.id,
+            bankAccountId: def.id,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const setField = (k, v) => {
     onChange({ ...value, [k]: v });
   };
 
-  const bankOptions = [
-    { value: ACCOUNT_IDS.CASH, label: 'Cash Counter' },
-    ...banks.map((b) => ({ value: b.id, label: `${b.bankName} (${b.accountNumber.slice(-4)})` })),
-  ];
+  const bankOptions = companyBanks.map((b) => ({
+    value: b.id,
+    label: `${b.label || b.bankName} (..${b.accountLast4 || '****'})`,
+  }));
 
   const showUPI = mode === 'UPI';
   const showIMPS = mode === 'IMPS';
   const showBankTransfer = mode === 'NEFT' || mode === 'RTGS' || mode === 'Bank Transfer';
   const showCheque = mode === 'Cheque';
   const showOther = mode === 'Other';
+
+  const selectedBankId = value.companyBankAccountId || value.bankAccountId || companyBanks[0]?.id || '';
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3.5">
@@ -37,20 +66,30 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
           value={mode}
           onChange={(e) => {
             const nextMode = e.target.value;
+            const defBankId = companyBanks.find((b) => b.isDefault)?.id || companyBanks[0]?.id || '';
+            const nextBank = nextMode === 'Cash' ? '' : (/^[0-9a-f-]{36}$/i.test(selectedBankId) ? selectedBankId : defBankId);
             onChange({
               ...value,
               mode: nextMode,
-              bankAccountId: nextMode === 'Cash' ? ACCOUNT_IDS.CASH : value.bankAccountId === ACCOUNT_IDS.CASH ? banks[0]?.id || ACCOUNT_IDS.BANK_HDFC : value.bankAccountId || banks[0]?.id || ACCOUNT_IDS.BANK_HDFC,
+              companyBankAccountId: nextBank || null,
+              bankAccountId: nextBank || '',
             });
           }}
         />
 
         {mode !== 'Cash' && (
           <Select
-            label="Bank / Account"
+            label="Company Bank Account"
+            placeholder={bankOptions.length ? 'Select bank account' : 'No active bank accounts'}
             options={bankOptions}
-            value={value.bankAccountId || ACCOUNT_IDS.BANK_HDFC}
-            onChange={(e) => setField('bankAccountId', e.target.value)}
+            value={selectedBankId}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                companyBankAccountId: e.target.value || null,
+                bankAccountId: e.target.value,
+              })
+            }
           />
         )}
 
@@ -99,16 +138,28 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
           <>
             <Input
               label="Cheque Number"
-              value={value.chequeNumber || ''}
-              onChange={(e) => setField('chequeNumber', e.target.value)}
+              value={value.instrumentNumber || value.chequeNumber || ''}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  instrumentNumber: e.target.value,
+                  chequeNumber: e.target.value,
+                })
+              }
               placeholder="6-digit cheque no"
               className="tabular-nums-slashed"
             />
             <Input
               label="Cheque Date"
               type="date"
-              value={value.chequeDate || ''}
-              onChange={(e) => setField('chequeDate', e.target.value)}
+              value={value.instrumentDate || value.chequeDate || ''}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  instrumentDate: e.target.value,
+                  chequeDate: e.target.value,
+                })
+              }
             />
           </>
         )}

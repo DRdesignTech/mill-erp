@@ -4,7 +4,8 @@ const { parsePagination } = require('../utils/pagination');
 const { encryptSecret } = require('../utils/encryption');
 const { toDecimal, formatMoney } = require('../utils/money');
 const { formatCalendarDate } = require('../utils/dates');
-const { assertGstinMatchesState, serializeBankRecord } = require('../utils/partyValidators');
+const { assertGstinMatchesState, resolveStateCode } = require('../utils/gstStates');
+const { serializeBankRecord } = require('../utils/partyValidators');
 const { logActivity } = require('./activity.service');
 
 const PARTY_CODE_PREFIX = {
@@ -71,6 +72,7 @@ async function createPartyInTx(tx, data, { actorUserId, ip = null, requestId = n
       addressLine2: data.addressLine2 ?? null,
       city: data.city ?? null,
       state: data.state ?? null,
+      stateCode: resolveStateCode({ gstin: data.gstin, stateCode: data.stateCode, state: data.state }),
       pincode: data.pincode ?? null,
       gstin: data.gstin ?? null,
       pan: data.pan ?? null,
@@ -277,6 +279,11 @@ async function updateParty(id, data, { actorUserId, ip = null, requestId = null 
         addressLine2: data.addressLine2 !== undefined ? data.addressLine2 : existing.addressLine2,
         city: data.city !== undefined ? data.city : existing.city,
         state: nextState,
+        stateCode: resolveStateCode({
+          gstin: nextGstin,
+          stateCode: data.stateCode !== undefined ? data.stateCode : existing.stateCode,
+          state: nextState,
+        }),
         pincode: data.pincode !== undefined ? data.pincode : existing.pincode,
         gstin: nextGstin,
         pan: data.pan !== undefined ? data.pan : existing.pan,

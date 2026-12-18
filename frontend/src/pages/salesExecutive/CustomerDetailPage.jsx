@@ -4,8 +4,10 @@ import { useParams, useNavigate } from 'react-router';
 import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
 import { customersSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
+import * as salesFinanceService from '@/services/salesFinanceService';
+import { fetchSalesInvoicesThunk, fetchReceiptsThunk } from '@/store/thunks/salesFinanceThunks';
 import { selectCustomerBalances, selectInvoiceBalances, selectLedgerPostings } from '@/store/selectors/erpSelectors';
-import { formatINR, formatDate } from '@/utils/formatters';
+import { formatINR, formatDate, toPaise } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
@@ -25,12 +27,18 @@ export default function CustomerDetailPage() {
   const { can } = usePermission();
   const storeCustomer = useSelector((state) => customersSelectors.selectById(state, id));
   const [summary, setSummary] = useState(null);
+  const [liveOutstanding, setLiveOutstanding] = useState(null);
+  const [paymentHistory, setPaymentHistory] = useState([]);
   const customer = summary?.party || storeCustomer;
 
   useEffect(() => {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
-  }, [id]);
+    salesFinanceService.fetchCustomerOutstanding(id).then(setLiveOutstanding).catch(() => {});
+    salesFinanceService.fetchCustomerPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    dispatch(fetchSalesInvoicesThunk({ customerId: id, pageSize: 50 }));
+    dispatch(fetchReceiptsThunk({ customerId: id, pageSize: 50 }));
+  }, [dispatch, id]);
   const balances = useSelector(selectCustomerBalances);
   const invBalances = useSelector(selectInvoiceBalances);
   const invoices = useSelector((state) => state.salesFinance.invoices.filter((i) => i.customerId === id));
@@ -38,7 +46,17 @@ export default function CustomerDetailPage() {
   const postings = useSelector(selectLedgerPostings);
   const [tab, setTab] = useState('overview');
 
-  const bal = balances[id] || { openingPaise: 0, invoicedPaise: 0, receivedPaise: 0, creditsPaise: 0, balancePaise: 0 };
+  const bal = liveOutstanding
+    ? {
+        openingPaise: toPaise(liveOutstanding.openingBalance || 0),
+        invoicedPaise: toPaise(liveOutstanding.totalInvoiced || 0),
+        receivedPaise: toPaise(liveOutstanding.totalReceived || 0),
+        creditsPaise: toPaise(liveOutstanding.totalCredits || 0),
+        balancePaise: toPaise(liveOutstanding.totalOutstanding ?? liveOutstanding.netOutstanding ?? 0),
+      }
+    : balances[id] || { openingPaise: 0, invoicedPaise: 0, receivedPaise: 0, creditsPaise: 0, balancePaise: 0 };
+
+  const displayedReceipts = paymentHistory.length > 0 ? paymentHistory.map(salesFinanceService.normalizeReceipt) : receipts;
 
   const ledgerRows = useMemo(
     () => postings.filter((p) => p.partyType === 'customer' && p.partyId === id),
@@ -168,7 +186,7 @@ export default function CustomerDetailPage() {
 
       {tab === 'payments' && (
         <DataTable
-          data={receipts}
+          data={displayedReceipts}
           onRowClick={(r) => navigate(`/receipts/${r.id}`)}
           columns={[
             { key: 'receiptNumber', label: 'Receipt #', render: (r) => <span className="font-bold">{r.receiptNumber}</span> },

@@ -3,36 +3,32 @@ const { roundHalfUp } = require('../../../utils/money');
 const { addLineIfPositive, balanceWithRoundOff } = require('./roundOffHelper');
 
 /**
- * Vendor Payment Posting Rule (pure function, no DB access):
+ * Payment Voucher Posting Rule (pure function, no DB access):
+ * M6 On-Account Decision: full payment debits the party's control account (2001 Sundry Creditors
+ * for vendor payments; 1100 Sundry Debtors for customer refunds) rather than splitting advances to 1150.
+ *
  * Inputs: {
- *   vendorId,
+ *   payeeType?,             // 'VENDOR' (default) | 'CUSTOMER'
+ *   payeeId?,
+ *   vendorId?,
+ *   customerId?,
  *   bankOrCashAccountId?,
  *   bankOrCashAccountCode?, // default 1001 Cash
  *   amountPaid,
- *   allocatedAmount?        // defaults to amountPaid; remainder debited to Advances to Vendors (1150)
  * }
  */
 function buildVendorPaymentPostingLines(payment) {
   const lines = [];
   const total = roundHalfUp(payment.amountPaid || 0);
-  const allocated = payment.allocatedAmount !== undefined && payment.allocatedAmount !== null
-    ? roundHalfUp(payment.allocatedAmount)
-    : total;
-  const advance = total.minus(allocated).toDecimalPlaces(2);
+  const isCustomerRefund = String(payment.payeeType || '').toUpperCase() === 'CUSTOMER';
+  const partyId = payment.payeeId || (isCustomerRefund ? payment.customerId : payment.vendorId);
 
   addLineIfPositive(lines, {
-    accountCode: SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS,
-    partyId: payment.vendorId,
+    accountCode: isCustomerRefund ? SYSTEM_ACCOUNT_CODES.SUNDRY_DEBTORS : SYSTEM_ACCOUNT_CODES.SUNDRY_CREDITORS,
+    partyId,
     side: 'DEBIT',
-    amount: allocated,
-    narration: 'Against vendor bills',
-  });
-
-  addLineIfPositive(lines, {
-    accountCode: SYSTEM_ACCOUNT_CODES.ADVANCES_TO_VENDORS,
-    side: 'DEBIT',
-    amount: advance,
-    narration: 'Advance paid to vendor',
+    amount: total,
+    narration: isCustomerRefund ? 'Excess credit refund to customer' : 'Vendor payment on account',
   });
 
   addLineIfPositive(lines, {

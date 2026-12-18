@@ -123,7 +123,12 @@ async function postEntry(tx, payload, context = {}) {
   // 1. Validate & resolve financial year and lock date (and normalize date string)
   const { fy, parsedDate, dateStr } = preloadedPeriod
     ? preloadedPeriod
-    : await resolveOpenFinancialYearAndCheckLock(tx, entryDate);
+    : await resolveOpenFinancialYearAndCheckLock(tx, entryDate, {
+        allowLockedDateForClosing:
+          Boolean(isSystemCaller) &&
+          (voucherType === 'CLOSING' || Boolean(reversesEntryId)) &&
+          Boolean(context.allowLockedDateForClosing),
+      });
 
   // 2. Resolve and validate all lines
   const resolvedLines = [];

@@ -19,6 +19,11 @@ const updateSettingsSchema = z.object({
       address: z.string().trim().max(300).optional(),
       phone: z.string().trim().max(20).optional(),
       email: z.string().trim().email().max(160).optional(),
+      gstScheme: z.enum(['REGULAR', 'COMPOSITION', 'UNREGISTERED']).optional(),
+      termsAndConditions: z.string().trim().max(2000).nullable().optional(),
+      signatureName: z.string().trim().max(120).nullable().optional(),
+      logoStorageKey: z.string().trim().max(255).nullable().optional(),
+      defaultBankAccountId: z.string().uuid().nullable().optional(),
     })
     .optional(),
   operations: z
@@ -84,6 +89,44 @@ const updateSettingsSchema = z.object({
       overdueCheckIntervalMinutes: z.coerce.number().int().min(1).max(1440).optional(),
     })
     .optional(),
+  sales: z
+    .object({
+      chargesTaxable: z.boolean().optional(),
+      allowFutureDate: z.boolean().optional(),
+      roundGrandTotalToRupee: z.boolean().optional(),
+      stockCheck: z.enum(['BLOCK', 'WARN']).optional(),
+      attachmentMaxMb: z.coerce.number().positive().max(50).optional(),
+      maxAttachmentsPerDoc: z.coerce.number().int().positive().max(50).optional(),
+      duplicateWindowMinutes: z.coerce.number().int().min(0).max(1440).optional(),
+      shareDefaultDays: z.coerce.number().int().min(1).max(365).optional(),
+    })
+    .optional(),
+  finance: z
+    .object({
+      allowFutureDate: z.boolean().optional(),
+      attachmentMaxMb: z.coerce.number().positive().max(50).optional(),
+      maxAttachmentsPerDoc: z.coerce.number().int().positive().max(50).optional(),
+      blockNegativeCash: z.boolean().optional(),
+      overdueStages: z.array(z.coerce.number().int().min(0).max(365)).min(1).optional(),
+    })
+    .optional(),
+  books: z
+    .object({
+      showAdvancesSeparately: z.boolean().optional(),
+    })
+    .optional(),
+  bank: z
+    .object({
+      dateWindowDays: z.coerce.number().int().min(0).max(60).optional(),
+      maxStatementRows: z.coerce.number().int().min(100).max(100000).optional(),
+      autoApproveHighConfidence: z.boolean().optional(),
+      segregationOfDuties: z.boolean().optional(),
+      unmatchedAlertDays: z.coerce.number().int().min(1).max(365).optional(),
+      pdfEnabled: z.boolean().optional(),
+      chargeKeywords: z.array(z.string().trim().min(1).max(80)).optional(),
+      interestKeywords: z.array(z.string().trim().min(1).max(80)).optional(),
+    })
+    .optional(),
   versions: z
     .object({
       company: z.coerce.number().int().positive().optional(),
@@ -93,6 +136,10 @@ const updateSettingsSchema = z.object({
       import: z.coerce.number().int().positive().optional(),
       pickups: z.coerce.number().int().positive().optional(),
       inventory: z.coerce.number().int().positive().optional(),
+      sales: z.coerce.number().int().positive().optional(),
+      finance: z.coerce.number().int().positive().optional(),
+      books: z.coerce.number().int().positive().optional(),
+      bank: z.coerce.number().int().positive().optional(),
     })
     .optional(),
 });

@@ -49,6 +49,28 @@ async function resetAndSeedTestDb(options = {}) {
     try {
       await tx.$executeRawUnsafe(`
         TRUNCATE TABLE
+          "bank_match_events",
+          "bank_party_aliases",
+          "bank_match_lines",
+          "bank_matches",
+          "bank_statement_row_edits",
+          "bank_statement_rows",
+          "bank_statements",
+          "bank_statement_templates",
+          "stock_valuation_lines",
+          "stock_valuations",
+          "sales_return_lines",
+          "sales_returns",
+          "adjustment_notes",
+          "expenses",
+          "expense_categories",
+          "payments",
+          "receipts",
+          "sales_invoice_share_links",
+          "sales_invoice_lines",
+          "sales_invoices",
+          "settlements",
+          "payment_mode_rules",
           "stock_alerts",
           "stock_thresholds",
           "stock_document_lines",
@@ -117,7 +139,7 @@ async function resetAndSeedTestDb(options = {}) {
       await tx.$executeRawUnsafe('ALTER TABLE "journal_lines" ENABLE TRIGGER trg_journal_lines_no_truncate;');
       await tx.$executeRawUnsafe('ALTER TABLE "journal_entries" ENABLE TRIGGER trg_journal_entries_no_truncate;');
     }
-  });
+  }, { maxWait: 15000, timeout: 30000 });
 
   invalidateRolePermissionCache();
 

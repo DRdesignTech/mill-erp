@@ -4,6 +4,8 @@ const { z } = require('zod');
 const env = require('../configs/env');
 const purchaseController = require('../controllers/purchase.controller');
 const pickupController = require('../controllers/pickup.controller');
+const paymentController = require('../controllers/payment.controller');
+const noteController = require('../controllers/note.controller');
 const authenticate = require('../middlewares/authenticate');
 const { requirePermission, requireAnyPermission } = require('../middlewares/requirePermission');
 const validate = require('../middlewares/validate');
@@ -156,6 +158,38 @@ router.post('/:id/reject', requirePermission('purchases.approve'), validate({ pa
 router.post('/:id/return', requirePermission('purchases.approve'), validate({ params: idParamSchema, body: commentRequiredSchema }), purchaseController.returnPurchaseForChanges);
 router.post('/:id/cancel', requireAnyPermission(['purchases.cancel', 'purchases.update', 'purchases.edit']), validate({ params: idParamSchema, body: cancelBodySchema }), purchaseController.cancelPurchase);
 router.post('/:id/clone', idempotency, requirePermission('purchases.create'), validate({ params: idParamSchema }), purchaseController.clonePurchase);
+
+// M6 Part B: Vendor payments & M5 weight-difference prefill on purchase
+router.get('/:id/payments', requireAnyPermission(['purchases.view', 'payments.view']), validate({ params: idParamSchema }), paymentController.listPaymentsForPurchase);
+router.post(
+  '/:id/payments',
+  idempotency,
+  requirePermission('payments.create'),
+  validate({
+    params: idParamSchema,
+    body: z.object({
+      paymentDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+      amount: z.preprocess(emptyToUndefined, decimalOrNumber.optional()),
+      paymentMode: z.string().trim().min(2).max(30),
+      companyBankAccountId: z.preprocess(emptyToUndefined, z.string().uuid().nullable().optional()),
+      transactionId: z.string().trim().max(60).nullable().optional(),
+      rrn: z.string().trim().max(60).nullable().optional(),
+      utr: z.string().trim().max(60).nullable().optional(),
+      transactionDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).nullable().optional()),
+      counterpartyBank: z.string().trim().max(160).nullable().optional(),
+      counterpartyUpi: z.string().trim().max(160).nullable().optional(),
+      instrumentNumber: z.string().trim().max(60).nullable().optional(),
+      instrumentDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).nullable().optional()),
+      remarks: z.string().trim().max(500).nullable().optional(),
+      acknowledgeWarnings: z.boolean().optional(),
+      confirmDuplicate: z.boolean().optional(),
+      submit: z.boolean().optional(),
+      comment: z.string().trim().max(500).nullable().optional(),
+    }),
+  }),
+  paymentController.recordPaymentForPurchase
+);
+router.get('/:id/weight-difference', requireAnyPermission(['notes.create', 'purchases.view']), validate({ params: idParamSchema }), noteController.getWeightDifferencePrefill);
 
 // Bill attachments
 router.post('/:id/attachments', requireAnyPermission(['purchases.update', 'purchases.edit']), validate({ params: idParamSchema }), upload.single('file'), purchaseController.uploadAttachment);

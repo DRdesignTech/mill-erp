@@ -12,6 +12,8 @@ import {
   LuCopy,
   LuCornerDownLeft,
   LuUpload,
+  LuCreditCard,
+  LuScale,
 } from 'react-icons/lu';
 import { vendorsSelectors } from '@/store/slices/mastersSlice';
 import {
@@ -27,6 +29,7 @@ import {
   downloadPurchaseAttachmentThunk,
 } from '@/store/thunks/purchaseThunks';
 import { fetchPurchaseReceiptSummaryThunk } from '@/store/thunks/pickupThunks';
+import * as salesFinanceService from '@/services/salesFinanceService';
 import { pushToast } from '@/store/actions';
 import { buildPurchaseJournal } from '@/utils/accounting';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
@@ -35,6 +38,10 @@ import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
+import Input from '@/components/ui/Input';
+import MoneyInput from '@/components/shared/MoneyInput';
+import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
 import ApprovalTimeline from '@/components/shared/ApprovalTimeline';
 import JournalEntryPreview from '@/components/shared/JournalEntryPreview';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
@@ -60,6 +67,19 @@ export default function PurchaseDetailPage() {
 
   const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'duplicateSubmit'
   const [busy, setBusy] = useState(false);
+  const [purchasePayments, setPurchasePayments] = useState([]);
+  const [weightDiff, setWeightDiff] = useState(null);
+  const [payModal, setPayModal] = useState(false);
+  const [payAmountPaise, setPayAmountPaise] = useState(0);
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payDetails, setPayDetails] = useState({ mode: 'NEFT', transactionId: '', rrn: '', utr: '', remarks: '' });
+
+  const loadPurchasePayments = () => {
+    if (!id) return;
+    salesFinanceService.listPurchasePayments(id).then((list) => {
+      setPurchasePayments(Array.isArray(list) ? list : []);
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     if (id) dispatch(fetchPurchaseByIdThunk(id));
@@ -68,7 +88,9 @@ export default function PurchaseDetailPage() {
   useEffect(() => {
     if (id && (purchase?.status === 'Approved' || purchase?.rawStatus === 'APPROVED')) {
       dispatch(fetchPurchaseReceiptSummaryThunk(id));
+      loadPurchasePayments();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, id, purchase?.status, purchase?.rawStatus]);
 
   const vendor = purchase?.vendor || (purchase ? vendorsMap[purchase.vendorId] : null);
@@ -198,6 +220,36 @@ export default function PurchaseDetailPage() {
                 Schedule Pickup
               </Button>
             )}
+            {can('payments.create') && (purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && purchase.paymentStatus !== 'PAID' && (
+              <Button
+                size="sm"
+                icon={LuCreditCard}
+                onClick={() => {
+                  const paidSum = purchasePayments.reduce((s, p) => s + toPaise(p.amount || p.allocatedAmount || 0), 0);
+                  setPayAmountPaise(Math.max(0, (purchase.finalAmountPaise || 0) - paidSum));
+                  setPayModal(true);
+                }}
+              >
+                Record Payment
+              </Button>
+            )}
+            {canAny(['notes.create', 'purchases.view']) && (purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && (
+              <Button
+                variant="outline"
+                size="sm"
+                icon={LuScale}
+                onClick={async () => {
+                  try {
+                    const wd = await salesFinanceService.fetchPurchaseWeightDifference(purchase.id);
+                    setWeightDiff(wd);
+                  } catch (err) {
+                    dispatch(pushToast({ type: 'error', message: err?.message || 'Unable to compute weight difference.' }));
+                  }
+                }}
+              >
+                Weight Diff Note
+              </Button>
+            )}
             {can('purchases.approve') && isPendingApproval && (
               <>
                 <Button size="sm" icon={LuCircleCheck} onClick={() => setDialog('approve')}>Approve</Button>
@@ -315,6 +367,29 @@ export default function PurchaseDetailPage() {
               </div>
             )}
           </Card>
+
+          {(purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && (
+            <Card title="Vendor Payments Against Purchase" subtitle={`${purchasePayments.length} settlement(s)`}>
+              {purchasePayments.length === 0 ? (
+                <p className="text-xs text-muted">No vendor payments recorded against this purchase yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {purchasePayments.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs">
+                      <div>
+                        <span className="font-bold">{s.payment?.paymentNumber || s.sourceNumber || 'Payment'}</span>
+                        <span className="text-muted ml-2">{formatDate(s.payment?.paymentDate || s.settledAt)} • {s.payment?.paymentMode || ''}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold tabular-nums-slashed">{formatINR(toPaise(s.amount || s.allocatedAmount))}</span>
+                        <Badge status={s.payment?.status || 'Approved'} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -366,6 +441,96 @@ export default function PurchaseDetailPage() {
           </Card>
         </div>
       </div>
+
+      <Modal open={payModal} onClose={() => setPayModal(false)} title={`Record Vendor Payment — ${purchase.voucherNumber}`} size="lg">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!(payAmountPaise > 0)) return;
+            setBusy(true);
+            try {
+              await salesFinanceService.recordPurchasePayment(purchase.id, {
+                paymentDate: payDate,
+                amount: (payAmountPaise / 100).toFixed(2),
+                paymentMode: salesFinanceService.toApiMode(payDetails.mode),
+                companyBankAccountId: payDetails.companyBankAccountId || payDetails.bankAccountId || null,
+                transactionId: payDetails.transactionId?.trim() || null,
+                rrn: payDetails.rrn?.trim() || null,
+                utr: payDetails.utr?.trim() || null,
+                remarks: payDetails.remarks?.trim() || `Payment for ${purchase.voucherNumber}`,
+                submit: true,
+              });
+              setPayModal(false);
+              loadPurchasePayments();
+              dispatch(fetchPurchaseByIdThunk(purchase.id));
+              dispatch(pushToast({ type: 'success', title: 'Vendor Payment Recorded', message: `${formatINR(payAmountPaise)} saved.` }));
+            } catch (err) {
+              dispatch(pushToast({ type: 'error', title: 'Payment Failed', message: err?.message }));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Payment Date" required type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+            <MoneyInput label="Payment Amount" required valuePaise={payAmountPaise} onChangePaise={setPayAmountPaise} />
+          </div>
+          <PaymentDetailsForm value={payDetails} onChange={setPayDetails} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setPayModal(false)}>Cancel</Button>
+            <Button type="submit" loading={busy}>Record Payment</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(weightDiff)} onClose={() => setWeightDiff(null)} title="Pickup Weight Difference Prefill" size="md">
+        {weightDiff && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2 rounded border border-border p-3 bg-surface-alt/40">
+              <p><strong>Ordered KG:</strong> {weightDiff.totalOrderedWeightKg ?? '—'}</p>
+              <p><strong>Delivered KG:</strong> {weightDiff.totalDeliveredWeightKg ?? '—'}</p>
+              <p><strong>Shortage / Variance KG:</strong> {weightDiff.shortageWeightKg ?? weightDiff.varianceKg ?? '0'}</p>
+              <p><strong>Suggested Debit Amount:</strong> {formatINR(toPaise(weightDiff.suggestedTaxableAmount || weightDiff.suggestedAmount || 0))}</p>
+            </div>
+            {toPaise(weightDiff.suggestedTaxableAmount || weightDiff.suggestedAmount || 0) > 0 ? (
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setWeightDiff(null)}>Close</Button>
+                {can('notes.create') && (
+                  <Button
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await salesFinanceService.createNote({
+                          noteType: 'PURCHASE_DEBIT',
+                          noteDate: new Date().toISOString().slice(0, 10),
+                          partyId: purchase.vendorId,
+                          purchaseId: purchase.id,
+                          reasonCategory: 'WEIGHT_DIFFERENCE',
+                          reason: weightDiff.suggestedReason || `Weight shortage variance on ${purchase.voucherNumber}`,
+                          taxableAmount: String(weightDiff.suggestedTaxableAmount || weightDiff.suggestedAmount),
+                          gstRate: 0,
+                          submit: true,
+                        });
+                        setWeightDiff(null);
+                        dispatch(pushToast({ type: 'success', title: 'Debit Note Created', message: `Weight difference note posted for ${purchase.voucherNumber}` }));
+                      } catch (err) {
+                        dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to create debit note' }));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Create Purchase Debit Note
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <p className="text-muted">No billable weight shortage detected across delivered pickups.</p>
+            )}
+          </div>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(dialog)}

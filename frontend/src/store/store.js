@@ -69,12 +69,30 @@ function loadPersistedState() {
       parsed.masters.categoryItems = Array.isArray(parsed.masters.categoryItems) ? parsed.masters.categoryItems : [];
     }
     if (parsed.accounting) {
+      const isUuid = (x) => /^[0-9a-f-]{36}$/i.test(x?.id || '');
+      parsed.accounting.accounts = (Array.isArray(parsed.accounting.accounts) ? parsed.accounting.accounts : []).filter(isUuid);
+      parsed.accounting.journalVouchers = (Array.isArray(parsed.accounting.journalVouchers) ? parsed.accounting.journalVouchers : []).filter(isUuid);
+      parsed.accounting.bankStatements = (Array.isArray(parsed.accounting.bankStatements) ? parsed.accounting.bankStatements : []).filter(isUuid);
       parsed.accounting.accountGroups = Array.isArray(parsed.accounting.accountGroups) ? parsed.accounting.accountGroups : [];
       parsed.accounting.ledgerAccounts = Array.isArray(parsed.accounting.ledgerAccounts) ? parsed.accounting.ledgerAccounts : [];
       parsed.accounting.financialYears = Array.isArray(parsed.accounting.financialYears) ? parsed.accounting.financialYears : [];
       parsed.accounting.journalEntries = Array.isArray(parsed.accounting.journalEntries) ? parsed.accounting.journalEntries : [];
       parsed.accounting.journalMeta = parsed.accounting.journalMeta || { page: 1, pageSize: 25, total: 0 };
       parsed.accounting.ledgerReportMeta = parsed.accounting.ledgerReportMeta || { page: 1, pageSize: 50, total: 0 };
+      parsed.accounting.loading = false;
+      parsed.accounting.reportsLoading = false;
+    }
+    if (parsed.salesFinance) {
+      const isUuid = (x) => /^[0-9a-f-]{36}$/i.test(x?.id || '');
+      parsed.salesFinance.invoices = (Array.isArray(parsed.salesFinance.invoices) ? parsed.salesFinance.invoices : []).filter(isUuid);
+      parsed.salesFinance.receipts = (Array.isArray(parsed.salesFinance.receipts) ? parsed.salesFinance.receipts : []).filter(isUuid);
+      parsed.salesFinance.payments = (Array.isArray(parsed.salesFinance.payments) ? parsed.salesFinance.payments : []).filter(isUuid);
+      parsed.salesFinance.expenses = (Array.isArray(parsed.salesFinance.expenses) ? parsed.salesFinance.expenses : []).filter(isUuid);
+      parsed.salesFinance.notes = (Array.isArray(parsed.salesFinance.notes) ? parsed.salesFinance.notes : []).filter(isUuid);
+      parsed.salesFinance.salesReturns = (Array.isArray(parsed.salesFinance.salesReturns) ? parsed.salesFinance.salesReturns : []).filter(isUuid);
+      parsed.salesFinance.salesNotes = (Array.isArray(parsed.salesFinance.salesNotes) ? parsed.salesFinance.salesNotes : []).filter(isUuid);
+      parsed.salesFinance.loading = false;
+      parsed.salesFinance.saving = false;
     }
     if (parsed.purchases) {
       parsed.purchases.purchases = Array.isArray(parsed.purchases.purchases) ? parsed.purchases.purchases : [];

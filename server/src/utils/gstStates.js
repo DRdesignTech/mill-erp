@@ -58,7 +58,27 @@ function assertGstinMatchesState(gstin, state) {
   }
 }
 
+function resolveStateCode({ gstin = null, stateCode = null, state = null } = {}) {
+  if (gstin && String(gstin).trim().length >= 2) {
+    const code = String(gstin).trim().slice(0, 2);
+    if (GST_STATES[code]) return code;
+  }
+  if (stateCode && GST_STATES[String(stateCode).trim().padStart(2, '0')]) {
+    return String(stateCode).trim().padStart(2, '0');
+  }
+  if (state) {
+    const norm = String(state).trim().toLowerCase();
+    for (const [code, info] of Object.entries(GST_STATES)) {
+      if (info.name === norm || info.abbr === norm) {
+        return code;
+      }
+    }
+  }
+  return null;
+}
+
 module.exports = {
   GST_STATES,
   assertGstinMatchesState,
+  resolveStateCode,
 };

@@ -24,8 +24,17 @@ import {
 import { fetchImportBatchesThunk } from '@/store/thunks/purchaseImportThunks';
 import {
   approveReceiptThunk,
+  rejectReceiptThunk,
   approvePaymentThunk,
+  rejectPaymentThunk,
   approveExpenseThunk,
+  rejectExpenseThunk,
+  approveSalesInvoiceThunk,
+  rejectSalesInvoiceThunk,
+  returnSalesInvoiceThunk,
+  fetchReceiptsThunk,
+  fetchPaymentsThunk,
+  fetchExpensesThunk,
 } from '@/store/thunks/salesFinanceThunks';
 import { pushToast } from '@/store/actions';
 import { formatINR, formatDate, formatDateTime, toPaise } from '@/utils/formatters';
@@ -58,9 +67,10 @@ export default function ApprovalsInboxPage() {
   const loading = useSelector((state) => state.approvals.loading);
   const batches = useSelector((state) => state.purchaseImports.batches);
 
-  const receipts = useSelector((state) => state.salesFinance.receipts.filter((r) => r.status === 'Pending Approval'));
-  const payments = useSelector((state) => state.salesFinance.payments.filter((p) => p.status === 'Pending Approval'));
-  const expenses = useSelector((state) => state.salesFinance.expenses.filter((e) => e.status === 'Pending Approval'));
+  const receipts = useSelector((state) => state.salesFinance.receipts.filter((r) => r.rawStatus === 'PENDING_APPROVAL' || r.status === 'Pending Approval'));
+  const payments = useSelector((state) => state.salesFinance.payments.filter((p) => p.rawStatus === 'PENDING_APPROVAL' || p.status === 'Pending Approval'));
+  const expenses = useSelector((state) => state.salesFinance.expenses.filter((e) => e.rawStatus === 'PENDING_APPROVAL' || e.status === 'Pending Approval'));
+  const salesInvoiceItems = useMemo(() => inbox.filter((i) => i.entityType === 'SALES_INVOICE'), [inbox]);
 
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const customersMap = useSelector(customersSelectors.selectEntities);
@@ -76,6 +86,9 @@ export default function ApprovalsInboxPage() {
     if (canAny(['imports.approve', 'imports.purchases.approve', 'imports.purchases.view'])) {
       dispatch(fetchImportBatchesThunk({ pageSize: 50 }));
     }
+    if (can('receipts.approve')) dispatch(fetchReceiptsThunk({ status: 'PENDING_APPROVAL', pageSize: 50 }));
+    if (can('payments.approve')) dispatch(fetchPaymentsThunk({ status: 'PENDING_APPROVAL', pageSize: 50 }));
+    if (can('expenses.approve')) dispatch(fetchExpensesThunk({ status: 'PENDING_APPROVAL', pageSize: 50 }));
   };
 
   useEffect(() => {
@@ -124,12 +137,13 @@ export default function ApprovalsInboxPage() {
     if (canAny(['imports.approve', 'imports.purchases.approve'])) {
       items.push({ key: 'imports', label: 'Excel Batches', count: importReviewFiles.length });
     }
-    if (can('receipts.approve')) items.push({ key: 'receipts', label: 'Receipts', count: receipts.length });
-    if (can('payments.approve')) items.push({ key: 'payments', label: 'Payments', count: payments.length });
-    if (can('expenses.approve')) items.push({ key: 'expenses', label: 'Expenses', count: expenses.length });
+    if (can('receipts.approve')) items.push({ key: 'receipts', label: 'Receipts', count: inboxCount?.byEntityType?.RECEIPT ?? receipts.length });
+    if (can('payments.approve')) items.push({ key: 'payments', label: 'Payments', count: inboxCount?.byEntityType?.PAYMENT ?? payments.length });
+    if (can('expenses.approve')) items.push({ key: 'expenses', label: 'Expenses', count: inboxCount?.byEntityType?.EXPENSE ?? expenses.length });
+    if (can('sales.invoice.approve')) items.push({ key: 'salesInvoices', label: 'Sales Invoices', count: inboxCount?.byEntityType?.SALES_INVOICE ?? salesInvoiceItems.length });
     items.push({ key: 'history', label: 'Decision History', count: history.length });
     return items;
-  }, [can, canAny, inboxCount, purchaseItems.length, returnItems.length, adjustmentItems.length, importReviewFiles.length, receipts.length, payments.length, expenses.length, history.length]);
+  }, [can, canAny, inboxCount, purchaseItems.length, returnItems.length, adjustmentItems.length, importReviewFiles.length, receipts.length, payments.length, expenses.length, salesInvoiceItems.length, history.length]);
 
   const activeTab = tabItems.some((t) => t.key === tab) ? tab : tabItems[0]?.key;
 
@@ -142,6 +156,8 @@ export default function ApprovalsInboxPage() {
         await dispatch(approvePurchaseReturnThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
       } else if (item.entityType === 'STOCK_ADJUSTMENT') {
         await dispatch(approveAdjustmentThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+      } else if (item.entityType === 'SALES_INVOICE') {
+        await dispatch(approveSalesInvoiceThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
       }
       refreshInbox();
     } catch (err) {
@@ -174,6 +190,18 @@ export default function ApprovalsInboxPage() {
         } else {
           await dispatch(returnAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
         }
+      } else if (item.entityType === 'SALES_INVOICE') {
+        if (mode === 'reject') {
+          await dispatch(rejectSalesInvoiceThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        } else {
+          await dispatch(returnSalesInvoiceThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+        }
+      } else if (item.entityType === 'RECEIPT') {
+        await dispatch(rejectReceiptThunk({ id: item.entityId, comment })).unwrap();
+      } else if (item.entityType === 'PAYMENT') {
+        await dispatch(rejectPaymentThunk({ id: item.entityId, comment })).unwrap();
+      } else if (item.entityType === 'EXPENSE') {
+        await dispatch(rejectExpenseThunk({ id: item.entityId, comment })).unwrap();
       }
       setCommentDialog(null);
       refreshInbox();
@@ -369,6 +397,33 @@ export default function ApprovalsInboxPage() {
               label: 'Action',
               align: 'right',
               render: (r) => <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} onClick={() => dispatch(approveExpenseThunk(r.id))}>Approve</Button>,
+            }),
+          ]}
+        />
+      )}
+
+      {activeTab === 'salesInvoices' && (
+        <DataTable
+          data={salesInvoiceItems}
+          scrollClassName={TABLE_SCROLL_CLASS}
+          columns={[
+            inboxCol({ key: 'documentNumber', label: 'Invoice #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.invoiceNumber}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.invoiceDate || r.submittedAt) }),
+            inboxCol({ key: 'party', label: 'Customer', render: (r) => renderTruncated(r.entity?.customer?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
+            inboxCol({ key: 'amount', label: 'Grand Total', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amount || r.entity?.grandTotal)) }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({
+              key: 'actions',
+              label: 'Action',
+              align: 'right',
+              render: (r) => (
+                <div className="inline-flex items-center justify-end gap-1">
+                  <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(`/sales/invoices/${r.entityId}`)}>View</Button>
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
+                  <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
+                </div>
+              ),
             }),
           ]}
         />
