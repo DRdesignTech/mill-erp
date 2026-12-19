@@ -1,12 +1,13 @@
 node_modules/
 .env
+.env.local
+.env.*.local
 uploads/
 storage_uploads/
 *.log
 src/generated/
 .windsurf
 .claude
-
 
 .env.example
 .gitignore

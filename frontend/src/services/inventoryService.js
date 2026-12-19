@@ -1,4 +1,4 @@
-import { apiRequest, buildQueryString, simulateApi, generateId } from '@/services/apiClient';
+import { apiRequest, buildQueryString } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 export async function fetchStockOverview(params = {}) {
@@ -161,11 +161,27 @@ export async function updateInventorySettings(payload) {
   });
 }
 
-// Legacy shim retained for ProductionBatchesPage until M7 Production module
+export async function listProductionBatches(params = {}) {
+  const { items, meta } = await apiRequest(
+    `${API_ENDPOINTS.PRODUCTION.BATCHES}${buildQueryString(params)}`,
+    { method: 'GET', returnMeta: true }
+  );
+  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+}
+
+export async function createProductionBatch(payload, idempotencyKey) {
+  return apiRequest(API_ENDPOINTS.PRODUCTION.BATCHES, {
+    method: 'POST',
+    body: payload,
+    headers: {
+      'Idempotency-Key':
+        idempotencyKey || `mbt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    },
+  });
+}
+
 export const inventoryService = {
-  saveProductionBatch: (batch) =>
-    simulateApi(() => ({
-      ...batch,
-      id: batch.id || generateId('prod'),
-    })),
+  listProductionBatches,
+  createProductionBatch,
+  saveProductionBatch: createProductionBatch,
 };

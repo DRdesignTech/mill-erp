@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { LuSave, LuKeyRound } from 'react-icons/lu';
 import { updateOwnProfile, selectCurrentRoleObj, changePasswordThunk } from '@/store/slices/authSlice';
 import { updateUserProfile } from '@/store/slices/adminSlice';
+import { authService } from '@/services/authService';
 import { pushToast } from '@/store/actions';
 import { isValidMobile } from '@/utils/validators';
 import PageHeader from '@/components/shared/PageHeader';
@@ -24,15 +25,26 @@ export default function ProfilePage() {
   const [confirmPass, setConfirmPass] = useState('');
   const [error, setError] = useState('');
   const [passErr, setPassErr] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
     setError('');
     if (!name.trim()) return setError('Name is required.');
     if (!isValidMobile(mobile)) return setError('Enter a valid 10-digit Indian mobile number.');
-    dispatch(updateOwnProfile({ name: name.trim(), mobile: mobile.trim() }));
-    dispatch(updateUserProfile({ id: user.id, name: name.trim(), mobile: mobile.trim() }));
-    dispatch(pushToast({ type: 'success', message: 'Profile updated.' }));
+    setSavingProfile(true);
+    try {
+      const res = await authService.updateMe({ name: name.trim(), mobile: mobile.trim() });
+      const updatedName = res?.user?.name || name.trim();
+      const updatedMobile = res?.user?.mobile || mobile.trim();
+      dispatch(updateOwnProfile({ name: updatedName, mobile: updatedMobile }));
+      dispatch(updateUserProfile({ id: user.id, name: updatedName, mobile: updatedMobile }));
+      dispatch(pushToast({ type: 'success', message: 'Profile updated and saved.' }));
+    } catch (err) {
+      setError(err?.message || 'Failed to save profile.');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleChangePassword = async (e) => {
@@ -64,7 +76,7 @@ export default function ProfilePage() {
             <Input label="Email Address" disabled value={user?.email || ''} />
             <Input label="Mobile Number" required value={mobile} onChange={(e) => setMobile(e.target.value)} />
             <Input label="Designation" disabled value={user?.designation || roleObj?.name || ''} />
-            <Button type="submit" icon={LuSave} size="sm">
+            <Button type="submit" icon={LuSave} size="sm" loading={savingProfile}>
               Save Changes
             </Button>
           </form>

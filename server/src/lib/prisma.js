@@ -25,9 +25,11 @@ const { connectionString, schema } = buildPgConnectionConfig(env.DATABASE_URL);
 
 const poolConfig = {
   connectionString,
-  max: 10,
-  idleTimeoutMillis: 30000,
+  max: 20,
+  idleTimeoutMillis: 120000,
   connectionTimeoutMillis: 15000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
 };
 
 if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema) && schema !== 'public') {

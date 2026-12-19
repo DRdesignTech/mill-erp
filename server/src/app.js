@@ -9,6 +9,7 @@ const swaggerUi = require('swagger-ui-express');
 const env = require('./configs/env');
 const { corsOptions } = require('./configs/cors');
 const requestId = require('./middlewares/requestId');
+const { apiLimiter } = require('./middlewares/rateLimit');
 const notFound = require('./middlewares/notFound');
 const errorHandler = require('./middlewares/errorHandler');
 const v1Routes = require('./routes/v1.routes');
@@ -17,7 +18,11 @@ const openApiSpec = require('./docs/openapi');
 const app = express();
 
 app.disable('x-powered-by');
+// Respect the first reverse proxy hop (Render / Nginx / Cloudflare) so req.ip & rate limits use client IP
+app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false);
+
 app.use(requestId);
+app.use(helmet());
 app.use(cors(corsOptions));
 app.use(compression());
 app.use(cookieParser());
@@ -29,12 +34,24 @@ if (env.NODE_ENV !== 'test') {
   app.use(morgan('[:requestId] :method :url :status :res[content-length] - :response-time ms'));
 }
 
-// OpenAPI docs (CSP relaxed on /docs for Swagger UI assets)
-app.get('/docs.json', (_req, res) => res.json(openApiSpec));
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, { explorer: true }));
+// OpenAPI docs are disabled in production to avoid exposing the full API schema publicly
+if (env.NODE_ENV !== 'production') {
+  const docsCsp = helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+      },
+    },
+  });
+  app.get('/docs.json', (_req, res) => res.json(openApiSpec));
+  app.use('/docs', docsCsp, swaggerUi.serve, swaggerUi.setup(openApiSpec, { explorer: true }));
+}
 
-// API routes with strict Helmet headers
-app.use('/api/v1', helmet(), v1Routes);
+// API routes with global burst rate limiting
+app.use('/api/v1', apiLimiter, v1Routes);
 
 app.use(notFound);
 app.use(errorHandler);

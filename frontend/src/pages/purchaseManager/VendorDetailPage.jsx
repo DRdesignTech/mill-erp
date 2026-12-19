@@ -5,6 +5,8 @@ import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
 import { vendorsSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
 import * as salesFinanceService from '@/services/salesFinanceService';
+import { accountingService } from '@/services/accountingService';
+import { insightService } from '@/services/insightService';
 import { fetchVendorPurchaseHistoryThunk } from '@/store/thunks/purchaseThunks';
 import { selectVendorBalances, selectLedgerPostings, selectAllDocuments } from '@/store/selectors/erpSelectors';
 import { formatINR, formatDate, maskSensitive, toPaise } from '@/utils/formatters';
@@ -28,6 +30,8 @@ export default function VendorDetailPage() {
   const [summary, setSummary] = useState(null);
   const [liveOutstanding, setLiveOutstanding] = useState(null);
   const [paymentHistory, setPaymentHistory] = useState([]);
+  const [liveDocs, setLiveDocs] = useState([]);
+  const [liveStatement, setLiveStatement] = useState(null);
   const vendor = summary?.party || storeVendor;
 
   const vendorHistory = useSelector((state) => state.purchases.vendorHistory);
@@ -41,6 +45,8 @@ export default function VendorDetailPage() {
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
     salesFinanceService.fetchVendorOutstanding(id).then(setLiveOutstanding).catch(() => {});
     salesFinanceService.fetchVendorPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    insightService.getVendorDocuments(id).then((items) => setLiveDocs(Array.isArray(items) ? items : [])).catch(() => {});
+    accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
     dispatch(fetchVendorPurchaseHistoryThunk({ vendorId: id, params: { pageSize: 50 } }));
   }, [dispatch, id]);
   const balances = useSelector(selectVendorBalances);
@@ -59,15 +65,32 @@ export default function VendorDetailPage() {
     : balances[id] || { openingPaise: 0, purchasedPaise: 0, paidPaise: 0, returnsPaise: 0, balancePaise: 0 };
   const showSensitive = can('vendors.sensitive');
 
-  const ledgerRows = useMemo(
-    () => postings.filter((p) => p.partyType === 'vendor' && p.partyId === id),
-    [postings, id]
-  );
+  const ledgerRows = useMemo(() => {
+    if (Array.isArray(liveStatement?.lines) && liveStatement.lines.length > 0) {
+      return liveStatement.lines.map((l, idx) => ({
+        id: l.id || `stmt-${idx}`,
+        date: l.entryDate || l.date,
+        voucherNumber: l.voucherNumber || '—',
+        narration: l.narration || l.description || '—',
+        debitPaise: toPaise(l.debit || 0),
+        creditPaise: toPaise(l.credit || 0),
+      }));
+    }
+    return postings.filter((p) => p.partyType === 'vendor' && p.partyId === id);
+  }, [liveStatement, postings, id]);
 
-  const vendorDocs = useMemo(
-    () => allDocs.filter((d) => purchases.some((p) => p.voucherNumber === d.reference)),
-    [allDocs, purchases]
-  );
+  const vendorDocs = useMemo(() => {
+    if (liveDocs.length > 0) {
+      return liveDocs.map((d) => ({
+        id: d.documentId,
+        date: d.uploadedAt || d.documentDate,
+        docType: d.category,
+        fileName: d.fileName,
+        reference: d.linkedNumber || d.linkedType || '—',
+      }));
+    }
+    return allDocs.filter((d) => purchases.some((p) => p.voucherNumber === d.reference));
+  }, [liveDocs, allDocs, purchases]);
 
   if (!vendor) {
     return (

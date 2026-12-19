@@ -1,4 +1,5 @@
 const paymentService = require('../services/finance/paymentService');
+const voucherPdfService = require('../services/finance/voucherPdfService');
 const financeAttachmentService = require('../services/finance/financeAttachmentService');
 const { sendSuccess, sendCreated } = require('../utils/responses');
 
@@ -160,6 +161,16 @@ async function downloadAttachment(req, res) {
   return financeAttachmentService.sendSecureAttachmentResponse(res, { attachment, buffer, mode: 'download' });
 }
 
+async function downloadPdf(req, res) {
+  const { fileName, buffer } = await voucherPdfService.getPaymentVoucherPdf(req.params.id, {
+    actorUserId: req.user.id,
+  });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(buffer);
+}
+
 module.exports = {
   createPayment,
   listPayments,
@@ -178,4 +189,5 @@ module.exports = {
   getAttachmentUrls,
   previewAttachment,
   downloadAttachment,
+  downloadPdf,
 };

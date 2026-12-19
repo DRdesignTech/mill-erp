@@ -39,7 +39,16 @@ const financialsRoutes = require('./financials.routes');
 const gstRoutes = require('./gst.routes');
 const financialYearsRoutes = require('./financialYears.routes');
 const bankRoutes = require('./bank.routes');
+const notificationRoutes = require('./notification.routes');
+const documentRoutes = require('./document.routes');
+const dashboardRoutes = require('./dashboard.routes');
+const reportRoutes = require('./report.routes');
+const productionRoutes = require('./production.routes');
+const reportController = require('../controllers/report.controller');
+const documentController = require('../controllers/document.controller');
 require('../services/bank/bankJobWorker');
+require('../services/notifications/notificationJobWorker');
+require('../services/reports/exportService');
 const financeController = require('../controllers/finance.controller');
 const expenseController = require('../controllers/expense.controller');
 // Register M5 inventory/pickup hooks on M3 approval/cancellation pipelines and M4 job queue
@@ -56,6 +65,17 @@ const router = express.Router();
 router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
 router.get('/me', authenticate, authController.me);
+router.patch(
+  '/me',
+  authenticate,
+  validate({
+    body: z.object({
+      name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120).optional(),
+      mobile: z.string().trim().regex(/^[6-9]\d{9}$/, 'Mobile must be a 10-digit Indian mobile number').optional(),
+    }),
+  }),
+  authController.updateMe
+);
 router.use('/users', userRoutes);
 router.use('/roles', roleRoutes);
 router.get('/permissions', authenticate, requirePermission('admin.roles'), roleController.listPermissions);
@@ -224,5 +244,40 @@ router.use('/reports', financialsRoutes);
 router.use('/gst', gstRoutes);
 router.use('/financial-years', financialYearsRoutes);
 router.use('/bank', bankRoutes);
+
+// M8 Part A: Notifications & Document Centre routes
+router.use('/notifications', notificationRoutes);
+router.use('/documents', documentRoutes);
+router.get(
+  '/vendors/:id/documents',
+  authenticate,
+  requirePermission('documents.view'),
+  validate({ params: vendorIdParamSchema }),
+  documentController.byParty
+);
+router.get(
+  '/customers/:id/documents',
+  authenticate,
+  requirePermission('documents.view'),
+  validate({ params: customerIdParamSchema }),
+  documentController.byParty
+);
+
+// M8 Part B: Dashboard, Unified 14-Report Registry & Async Export Endpoints
+router.use('/production', productionRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/reports', reportRoutes);
+router.get(
+  '/report-exports/:id',
+  authenticate,
+  validate({ params: z.object({ id: z.string().uuid('Invalid export ID') }) }),
+  reportController.getExportStatus
+);
+router.get(
+  '/report-exports/:id/download',
+  authenticate,
+  validate({ params: z.object({ id: z.string().uuid('Invalid export ID') }) }),
+  reportController.downloadExport
+);
 
 module.exports = router;

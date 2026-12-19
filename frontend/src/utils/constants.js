@@ -1,4 +1,9 @@
-export const TODAY_ISO = '2026-12-04';
+export const TODAY_ISO = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date());
 export const FINANCIAL_YEAR = '2026-27';
 export const COMPANY_STATE_CODE = '27';
 

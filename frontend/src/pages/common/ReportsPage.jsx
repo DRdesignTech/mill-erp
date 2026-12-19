@@ -1,8 +1,11 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPrinter, LuChartBar, LuArrowLeft } from 'react-icons/lu';
+import { LuPrinter, LuChartBar, LuArrowLeft, LuDownload } from 'react-icons/lu';
 import { REPORT_DEFINITIONS } from '@/utils/reportConfigs';
+import { insightService } from '@/services/insightService';
+import { triggerBlobDownload } from '@/services/apiClient';
+import { pushToast } from '@/store/actions';
 import * as salesFinanceService from '@/services/salesFinanceService';
 import { rupeesStringToPaise } from '@/services/accountingService';
 import {
@@ -14,6 +17,7 @@ import {
 import { fetchProfitAndLossThunk } from '@/store/slices/accountingSlice';
 import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
 import { fetchPickupsThunk } from '@/store/thunks/pickupThunks';
+import { fetchProductionBatchesThunk } from '@/store/slices/inventorySlice';
 import {
   vendorsSelectors,
   customersSelectors,
@@ -81,16 +85,50 @@ export default function ReportsPage() {
   const [employee, setEmployee] = useState('ALL');
   const [vehicle, setVehicle] = useState('');
   const [status, setStatus] = useState('ALL');
+  const [groupBy, setGroupBy] = useState('');
   const { filters, setFilter, setSort } = useTableFilters({ pageSize: 12 });
+
+  const GROUP_BY_OPTIONS = {
+    purchase: [
+      { value: '', label: 'Detailed Rows' },
+      { value: 'DATE', label: 'By Date' },
+      { value: 'MONTH', label: 'By Month' },
+      { value: 'VENDOR', label: 'By Vendor' },
+    ],
+    sales: [
+      { value: '', label: 'Detailed Rows' },
+      { value: 'CUSTOMER', label: 'By Customer' },
+      { value: 'DATE', label: 'By Date' },
+      { value: 'MONTH', label: 'By Month' },
+    ],
+    pickup: [
+      { value: '', label: 'Detailed Rows' },
+      { value: 'VEHICLE', label: 'By Vehicle' },
+      { value: 'VENDOR', label: 'By Vendor' },
+      { value: 'DATE', label: 'By Date' },
+    ],
+    payment: [
+      { value: '', label: 'Detailed Rows' },
+      { value: 'DATE', label: 'By Date' },
+      { value: 'MODE', label: 'By Payment Mode' },
+    ],
+    receipt: [
+      { value: '', label: 'Detailed Rows' },
+      { value: 'DATE', label: 'By Date' },
+      { value: 'MODE', label: 'By Payment Mode' },
+    ],
+  };
+  const groupByOptions = activeConfig ? GROUP_BY_OPTIONS[activeConfig.key] || null : null;
 
   useEffect(() => {
     setFilter('page', 1);
-  }, [type, fromDate, toDate, vendorId, customerId, productId, mode, employee, vehicle, status, setFilter]);
+  }, [type, fromDate, toDate, vendorId, customerId, productId, mode, employee, vehicle, status, groupBy, setFilter]);
 
   useEffect(() => {
     if (!activeConfig) return;
     if (activeConfig.key === 'purchase') dispatch(fetchPurchasesThunk({ pageSize: 100 }));
     if (activeConfig.key === 'pickup' || activeConfig.key === 'transportation') dispatch(fetchPickupsThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'production') dispatch(fetchProductionBatchesThunk({ pageSize: 100 }));
     if (activeConfig.key === 'sales') dispatch(fetchSalesInvoicesThunk({ pageSize: 100 }));
     if (activeConfig.key === 'receipt') dispatch(fetchReceiptsThunk({ pageSize: 100 }));
     if (activeConfig.key === 'payment') dispatch(fetchPaymentsThunk({ pageSize: 100 }));
@@ -287,6 +325,32 @@ export default function ReportsPage() {
   const uniqueEmployees = [...new Set(pickups.map((p) => p.pickupPerson).filter(Boolean))];
   const uniqueStatuses = [...new Set(rawRows.map((r) => r.status).filter(Boolean))];
 
+  const handleServerExport = async (format) => {
+    if (!activeConfig) return;
+    const keyMap = { 'profit-loss': 'profit-and-loss' };
+    const reportKey = keyMap[activeConfig.key] || activeConfig.key;
+    try {
+      const res = await insightService.exportReport(reportKey, format, {
+        from: fromDate,
+        to: toDate,
+        ...(vendorId !== 'ALL' ? { vendorId } : {}),
+        ...(customerId !== 'ALL' ? { customerId } : {}),
+        ...(productId !== 'ALL' ? { productId } : {}),
+        ...(mode !== 'ALL' ? { paymentMode: mode } : {}),
+        ...(status !== 'ALL' ? { status } : {}),
+        ...(groupBy ? { groupBy } : {}),
+      });
+      if (res.async) {
+        dispatch(pushToast({ type: 'info', title: 'Export Queued', message: `Export ${res.exportRecord?.id?.slice(0, 8) || ''} is processing in background.` }));
+      } else {
+        triggerBlobDownload(res.blob, res.filename);
+        dispatch(pushToast({ type: 'success', title: 'Export Ready', message: res.filename }));
+      }
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', title: 'Export Failed', message: err?.message || 'Unable to export report.' }));
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="no-print">
@@ -298,6 +362,19 @@ export default function ReportsPage() {
               <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/reports')}>
                 All Reports
               </Button>
+              {can('reports.export') && (
+                <>
+                  <Button variant="outline" size="sm" icon={LuDownload} onClick={() => handleServerExport('xlsx')}>
+                    Excel
+                  </Button>
+                  <Button variant="outline" size="sm" icon={LuDownload} onClick={() => handleServerExport('csv')}>
+                    CSV
+                  </Button>
+                  <Button variant="outline" size="sm" icon={LuDownload} onClick={() => handleServerExport('pdf')}>
+                    Server PDF
+                  </Button>
+                </>
+              )}
               <Button variant="secondary" size="sm" icon={LuPrinter} onClick={() => window.print()}>
                 Print / PDF
               </Button>
@@ -329,6 +406,14 @@ export default function ReportsPage() {
           )}
           {activeConfig.filters.includes('status') && (
             <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: 'ALL', label: 'All Statuses' }, ...uniqueStatuses.map((s) => ({ value: s, label: s }))]} />
+          )}
+          {groupByOptions && (
+            <Select
+              label="Group By (Export)"
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value)}
+              options={groupByOptions}
+            />
           )}
         </div>
       </div>

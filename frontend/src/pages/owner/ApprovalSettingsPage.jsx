@@ -7,6 +7,7 @@ import {
   saveApprovalPolicyThunk,
   deleteApprovalPolicyThunk,
 } from '@/store/thunks/approvalThunks';
+import { insightService } from '@/services/insightService';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -29,6 +30,7 @@ export default function ApprovalSettingsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [policyGaps, setPolicyGaps] = useState([]);
   const [form, setForm] = useState({
     entityType: 'PURCHASE',
     name: '',
@@ -42,6 +44,10 @@ export default function ApprovalSettingsPage() {
   const loadData = () => {
     dispatch(fetchApprovalPoliciesThunk());
     dispatch(fetchRolesAndPermissionsThunk());
+    insightService
+      .getApprovalOverview()
+      .then((res) => setPolicyGaps(Array.isArray(res?.gaps) ? res.gaps : []))
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -163,6 +169,15 @@ export default function ApprovalSettingsPage() {
           </div>
         }
       />
+
+      {policyGaps.length > 0 && (
+        <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs space-y-1">
+          <p className="font-bold text-main">Policy Coverage Warnings ({policyGaps.length})</p>
+          {policyGaps.slice(0, 6).map((g, idx) => (
+            <p key={idx} className="text-muted">• {g.message}</p>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {policies.map((policy) => (

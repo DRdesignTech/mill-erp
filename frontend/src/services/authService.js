@@ -78,4 +78,12 @@ export const authService = {
       auth: true,
     });
   },
+
+  async updateMe({ name, mobile }) {
+    return apiRequest(API_ENDPOINTS.AUTH.ME, {
+      method: 'PATCH',
+      body: { name: String(name || '').trim(), mobile: String(mobile || '').trim() },
+      auth: true,
+    });
+  },
 };

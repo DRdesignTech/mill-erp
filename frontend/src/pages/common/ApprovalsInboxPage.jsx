@@ -8,6 +8,7 @@ import {
   fetchApprovalInboxCountThunk,
   fetchApprovalHistoryThunk,
 } from '@/store/thunks/approvalThunks';
+import { insightService } from '@/services/insightService';
 import {
   approvePurchaseThunk,
   rejectPurchaseThunk,
@@ -77,12 +78,14 @@ export default function ApprovalsInboxPage() {
 
   const [tab, setTab] = useState(can('purchases.approve') ? 'purchases' : 'returns');
   const [commentDialog, setCommentDialog] = useState(null); // { mode: 'reject'|'return', item }
+  const [pendingSummary, setPendingSummary] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const refreshInbox = () => {
     dispatch(fetchApprovalInboxThunk({ pageSize: 100 }));
     dispatch(fetchApprovalInboxCountThunk());
     dispatch(fetchApprovalHistoryThunk({ pageSize: 50 }));
+    insightService.getPendingApprovalSummary().then(setPendingSummary).catch(() => {});
     if (canAny(['imports.approve', 'imports.purchases.approve', 'imports.purchases.view'])) {
       dispatch(fetchImportBatchesThunk({ pageSize: 50 }));
     }
@@ -223,6 +226,19 @@ export default function ApprovalsInboxPage() {
           </Button>
         }
       />
+
+      {pendingSummary?.mine && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs">
+          <span><strong>Actionable:</strong> {pendingSummary.mine.totalCount} item(s)</span>
+          <span><strong>Value:</strong> {formatINR(toPaise(pendingSummary.mine.totalAmount || 0))}</span>
+          <span><strong>Oldest Waiting:</strong> {pendingSummary.mine.oldestWaitingHours || 0}h</span>
+          {pendingSummary.company && (
+            <span className="ml-auto text-muted">
+              Company total pending: <strong>{pendingSummary.company.totalCount}</strong> ({formatINR(toPaise(pendingSummary.company.totalAmount || 0))})
+            </span>
+          )}
+        </div>
+      )}
 
       <Tabs tabs={tabItems} activeTab={activeTab} onChange={setTab} className="mb-4" />
 

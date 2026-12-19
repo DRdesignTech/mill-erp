@@ -5,6 +5,8 @@ import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
 import { customersSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
 import * as salesFinanceService from '@/services/salesFinanceService';
+import { accountingService } from '@/services/accountingService';
+import { insightService } from '@/services/insightService';
 import { fetchSalesInvoicesThunk, fetchReceiptsThunk } from '@/store/thunks/salesFinanceThunks';
 import { selectCustomerBalances, selectInvoiceBalances, selectLedgerPostings } from '@/store/selectors/erpSelectors';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
@@ -29,6 +31,8 @@ export default function CustomerDetailPage() {
   const [summary, setSummary] = useState(null);
   const [liveOutstanding, setLiveOutstanding] = useState(null);
   const [paymentHistory, setPaymentHistory] = useState([]);
+  const [liveStatement, setLiveStatement] = useState(null);
+  const [liveDocs, setLiveDocs] = useState([]);
   const customer = summary?.party || storeCustomer;
 
   useEffect(() => {
@@ -36,6 +40,8 @@ export default function CustomerDetailPage() {
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
     salesFinanceService.fetchCustomerOutstanding(id).then(setLiveOutstanding).catch(() => {});
     salesFinanceService.fetchCustomerPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
+    insightService.getCustomerDocuments(id).then((items) => setLiveDocs(Array.isArray(items) ? items : [])).catch(() => {});
     dispatch(fetchSalesInvoicesThunk({ customerId: id, pageSize: 50 }));
     dispatch(fetchReceiptsThunk({ customerId: id, pageSize: 50 }));
   }, [dispatch, id]);
@@ -58,15 +64,31 @@ export default function CustomerDetailPage() {
 
   const displayedReceipts = paymentHistory.length > 0 ? paymentHistory.map(salesFinanceService.normalizeReceipt) : receipts;
 
-  const ledgerRows = useMemo(
-    () => postings.filter((p) => p.partyType === 'customer' && p.partyId === id),
-    [postings, id]
-  );
+  const ledgerRows = useMemo(() => {
+    if (Array.isArray(liveStatement?.lines) && liveStatement.lines.length > 0) {
+      return liveStatement.lines.map((l, idx) => ({
+        id: l.id || `cstmt-${idx}`,
+        date: l.entryDate || l.date,
+        voucherNumber: l.voucherNumber || '—',
+        narration: l.narration || l.description || '—',
+        debitPaise: toPaise(l.debit || 0),
+        creditPaise: toPaise(l.credit || 0),
+      }));
+    }
+    return postings.filter((p) => p.partyType === 'customer' && p.partyId === id);
+  }, [liveStatement, postings, id]);
 
-  const allScreenshots = useMemo(
-    () => receipts.flatMap((r) => (r.screenshots || []).map((s) => ({ ...s, receiptNumber: r.receiptNumber }))),
-    [receipts]
-  );
+  const allScreenshots = useMemo(() => {
+    if (liveDocs.length > 0) {
+      return liveDocs.map((d) => ({
+        id: d.documentId,
+        fileName: d.fileName,
+        receiptNumber: d.linkedNumber || d.category,
+        uploadedAt: d.uploadedAt,
+      }));
+    }
+    return receipts.flatMap((r) => (r.screenshots || []).map((s) => ({ ...s, receiptNumber: r.receiptNumber })));
+  }, [liveDocs, receipts]);
 
   if (!customer) {
     return (

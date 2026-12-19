@@ -198,3 +198,24 @@ Inspected (read-only) `frontend/src/pages/bank/BankStatementsPage.jsx` and `fron
 2. **Warnings & Review Flags**: Surface clear badges when `balanceCheckPassed === false` (`NEEDS_REVIEW`, `BALANCE_BREAK`, `STATEMENT_GAP`) and `isDuplicateRow === true`.
 3. **Reconciliation Workbench**: Connect `BankReconcilePage.jsx` tabs to `/bank/statements/:id/matches`, `/bank/reconciliation/bank-items`, `/bank/reconciliation/book-items`, `POST /bank/matches/:id/approve`, `POST /bank/matches/manual`, `POST /bank/matches/:id/unmatch` (mandatory reason dialog), and `POST /bank/rows/:id/create-voucher` (prefilled Expense `6007 Bank Charges` / Receipt / Payment / Contra).
 4. **BRS Summary Card**: Render `GET /api/v1/bank/reconciliation` showing all 4 timing/unposted buckets (`lessUnpresentedDeposits`, `addUnpresentedPayments`, `addBankCreditsNotInBooks`, `lessBankDebitsNotInBooks`), `derivedBankBalance` vs `statementBalance`, and `difference` (`"0.00"`).
+
+
+## M8: Insight (Notifications, Approvals, Document Centre, Dashboard, Reports & Exports)
+
+- **Notifications (`/api/v1/notifications`)**:
+  - Poll `GET /notifications/count` for badge counts and `GET /notifications?unread=true` for inbox dropdown.
+  - Mark read with `POST /notifications/:id/read`, `POST /notifications/read-all`, dismiss with `POST /notifications/:id/dismiss`.
+  - User preferences live at `GET/PATCH /notifications/preferences` (CRITICAL notifications always delivered regardless of opt-out).
+- **Approvals Completion**:
+  - `GET /approvals/overview` returns all entity policies + gap/overlap warnings for Owner/Accountant.
+  - `GET /approvals/pending-summary` returns caller actionable counts, oldest waiting hours, and totals.
+- **Document Centre (`/api/v1/documents`)**:
+  - Read-only unified index across attachments (`ATT:*`), purchase imports (`IMP:*`), and bank statements (`BST:*`).
+  - Access uses short-lived signed URLs from `/documents/:id/preview` and `/documents/:id/download`.
+- **Voucher PDFs**:
+  - `GET /receipts/:id/pdf` and `GET /payments/:id/pdf` return immutable stored PDFs once approved (drafts are watermarked).
+- **Dashboard (`/api/v1/dashboard`)**:
+  - Returns role-scoped widgets with `{ key, label, value, unit, definition, asOf, drilldown }`. Money values are strings.
+- **Unified Reports & Exports (`/api/v1/reports`)**:
+  - `GET /reports` returns available reports, filter definitions, and columns so screens can render dynamically.
+  - `POST /reports/:key/export` with `{ format: 'xlsx' | 'csv' | 'pdf', sync: true, filters }` streams small exports directly or queues `REPORT_EXPORT` jobs tracked at `GET /report-exports/:id` and downloaded at `GET /report-exports/:id/download`.

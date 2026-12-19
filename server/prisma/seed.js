@@ -23,6 +23,7 @@ const { seedPurchases } = require('./seedPurchases');
 const { seedImports } = require('./seedImports');
 const { seedM5InventoryAndPickups } = require('./seedM5');
 const { seedM6SalesAndFinance } = require('./seedM6');
+const { ensureDefaultRules } = require('../src/services/notifications/notificationService');
 
 const DEMO_USERS_META = [
   { roleCode: 'AC', name: 'Priya Nair', email: 'accounts@demo.in', mobile: '9822000002', designation: 'Senior Accountant' },
@@ -200,6 +201,7 @@ async function seedDatabase(options = {}) {
       roleMap,
       ownerId: ownerResult.owner.id,
     });
+    await ensureDefaultRules(tx);
 
     return {
       rolesCount: Object.keys(roleMap).length,

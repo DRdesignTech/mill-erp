@@ -83,6 +83,8 @@ router.use(authenticate);
 router.get('/inbox', requireAnyPermission(APPROVER_PERMS), validate({ query: inboxQuerySchema }), approvalController.getInbox);
 router.get('/inbox/count', requireAnyPermission(APPROVER_PERMS), validate({ query: inboxQuerySchema }), approvalController.getInboxCount);
 router.get('/history', requireAnyPermission(APPROVER_PERMS), validate({ query: inboxQuerySchema }), approvalController.getHistory);
+router.get('/overview', requireAnyPermission(['approvals.policy.view', 'approvals.policy.manage']), approvalController.getOverview);
+router.get('/pending-summary', requireAnyPermission(APPROVER_PERMS), approvalController.getPendingSummary);
 
 router.get('/policies', requirePermission('approvals.policy.manage'), validate({ query: policyListQuerySchema }), approvalController.listPolicies);
 router.post('/policies', idempotency, requirePermission('approvals.policy.manage'), validate({ body: createPolicySchema }), approvalController.createPolicy);

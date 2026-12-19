@@ -93,7 +93,6 @@ export default function TransporterListPage() {
             vehicleNumber: form.vehicleNumber.trim().toUpperCase(),
             vehicleType: 'Truck',
             driverName: form.driverName?.trim() || undefined,
-            driverMobile: form.mobile?.trim() || undefined,
           });
           dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
         } catch {
