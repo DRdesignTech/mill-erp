@@ -7,6 +7,7 @@ const { signAccessToken, issueRefreshToken } = require('../lib/tokens');
 const { sendPasswordResetEmail } = require('../lib/mailer');
 const { AppError } = require('../utils/errors');
 const { getPermissionsForRole } = require('../middlewares/requirePermission');
+const { invalidateUserAuthCache } = require('../middlewares/authenticate');
 const { logActivity } = require('./activity.service');
 
 const BCRYPT_ROUNDS = 12;
@@ -256,6 +257,24 @@ function otpResetTokenHash(userId, otp) {
   return sha256Hex(`otp:${userId}:${String(otp || '').trim()}`);
 }
 
+// Per-account OTP failure tracker to prevent distributed brute-force attacks against 6-digit OTPs.
+const OTP_MAX_FAILED_ATTEMPTS = 5;
+const otpFailureTracker = new Map();
+
+async function recordOtpFailure(userId) {
+  const count = (otpFailureTracker.get(userId) || 0) + 1;
+  if (count >= OTP_MAX_FAILED_ATTEMPTS) {
+    otpFailureTracker.delete(userId);
+    await prisma.passwordResetToken.updateMany({
+      where: { userId, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return true;
+  }
+  otpFailureTracker.set(userId, count);
+  return false;
+}
+
 async function forgotPassword({ email, ip = null, requestId = null }) {
   const genericResponse = {
     message: 'If an account exists for that email, a password reset OTP and link have been sent (printed in server console during development).',
@@ -278,6 +297,7 @@ async function forgotPassword({ email, ip = null, requestId = null }) {
       where: { userId: user.id, usedAt: null },
       data: { usedAt: new Date() },
     });
+    otpFailureTracker.delete(user.id);
 
     await tx.passwordResetToken.createMany({
       data: [
@@ -332,10 +352,16 @@ async function verifyResetOtp({ email, otp, ip = null, requestId = null }) {
   });
 
   if (!record || record.usedAt || record.expiresAt <= new Date()) {
-    throw new AppError('VALIDATION_ERROR', 'OTP is invalid or has expired', [
-      { field: 'otp', message: 'Invalid or expired OTP' },
-    ]);
+    const lockedOut = await recordOtpFailure(user.id);
+    throw new AppError(
+      'VALIDATION_ERROR',
+      lockedOut
+        ? 'Too many invalid OTP attempts. Please request a new OTP.'
+        : 'OTP is invalid or has expired',
+      [{ field: 'otp', message: 'Invalid or expired OTP' }]
+    );
   }
+  otpFailureTracker.delete(user.id);
 
   // Exchange verified OTP for a short-lived single-use resetToken
   const rawToken = randomToken(32);
@@ -511,6 +537,52 @@ async function getMe(userId) {
   };
 }
 
+async function updateMe(userId, { name, mobile }, { ip = null, requestId = null } = {}) {
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { role: true },
+  });
+  if (!existing || !existing.isActive) {
+    throw new AppError('UNAUTHENTICATED', 'User not found or inactive');
+  }
+
+  const nextName = name !== undefined ? name.trim() : existing.name;
+  const nextMobile = mobile !== undefined ? mobile.trim() : existing.mobile;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { id: userId },
+      data: {
+        name: nextName,
+        mobile: nextMobile,
+        version: { increment: 1 },
+        updatedById: userId,
+      },
+      include: { role: true },
+    });
+    await logActivity(tx, {
+      userId,
+      action: 'PROFILE_UPDATED',
+      entityType: 'user',
+      entityId: userId,
+      before: { name: existing.name, mobile: existing.mobile },
+      after: { name: user.name, mobile: user.mobile },
+      ip,
+      requestId,
+    });
+    return user;
+  });
+
+  invalidateUserAuthCache(userId);
+  const permissions = Array.from(await getPermissionsForRole(updated.roleId));
+  const publicUser = toPublicUser(updated);
+  return {
+    user: publicUser,
+    roleCode: publicUser.roleCode,
+    permissions,
+  };
+}
+
 module.exports = {
   BCRYPT_ROUNDS,
   assertPasswordPolicy,
@@ -523,4 +595,5 @@ module.exports = {
   resetPassword,
   changePassword,
   getMe,
+  updateMe,
 };

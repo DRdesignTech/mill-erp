@@ -8,6 +8,7 @@ require('./services/imports/purchaseImportWorker');
 const { ensureRecurringInventoryJobs } = require('./services/inventory/inventoryJobWorker');
 const { ensureRecurringFinanceJobs } = require('./services/finance/overdueJobWorker');
 const { ensureRecurringBankJobs } = require('./services/bank/bankJobWorker');
+const { ensureRecurringNotificationJobs } = require('./services/notifications/notificationJobWorker');
 
 let shuttingDown = false;
 
@@ -23,6 +24,9 @@ async function startWorker() {
   });
   await ensureRecurringBankJobs().catch((err) => {
     logger.error('Failed to schedule recurring M7 bank aging jobs', { error: err?.message });
+  });
+  await ensureRecurringNotificationJobs().catch((err) => {
+    logger.error('Failed to schedule recurring M8 notification jobs', { error: err?.message });
   });
 
   while (!shuttingDown) {

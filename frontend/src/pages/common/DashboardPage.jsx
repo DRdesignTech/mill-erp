@@ -1,6 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { motion } from 'framer-motion';
+import { insightService } from '@/services/insightService';
 import { selectDashboardMetrics } from '@/store/selectors/erpSelectors';
 import { selectCurrentRoleObj, selectTheme } from '@/store/slices/authSlice';
 import dashboardMillImage from '@/assets/dashboard-mill.png';
@@ -24,6 +25,27 @@ export default function DashboardPage() {
 
   const [fromDate, setFromDate] = useState('2026-06-01');
   const [toDate, setToDate] = useState(TODAY_ISO);
+  const [liveWidgets, setLiveWidgets] = useState([]);
+  const [liveAnalytics, setLiveAnalytics] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    insightService
+      .getDashboard({ from: fromDate, to: toDate, asOn: toDate })
+      .then((res) => {
+        if (active) setLiveWidgets(Array.isArray(res?.widgets) ? res.widgets : []);
+      })
+      .catch(() => {});
+    insightService
+      .getDashboardAnalytics({ from: fromDate, to: toDate, asOn: toDate })
+      .then((res) => {
+        if (active) setLiveAnalytics(res || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fromDate, toDate]);
 
   const filteredMetrics = useMemo(() => {
     // Keep chart sliced by date filter label while retaining live balances
@@ -89,12 +111,81 @@ export default function DashboardPage() {
       </div>
 
       <div className="relative z-10 -mt-5">
+        {liveWidgets.length > 0 && (
+          <div className="mb-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {liveWidgets.slice(0, 5).map((w) => (
+              <div
+                key={w.key}
+                title={w.definition || w.label}
+                className="rounded-lg border border-border bg-surface px-3 py-2.5 shadow-xs"
+              >
+                <p className="text-[11px] font-medium text-muted truncate">{w.label}</p>
+                <p className="text-sm font-bold text-main tabular-nums-slashed mt-0.5">
+                  {w.unit === 'INR' ? `₹${Number(w.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : `${w.value} ${w.unit === 'KG' ? 'KG' : ''}`}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
         {roleCode === 'OW' && <OwnerDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'AC' && <AccountantDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'PM' && <PurchaseManagerDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'PE' && <PurchaseExecDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'SM' && <StoreManagerDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'SE' && <SalesExecDashboardWidgets metrics={filteredMetrics} />}
+
+        {liveAnalytics &&
+          (liveAnalytics.topCustomers?.length > 0 ||
+            liveAnalytics.topVendors?.length > 0 ||
+            liveAnalytics.topProducts?.length > 0) && (
+            <div className="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-3">
+              {liveAnalytics.topCustomers?.length > 0 && (
+                <div className="rounded-lg border border-border bg-surface p-3 shadow-xs">
+                  <p className="text-xs font-semibold text-main mb-2">Top Customers (Outstanding)</p>
+                  <div className="space-y-1.5">
+                    {liveAnalytics.topCustomers.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between text-xs gap-2">
+                        <span className="truncate text-muted">{c.name}</span>
+                        <span className="font-semibold text-main tabular-nums-slashed">
+                          ₹{Number(c.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {liveAnalytics.topVendors?.length > 0 && (
+                <div className="rounded-lg border border-border bg-surface p-3 shadow-xs">
+                  <p className="text-xs font-semibold text-main mb-2">Top Vendors (Payable)</p>
+                  <div className="space-y-1.5">
+                    {liveAnalytics.topVendors.map((v) => (
+                      <div key={v.id} className="flex items-center justify-between text-xs gap-2">
+                        <span className="truncate text-muted">{v.name}</span>
+                        <span className="font-semibold text-main tabular-nums-slashed">
+                          ₹{Number(v.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {liveAnalytics.topProducts?.length > 0 && (
+                <div className="rounded-lg border border-border bg-surface p-3 shadow-xs">
+                  <p className="text-xs font-semibold text-main mb-2">Top Products (Sales)</p>
+                  <div className="space-y-1.5">
+                    {liveAnalytics.topProducts.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between text-xs gap-2">
+                        <span className="truncate text-muted">{p.name}</span>
+                        <span className="font-semibold text-main tabular-nums-slashed">
+                          ₹{Number(p.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
       </div>
     </div>
   );

@@ -3,7 +3,20 @@ const { DEFAULT_SETTINGS } = require('../configs/constants');
 const { AppError } = require('../utils/errors');
 const { logActivity } = require('./activity.service');
 
+let settingsCache = null;
+let settingsCacheExpiresAt = 0;
+const SETTINGS_CACHE_TTL_MS = 30 * 1000;
+
+function invalidateSettingsCache() {
+  settingsCache = null;
+  settingsCacheExpiresAt = 0;
+}
+
 async function getSettings(tx = null) {
+  if (!tx && settingsCache && settingsCacheExpiresAt > Date.now()) {
+    return settingsCache;
+  }
+
   const client = tx || prisma;
   const rows = await client.appSetting.findMany({
     orderBy: { key: 'asc' },
@@ -16,7 +29,7 @@ async function getSettings(tx = null) {
     versions[row.key] = row.version;
   }
 
-  return {
+  const result = {
     company: { ...DEFAULT_SETTINGS.company, ...(out.company || {}) },
     operations: { ...DEFAULT_SETTINGS.operations, ...(out.operations || {}) },
     purchase: { ...DEFAULT_SETTINGS.purchase, ...(out.purchase || {}) },
@@ -28,12 +41,23 @@ async function getSettings(tx = null) {
     finance: { ...DEFAULT_SETTINGS.finance, ...(out.finance || {}) },
     books: { ...DEFAULT_SETTINGS.books, ...(out.books || {}) },
     bank: { ...DEFAULT_SETTINGS.bank, ...(out.bank || {}) },
+    app: { ...DEFAULT_SETTINGS.app, ...(out.app || {}) },
+    notifications: { ...DEFAULT_SETTINGS.notifications, ...(out.notifications || {}) },
+    dashboard: { ...DEFAULT_SETTINGS.dashboard, ...(out.dashboard || {}) },
+    reports: { ...DEFAULT_SETTINGS.reports, ...(out.reports || {}) },
+    modules: { ...DEFAULT_SETTINGS.modules, ...(out.modules || {}) },
     versions,
   };
+
+  if (!tx) {
+    settingsCache = result;
+    settingsCacheExpiresAt = Date.now() + SETTINGS_CACHE_TTL_MS;
+  }
+  return result;
 }
 
 async function updateSettings(payload, { actorUserId, actorRoleCode = null, ip = null, requestId = null }) {
-  const allowedKeys = ['company', 'operations', 'purchase', 'approval', 'import', 'pickups', 'inventory', 'sales', 'finance', 'books', 'bank'];
+  const allowedKeys = ['company', 'operations', 'purchase', 'approval', 'import', 'pickups', 'inventory', 'sales', 'finance', 'books', 'bank', 'app', 'notifications', 'dashboard', 'reports', 'modules'];
   const keysToUpdate = allowedKeys.filter((k) => payload[k] !== undefined);
 
   if (keysToUpdate.length === 0) {
@@ -95,10 +119,12 @@ async function updateSettings(payload, { actorUserId, actorRoleCode = null, ip =
     }
   });
 
+  invalidateSettingsCache();
   return getSettings();
 }
 
 module.exports = {
   getSettings,
   updateSettings,
+  invalidateSettingsCache,
 };

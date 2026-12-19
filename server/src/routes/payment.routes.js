@@ -128,6 +128,7 @@ router.post('/:id/cancel', requirePermission('payments.cancel'), validate({ para
 router.post('/:id/allocate', requireAnyPermission(['payments.create', 'payments.edit']), validate({ params: idParamSchema, body: allocateBodySchema }), paymentController.allocatePayment);
 router.post('/:id/deallocate', requireAnyPermission(['payments.create', 'payments.edit']), validate({ params: idParamSchema, body: deallocateBodySchema }), paymentController.deallocatePayment);
 
+router.get('/:id/pdf', requirePermission('payments.view'), validate({ params: idParamSchema }), paymentController.downloadPdf);
 router.post('/:id/attachments', requireAnyPermission(['payments.attachments.upload', 'payments.create']), validate({ params: idParamSchema }), upload.single('file'), paymentController.uploadAttachment);
 router.delete('/:id/attachments/:attId', requireAnyPermission(['payments.attachments.upload', 'payments.edit', 'payments.create']), validate({ params: attParamSchema }), paymentController.deleteAttachment);
 router.get('/:id/attachments/:attId/url', requireAnyPermission(['payments.attachments.view', 'payments.view']), validate({ params: attParamSchema }), paymentController.getAttachmentUrls);

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { v2: cloudinary } = require('cloudinary');
 const env = require('../../configs/env');
+const logger = require('../logger');
 const { AppError } = require('../../utils/errors');
 
 let configured = false;
@@ -101,7 +102,13 @@ async function readBuffer(storedKey, mimeType = 'application/octet-stream') {
 async function remove(storedKey, mimeType) {
   ensureConfigured();
   const resourceType = getResourceType(mimeType);
-  await cloudinary.uploader.destroy(storedKey, { resource_type: resourceType }).catch(() => {});
+  await cloudinary.uploader.destroy(storedKey, { resource_type: resourceType }).catch((err) => {
+    logger.warn('Failed to destroy Cloudinary object during cleanup', {
+      storedKey,
+      resourceType,
+      errorMessage: err?.message,
+    });
+  });
 }
 
 module.exports = {

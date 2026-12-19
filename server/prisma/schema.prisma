@@ -226,6 +226,7 @@ model Attachment {
   ownerType    String    @map("owner_type") @db.VarChar(60)
   ownerId      String    @map("owner_id") @db.VarChar(80)
   kind         String    @db.VarChar(60)
+  documentType String?   @map("document_type") @db.VarChar(40)
   originalName String    @map("original_name") @db.VarChar(255)
   storedKey    String    @unique @map("stored_key") @db.VarChar(255)
   url          String?   @db.VarChar(500)
@@ -998,6 +999,8 @@ model DomainEvent {
   entityType  String    @map("entity_type") @db.VarChar(60)
   entityId    String    @map("entity_id") @db.VarChar(80)
   payload     Json
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error") @db.Text
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
 
@@ -2276,4 +2279,128 @@ model BankMatchEvent {
   @@index([statementId, createdAt], map: "idx_bank_match_events_stmt")
   @@index([matchId], map: "idx_bank_match_events_match")
   @@map("bank_match_events")
+}
+
+// ==================== M8 PART A: NOTIFICATIONS & APPROVAL REMINDERS ====================
+
+model Notification {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  eventId      String?   @map("event_id") @db.Uuid
+  category     String    @db.VarChar(30)
+  severity     String    @default("INFO") @db.VarChar(20)
+  title        String    @db.VarChar(200)
+  body         String    @db.Text
+  entityType   String?   @map("entity_type") @db.VarChar(60)
+  entityId     String?   @map("entity_id") @db.VarChar(80)
+  entityNumber String?   @map("entity_number") @db.VarChar(80)
+  groupKey     String?   @map("group_key") @db.VarChar(160)
+  count        Int       @default(1)
+  readAt       DateTime? @map("read_at") @db.Timestamptz(6)
+  dismissedAt  DateTime? @map("dismissed_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId, readAt, createdAt], map: "idx_notifications_user_read_created")
+  @@index([userId, groupKey], map: "idx_notifications_user_group")
+  @@index([userId, category, createdAt], map: "idx_notifications_user_cat_created")
+  @@map("notifications")
+}
+
+model NotificationRule {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventType          String   @unique @map("event_type") @db.VarChar(80)
+  enabled            Boolean  @default(true)
+  category           String   @db.VarChar(30)
+  severity           String   @default("INFO") @db.VarChar(20)
+  titleTemplate      String   @map("title_template") @db.VarChar(200)
+  bodyTemplate       String   @map("body_template") @db.Text
+  recipientSpec      Json     @map("recipient_spec")
+  requiredPermission String?  @map("required_permission") @db.VarChar(80)
+  groupWindowMinutes Int?     @map("group_window_minutes")
+  reminderHours      Int?     @map("reminder_hours")
+  version            Int      @default(1)
+  updatedById        String?  @map("updated_by_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("notification_rules")
+}
+
+model NotificationPreference {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  category  String   @db.VarChar(30)
+  inApp     Boolean  @default(true) @map("in_app")
+  email     Boolean  @default(false)
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([userId, category], map: "uq_notification_preferences_user_cat")
+  @@map("notification_preferences")
+}
+
+model ApprovalReminderLog {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId     String   @map("request_id") @db.Uuid
+  levelNo       Int      @map("level_no")
+  kind          String   @db.VarChar(20) // REMINDER | ESCALATED
+  intervalIndex Int      @default(1) @map("interval_index")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([requestId, levelNo, kind, intervalIndex], map: "uq_approval_reminder_log")
+  @@index([requestId], map: "idx_approval_reminder_log_request")
+  @@map("approval_reminder_logs")
+}
+
+// ==================== M8 PART B: REPORT EXPORTS ====================
+
+model ReportExport {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportKey     String    @map("report_key") @db.VarChar(80)
+  format        String    @db.VarChar(16) // xlsx | csv | pdf
+  filters       Json
+  status        String    @default("QUEUED") @db.VarChar(20) // QUEUED | RUNNING | READY | FAILED | EXPIRED
+  rowCount      Int?      @map("row_count")
+  fileKey       String?   @map("file_key") @db.VarChar(255)
+  fileName      String?   @map("file_name") @db.VarChar(255)
+  sizeBytes     Int?      @map("size_bytes")
+  error         String?   @db.Text
+  requestedById String    @map("requested_by_id") @db.Uuid
+  requestedAt   DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(6)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  downloadCount Int       @default(0) @map("download_count")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([requestedById, requestedAt], map: "idx_report_exports_user_req")
+  @@index([status, expiresAt], map: "idx_report_exports_status_exp")
+  @@map("report_exports")
+}
+
+// ==================== MILLING & PRODUCTION BATCHES ====================
+
+model ProductionBatch {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchNumber       String   @unique @map("batch_number") @db.VarChar(40)
+  batchDate         DateTime @map("batch_date") @db.Date
+  warehouseId       String   @map("warehouse_id") @db.Uuid
+  rawProductId      String   @map("raw_product_id") @db.Uuid
+  rawInputKg        Decimal  @map("raw_input_kg") @db.Decimal(14, 3)
+  finishedProductId String   @map("finished_product_id") @db.Uuid
+  finishedOutputKg  Decimal  @map("finished_output_kg") @db.Decimal(14, 3)
+  byProducts        Json     @default("[]") @map("by_products")
+  wastageKg         Decimal  @default(0) @map("wastage_kg") @db.Decimal(14, 3)
+  yieldPercent      Decimal  @default(0) @map("yield_percent") @db.Decimal(6, 2)
+  status            String   @default("COMPLETED") @db.VarChar(20)
+  remarks           String?  @db.VarChar(500)
+  createdById       String?  @map("created_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([batchDate], map: "idx_production_batches_date")
+  @@index([warehouseId], map: "idx_production_batches_warehouse")
+  @@map("production_batches")
 }

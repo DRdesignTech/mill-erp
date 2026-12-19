@@ -10,7 +10,10 @@ import {
   LuRefreshCw,
   LuPaperclip,
   LuUpload,
+  LuDownload,
 } from 'react-icons/lu';
+import { insightService } from '@/services/insightService';
+import { triggerBlobDownload } from '@/services/apiClient';
 import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
 import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
 import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
@@ -445,7 +448,26 @@ export default function PaymentsPage() {
                 <p><strong>Party:</strong> {activeDetail.partyName || activeDetail.party?.name}</p>
                 <p className="text-muted">Allocated: {formatINR(activeDetail.allocatedPaise)} • Unallocated: {formatINR(activeDetail.unallocatedPaise)}</p>
               </div>
-              {canAny(['payments.attachments.upload', 'payments.create']) && (
+              <div className="flex items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon={LuDownload}
+                  onClick={async () => {
+                    try {
+                      const { blob, filename } = await insightService.downloadPaymentPdf(
+                        activeDetail.id,
+                        `${activeDetail.voucherNumber || 'payment'}.pdf`
+                      );
+                      triggerBlobDownload(blob, filename);
+                    } catch (err) {
+                      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to download voucher PDF.' }));
+                    }
+                  }}
+                >
+                  Voucher PDF
+                </Button>
+                {canAny(['payments.attachments.upload', 'payments.create']) && (
                 <>
                   <input
                     ref={fileInputRef}
@@ -466,6 +488,7 @@ export default function PaymentsPage() {
                   </Button>
                 </>
               )}
+              </div>
             </div>
 
             {activeDetail.payeeType === 'VENDOR' && (

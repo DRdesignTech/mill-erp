@@ -38,8 +38,22 @@ const publicShareLimiter = buildLimiter({
   message: 'Too many public invoice requests. Please try again later.',
 });
 
+const refreshLimiter = buildLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: 'Too many session refresh attempts. Please try again later.',
+});
+
+const apiLimiter = buildLimiter({
+  windowMs: 60 * 1000,
+  max: 300,
+  message: 'Too many requests. Please slow down and try again.',
+});
+
 module.exports = {
   loginLimiter,
   passwordResetLimiter,
   publicShareLimiter,
+  refreshLimiter,
+  apiLimiter,
 };

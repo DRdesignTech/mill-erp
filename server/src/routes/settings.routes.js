@@ -53,6 +53,37 @@ const updateSettingsSchema = z.object({
   approval: z
     .object({
       ownerCanOverride: z.boolean().optional(),
+      reminderHours: z.coerce.number().int().min(1).max(720).optional(),
+      escalateHours: z.coerce.number().int().min(1).max(2160).optional(),
+    })
+    .optional(),
+  app: z
+    .object({
+      timezone: z.string().trim().min(2).max(60).optional(),
+    })
+    .optional(),
+  notifications: z
+    .object({
+      retentionDays: z.coerce.number().int().min(7).max(3650).optional(),
+    })
+    .optional(),
+  dashboard: z
+    .object({
+      cacheSeconds: z.coerce.number().int().min(0).max(300).optional(),
+    })
+    .optional(),
+  reports: z
+    .object({
+      maxRangeDays: z.coerce.number().int().min(1).max(3650).optional(),
+      syncExportRows: z.coerce.number().int().min(10).max(10000).optional(),
+      pdfMaxRows: z.coerce.number().int().min(10).max(20000).optional(),
+      exportRetentionHours: z.coerce.number().int().min(1).max(720).optional(),
+      exportsPerHour: z.coerce.number().int().min(1).max(1000).optional(),
+    })
+    .optional(),
+  modules: z
+    .object({
+      production: z.object({ enabled: z.boolean().optional() }).optional(),
     })
     .optional(),
   import: z

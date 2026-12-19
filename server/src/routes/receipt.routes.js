@@ -121,6 +121,7 @@ router.post('/:id/cancel', requirePermission('receipts.cancel'), validate({ para
 router.post('/:id/allocate', requirePermission('receipts.allocate'), validate({ params: idParamSchema, body: allocateBodySchema }), receiptController.allocateReceipt);
 router.post('/:id/deallocate', requirePermission('receipts.allocate'), validate({ params: idParamSchema, body: deallocateBodySchema }), receiptController.deallocateReceipt);
 
+router.get('/:id/pdf', requireAnyPermission(['receipts.view', 'receipts.view.all']), validate({ params: idParamSchema }), receiptController.downloadPdf);
 router.post('/:id/attachments', requireAnyPermission(['receipts.attachments.upload', 'receipts.screenshots', 'receipts.create']), validate({ params: idParamSchema }), upload.single('file'), receiptController.uploadAttachment);
 router.delete('/:id/attachments/:attId', requireAnyPermission(['receipts.attachments.upload', 'receipts.edit', 'receipts.create']), validate({ params: attParamSchema }), receiptController.deleteAttachment);
 router.get('/:id/attachments/:attId/url', requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots']), validate({ params: attParamSchema }), receiptController.getAttachmentUrls);

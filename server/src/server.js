@@ -8,17 +8,40 @@ let server;
 
 async function startServer() {
   try {
+    const startTime = Date.now();
     const db = await testDbConnection();
-    logger.info(`Connected to PostgreSQL database "${db.db_name}"`);
+    const bootMs = Date.now() - startTime;
 
     server = app.listen(env.PORT, () => {
-      logger.info(`Mill ERP API running on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+      const apiUrl = `http://localhost:${env.PORT}/api/v1`;
+      const docsUrl = `http://localhost:${env.PORT}/docs`;
+      const workerMode = env.WORKER_INLINE ? 'inline' : 'external';
+
+      console.log('');
+      console.log('  ╔══════════════════════════════════════════════════╗');
+      console.log('  ║         🌾  MILL ERP API  ·  ONLINE              ║');
+      console.log('  ╚══════════════════════════════════════════════════╝');
+      console.log(`  ➜  API       ${apiUrl}`);
+      console.log(`  ➜  Docs      ${docsUrl}`);
+      console.log(`  ➜  Env       ${env.NODE_ENV}`);
+      console.log(`  ➜  Database  PostgreSQL · ${db.db_name} (${bootMs}ms)`);
+      console.log(`  ➜  Worker    ${workerMode}`);
+      console.log('');
+
+      logger.info('Mill ERP API started', {
+        port: env.PORT,
+        env: env.NODE_ENV,
+        database: db.db_name,
+        workerMode,
+        bootMs,
+      });
+
       if (env.WORKER_INLINE) {
         triggerInlineWorker();
       }
     });
   } catch (err) {
-    logger.error('Failed to start Mill ERP server', { errorMessage: err.message });
+    logger.error('✖ Failed to start Mill ERP server', { errorMessage: err.message });
     await disconnectDb();
     process.exit(1);
   }

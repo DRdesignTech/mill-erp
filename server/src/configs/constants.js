@@ -142,13 +142,19 @@ const PERMISSION_MODULES = [
     key: 'reports',
     permissions: [
       'reports.view', 'reports.purchase', 'reports.sales', 'reports.pickup', 'reports.stock', 'reports.finance', 'reports.export',
+      'reports.purchase.view', 'reports.sales.view', 'reports.vendor_ledger.view', 'reports.customer_ledger.view',
+      'reports.pickup.view', 'reports.transportation.view', 'reports.stock.view', 'reports.production.view',
+      'reports.payment.view', 'reports.receipt.view', 'reports.expense.view', 'reports.outstanding.view',
+      'reports.bank_reconciliation.view', 'reports.profit_and_loss.view',
       'outstanding.view', 'finance.settings.manage',
       'books.view', 'financials.view', 'gst.view',
       'stock.valuation.view', 'stock.valuation.manage',
       'year.close', 'year.reopen',
     ],
   },
-  { key: 'documents', permissions: ['documents.view', 'documents.financial'] },
+  { key: 'documents', permissions: ['documents.view', 'documents.financial', 'documents.summary.view'] },
+  { key: 'notifications', permissions: ['notifications.view', 'notifications.rules.manage'] },
+  { key: 'approvals', permissions: ['approvals.policy.view'] },
 ];
 
 const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((mod) =>
@@ -196,7 +202,12 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'bank.rows.edit', 'bank.rows.ignore', 'bank.voucher.create', 'bank.templates.manage', 'bank.reports.view',
     'books.view', 'financials.view', 'gst.view', 'stock.valuation.view', 'stock.valuation.manage', 'year.close',
     'reports.view', 'reports.purchase', 'reports.sales', 'reports.pickup', 'reports.stock', 'reports.finance', 'reports.export',
+    'reports.purchase.view', 'reports.sales.view', 'reports.vendor_ledger.view', 'reports.customer_ledger.view',
+    'reports.pickup.view', 'reports.transportation.view', 'reports.stock.view',
+    'reports.payment.view', 'reports.receipt.view', 'reports.expense.view', 'reports.outstanding.view',
+    'reports.bank_reconciliation.view', 'reports.profit_and_loss.view',
     'documents.view', 'documents.financial',
+    'notifications.view', 'approvals.policy.view',
   ],
   PM: [
     'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.import', 'vendors.sensitive',
@@ -211,6 +222,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'stock.valuation.view',
     'payments.view', 'payments.create', 'payments.attachments.view', 'payments.attachments.upload', 'outstanding.view',
     'reports.view', 'reports.purchase', 'reports.export', 'documents.view',
+    'reports.purchase.view', 'reports.pickup.view', 'reports.transportation.view', 'reports.stock.view',
+    'reports.vendor_ledger.view', 'reports.outstanding.view',
+    'notifications.view',
   ],
   PE: [
     'vendors.view',
@@ -220,6 +234,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'purchases.return.view', 'purchases.return.create', 'purchases.history.view',
     'pickups.view', 'pickups.create', 'pickups.edit', 'pickups.update', 'pickups.history.view',
     'reports.view', 'reports.pickup', 'documents.view',
+    'reports.purchase.view', 'reports.pickup.view',
+    'notifications.view',
   ],
   SM: [
     'purchases.view', 'purchases.view.all', 'purchases.return.view',
@@ -231,6 +247,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'production.view', 'production.edit',
     'sales.view', 'sales.invoice.view', 'sales.invoice.view.all',
     'reports.view', 'reports.stock', 'documents.view',
+    'reports.pickup.view', 'reports.transportation.view', 'reports.stock.view', 'reports.export',
+    'notifications.view',
   ],
   SE: [
     'customers.view', 'customers.create', 'customers.edit', 'customers.import',
@@ -238,12 +256,14 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.submit', 'sales.invoice.share',
     'sales.return.create', 'sales.return.view',
     'receipts.view', 'outstanding.view', 'reports.view', 'reports.sales', 'documents.view',
+    'reports.sales.view', 'reports.outstanding.view', 'reports.stock.view', 'reports.export',
+    'notifications.view',
   ],
 };
 
 const DEFAULT_NUMBER_SERIES_CODES = [
   'JRN', 'PUR', 'PRT', 'IMP', 'INV', 'RCT', 'PAY', 'EXP', 'PKP',
-  'DSP', 'TRF', 'ADJ', 'OPS', 'CRN', 'DBN', 'SRT', 'BST',
+  'DSP', 'TRF', 'ADJ', 'OPS', 'CRN', 'DBN', 'SRT', 'BST', 'MBT',
   'JV', 'CV', 'CN', 'DN',
 ];
 
@@ -307,6 +327,29 @@ const DEFAULT_SETTINGS = {
   },
   approval: {
     ownerCanOverride: true,
+    reminderHours: 24,
+    escalateHours: 72,
+  },
+  app: {
+    timezone: 'Asia/Kolkata',
+  },
+  notifications: {
+    retentionDays: 180,
+  },
+  dashboard: {
+    cacheSeconds: 30,
+  },
+  reports: {
+    maxRangeDays: 800,
+    syncExportRows: 2000,
+    pdfMaxRows: 5000,
+    exportRetentionHours: 24,
+    exportsPerHour: 10,
+  },
+  modules: {
+    production: {
+      enabled: true,
+    },
   },
   import: {
     maxFileMb: 20,
@@ -388,6 +431,32 @@ const PURCHASE_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 
 
 const PURCHASE_RETURN_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'];
 
+const DOCUMENT_TYPES = [
+  'VENDOR_BILL',
+  'EXCEL_SHEET',
+  'PAYMENT_SCREENSHOT',
+  'RECEIPT_VOUCHER',
+  'PAYMENT_VOUCHER',
+  'SALES_INVOICE',
+  'WEIGHBRIDGE_SLIP',
+  'TRANSPORT_DOCUMENT',
+  'BANK_STATEMENT',
+  'OTHER',
+];
+
+const ALLOWED_DOCUMENT_TYPES_BY_OWNER = {
+  PURCHASE: ['VENDOR_BILL', 'WEIGHBRIDGE_SLIP', 'TRANSPORT_DOCUMENT', 'OTHER'],
+  PURCHASE_RETURN: ['VENDOR_BILL', 'TRANSPORT_DOCUMENT', 'OTHER'],
+  PICKUP: ['WEIGHBRIDGE_SLIP', 'TRANSPORT_DOCUMENT', 'OTHER'],
+  SALES_INVOICE: ['SALES_INVOICE', 'TRANSPORT_DOCUMENT', 'OTHER'],
+  RECEIPT: ['PAYMENT_SCREENSHOT', 'RECEIPT_VOUCHER', 'OTHER'],
+  PAYMENT: ['PAYMENT_SCREENSHOT', 'PAYMENT_VOUCHER', 'OTHER'],
+  EXPENSE: ['VENDOR_BILL', 'PAYMENT_SCREENSHOT', 'OTHER'],
+  STOCK_DOCUMENT: ['WEIGHBRIDGE_SLIP', 'TRANSPORT_DOCUMENT', 'OTHER'],
+  PURCHASE_IMPORT: ['EXCEL_SHEET', 'OTHER'],
+  BANK_STATEMENT: ['BANK_STATEMENT', 'OTHER'],
+};
+
 module.exports = {
   SYSTEM_ROLES,
   PERMISSION_MODULES,
@@ -402,4 +471,6 @@ module.exports = {
   PURCHASE_CHARGE_TYPES,
   PURCHASE_STATUSES,
   PURCHASE_RETURN_STATUSES,
+  DOCUMENT_TYPES,
+  ALLOWED_DOCUMENT_TYPES_BY_OWNER,
 };

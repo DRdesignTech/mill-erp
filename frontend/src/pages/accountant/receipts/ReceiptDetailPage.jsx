@@ -11,7 +11,10 @@ import {
   LuUpload,
   LuLink,
   LuUnlink,
+  LuDownload,
 } from 'react-icons/lu';
+import { insightService } from '@/services/insightService';
+import { triggerBlobDownload } from '@/services/apiClient';
 import { customersSelectors } from '@/store/slices/mastersSlice';
 import {
   fetchReceiptByIdThunk,
@@ -173,6 +176,24 @@ export default function ReceiptDetailPage() {
                   Reconcile in Bank
                 </Button>
               )}
+              <Button
+                variant="outline"
+                size="sm"
+                icon={LuDownload}
+                onClick={async () => {
+                  try {
+                    const { blob, filename } = await insightService.downloadReceiptPdf(
+                      receipt.id,
+                      `${receipt.receiptNumber || 'receipt'}.pdf`
+                    );
+                    triggerBlobDownload(blob, filename);
+                  } catch (err) {
+                    dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to download voucher PDF.' }));
+                  }
+                }}
+              >
+                Voucher PDF
+              </Button>
               {canCancel && (
                 <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>
                   Cancel

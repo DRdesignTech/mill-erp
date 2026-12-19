@@ -107,6 +107,14 @@ async function me(req, res) {
   return sendSuccess(res, data);
 }
 
+async function updateMe(req, res) {
+  const data = await authService.updateMe(req.user.id, req.body, {
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, data);
+}
+
 module.exports = {
   login,
   refresh,
@@ -116,4 +124,5 @@ module.exports = {
   resetPassword,
   changePassword,
   me,
+  updateMe,
 };

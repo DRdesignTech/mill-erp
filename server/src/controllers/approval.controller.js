@@ -1,5 +1,6 @@
 const approvalService = require('../services/approvals/approvalService');
 const approvalPolicyService = require('../services/approvals/approvalPolicyService');
+const approvalInsightService = require('../services/approvals/approvalInsightService');
 const { sendSuccess, sendCreated } = require('../utils/responses');
 
 async function getInbox(req, res) {
@@ -62,10 +63,22 @@ async function deactivatePolicy(req, res) {
   return sendSuccess(res, deactivated);
 }
 
+async function getOverview(_req, res) {
+  const data = await approvalInsightService.getOverview();
+  return sendSuccess(res, data);
+}
+
+async function getPendingSummary(req, res) {
+  const data = await approvalInsightService.getPendingSummary(req.user);
+  return sendSuccess(res, data);
+}
+
 module.exports = {
   getInbox,
   getInboxCount,
   getHistory,
+  getOverview,
+  getPendingSummary,
   listPolicies,
   createPolicy,
   updatePolicy,

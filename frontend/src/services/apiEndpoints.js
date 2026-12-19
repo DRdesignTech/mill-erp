@@ -59,6 +59,8 @@ export const API_ENDPOINTS = {
     INBOX_COUNT: '/approvals/inbox/count',
     HISTORY: '/approvals/history',
     POLICIES: '/approvals/policies',
+    OVERVIEW: '/approvals/overview',
+    PENDING_SUMMARY: '/approvals/pending-summary',
   },
   VENDORS_HISTORY: (id) => `/vendors/${id}/purchase-history`,
   PRODUCTS_HISTORY: (id) => `/products/${id}/purchase-history`,
@@ -166,5 +168,31 @@ export const API_ENDPOINTS = {
     RECONCILIATION_AGING_CHECK: '/bank/reconciliation/aging-check',
     TEMPLATES: '/bank/templates',
     PARTY_ALIASES: '/bank/party-aliases',
+  },
+  // M8: Insight (Notifications, Document Centre, Dashboard, Unified Reports & Exports)
+  NOTIFICATIONS: {
+    ROOT: '/notifications',
+    COUNT: '/notifications/count',
+    READ_ALL: '/notifications/read-all',
+    PREFERENCES: '/notifications/preferences',
+    RULES: '/notifications/rules',
+  },
+  DOCUMENTS: {
+    ROOT: '/documents',
+    SUMMARY: '/documents/summary',
+    BY_ENTITY: (type, id) => `/documents/by-entity/${type}/${id}`,
+    BY_VENDOR: (id) => `/vendors/${id}/documents`,
+    BY_CUSTOMER: (id) => `/customers/${id}/documents`,
+  },
+  DASHBOARD: {
+    ROOT: '/dashboard',
+    ANALYTICS: '/dashboard/analytics',
+    WIDGET: (key) => `/dashboard/widgets/${key}`,
+  },
+  PRODUCTION: {
+    BATCHES: '/production/batches',
+  },
+  REPORT_EXPORTS: {
+    ROOT: '/report-exports',
   },
 };

@@ -7,6 +7,7 @@ const { parsePagination } = require('../utils/pagination');
 const { generateUserCode } = require('../utils/userCode');
 const { BCRYPT_ROUNDS, assertPasswordPolicy, toPublicUser } = require('./auth.service');
 const { logActivity } = require('./activity.service');
+const { invalidateUserAuthCache } = require('../middlewares/authenticate');
 
 const OWNER_CODES = new Set(['OW', 'OWNER']);
 
@@ -233,6 +234,7 @@ async function updateUser(id, data, { actorUserId, ip = null, requestId = null }
     return user;
   });
 
+  invalidateUserAuthCache(updated.id);
   return serializeUserRow(updated);
 }
 
@@ -281,6 +283,7 @@ async function setUserActive(id, isActive, { actorUserId, ip = null, requestId =
     return user;
   });
 
+  invalidateUserAuthCache(updated.id);
   return serializeUserRow(updated);
 }
 
@@ -330,6 +333,7 @@ async function adminResetUserPassword(id, suppliedPassword, { actorUserId, ip = 
     return user;
   });
 
+  invalidateUserAuthCache(updated.id);
   const result = { user: serializeUserRow(updated) };
   if (wasGenerated) {
     result.generatedPassword = plainPassword;

@@ -17,6 +17,14 @@ const listQuerySchema = z.object({
   isActive: z.enum(['true', 'false']).optional(),
 });
 
+const normalizeOpeningDate = (v) => {
+  if (v === '' || v === null || v === undefined) return v === '' ? null : v;
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+    return `${v.trim()}T00:00:00.000Z`;
+  }
+  return v;
+};
+
 const createSchema = z.object({
   label: z.string().trim().min(2).max(120),
   bankName: z.string().trim().min(2).max(120),
@@ -31,7 +39,7 @@ const createSchema = z.object({
   accountType: z.enum(['CURRENT', 'SAVINGS', 'CASH_CREDIT']),
   openingBalance: z.coerce.number().min(0).default(0),
   openingBalanceSide: z.enum(['DR', 'CR']).nullable().optional(),
-  openingBalanceDate: z.string().datetime({ offset: true }).nullable().optional(),
+  openingBalanceDate: z.preprocess(normalizeOpeningDate, z.string().datetime({ offset: true }).nullable().optional()),
   isDefault: z.boolean().optional(),
 }).superRefine((data, ctx) => {
   if (Number(data.openingBalance) > 0 && !data.openingBalanceSide) {
@@ -58,7 +66,7 @@ const updateSchema = z.object({
   accountType: z.enum(['CURRENT', 'SAVINGS', 'CASH_CREDIT']).optional(),
   openingBalance: z.coerce.number().min(0).optional(),
   openingBalanceSide: z.enum(['DR', 'CR']).nullable().optional(),
-  openingBalanceDate: z.string().datetime({ offset: true }).nullable().optional(),
+  openingBalanceDate: z.preprocess(normalizeOpeningDate, z.string().datetime({ offset: true }).nullable().optional()),
   version: z.coerce.number().int().positive().optional(),
 });
 

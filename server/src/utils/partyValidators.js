@@ -51,7 +51,16 @@ const partyBaseBodySchema = z.object({
   paymentTermsNote: optionalTrimmed(200),
   openingBalance: z.coerce.number().min(0, 'Opening balance cannot be negative').default(0),
   openingBalanceSide: z.enum(['DR', 'CR']).nullable().optional(),
-  openingBalanceDate: z.string().datetime({ offset: true }).nullable().optional(),
+  openingBalanceDate: z.preprocess(
+    (v) => {
+      if (v === '' || v === null || v === undefined) return v === '' ? null : v;
+      if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+        return `${v.trim()}T00:00:00.000Z`;
+      }
+      return v;
+    },
+    z.string().datetime({ offset: true }).nullable().optional()
+  ),
   notes: optionalTrimmed(2000),
   allowDuplicate: z.boolean().optional(),
 });

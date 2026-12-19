@@ -3,7 +3,7 @@ const { z } = require('zod');
 const authController = require('../controllers/auth.controller');
 const validate = require('../middlewares/validate');
 const authenticate = require('../middlewares/authenticate');
-const { loginLimiter, passwordResetLimiter } = require('../middlewares/rateLimit');
+const { loginLimiter, passwordResetLimiter, refreshLimiter } = require('../middlewares/rateLimit');
 
 const router = express.Router();
 
@@ -39,7 +39,7 @@ const changePasswordSchema = z.object({
 });
 
 router.post('/login', loginLimiter, validate({ body: loginSchema }), authController.login);
-router.post('/refresh', authController.refresh);
+router.post('/refresh', refreshLimiter, authController.refresh);
 router.post('/logout', authController.logout);
 router.post('/forgot-password', passwordResetLimiter, validate({ body: forgotSchema }), authController.forgotPassword);
 router.post('/verify-reset-otp', passwordResetLimiter, validate({ body: verifyOtpSchema }), authController.verifyResetOtp);

@@ -1,5 +1,4 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { SEED_PRODUCTION_BATCHES } from '@/dummyData/inventoryOps';
 import { inventoryService } from '@/services/inventoryService';
 import { resetDemoAction } from '@/store/actions';
 import {
@@ -30,11 +29,11 @@ import {
 } from '@/store/thunks/inventoryThunks';
 
 const getInitialState = () => ({
-  // Legacy fields retained as safe defaults for erpSelectors & ProductionBatchesPage
+  // Live Production Batches (Milling Module)
   openingStock: [],
   stockMovements: [],
-  productionBatches: SEED_PRODUCTION_BATCHES,
-  nextBatchSeq: 17,
+  productionBatches: [],
+  productionBatchesMeta: { page: 1, pageSize: 25, total: 0 },
 
   // M5 Real API State
   stockOverview: [],
@@ -60,13 +59,27 @@ const getInitialState = () => ({
   error: null,
 });
 
-export const saveProductionBatchThunk = createAsyncThunk('inventory/saveProductionBatch', async (batch, { getState }) => {
-  const seq = getState().inventory.nextBatchSeq;
-  return inventoryService.saveProductionBatch({
-    ...batch,
-    batchNumber: batch.batchNumber || `MILL/26-27/${String(seq).padStart(4, '0')}`,
-  });
-});
+export const fetchProductionBatchesThunk = createAsyncThunk(
+  'inventory/fetchProductionBatches',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      return await inventoryService.listProductionBatches(params);
+    } catch (err) {
+      return rejectWithValue({ message: err?.message || 'Failed to load production batches' });
+    }
+  }
+);
+
+export const saveProductionBatchThunk = createAsyncThunk(
+  'inventory/saveProductionBatch',
+  async (batch, { rejectWithValue }) => {
+    try {
+      return await inventoryService.createProductionBatch(batch);
+    } catch (err) {
+      return rejectWithValue({ message: err?.message || 'Failed to record production batch' });
+    }
+  }
+);
 
 function upsertDocument(state, doc) {
   if (!doc) return;
@@ -98,13 +111,26 @@ const inventorySlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(resetDemoAction, () => getInitialState())
+      .addCase(fetchProductionBatchesThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchProductionBatchesThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.productionBatches = action.payload.items || [];
+        state.productionBatchesMeta = action.payload.meta || state.productionBatchesMeta;
+      })
+      .addCase(fetchProductionBatchesThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
       .addCase(saveProductionBatchThunk.fulfilled, (state, action) => {
+        state.saving = false;
         const idx = state.productionBatches.findIndex((b) => b.id === action.payload.id);
         if (idx >= 0) {
           state.productionBatches[idx] = action.payload;
         } else {
           state.productionBatches.unshift(action.payload);
-          state.nextBatchSeq += 1;
         }
       })
       .addCase(fetchStockOverviewThunk.pending, (state) => {
