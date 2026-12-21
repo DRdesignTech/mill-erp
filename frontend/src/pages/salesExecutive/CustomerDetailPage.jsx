@@ -27,7 +27,7 @@ export default function CustomerDetailPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
   const [deactivateModalOpen, setDeactivateModalOpen] = useState(false);
   const [deactivateReason, setDeactivateReason] = useState('');
   const [savedDeactivateReason, setSavedDeactivateReason] = useState(() => {
@@ -50,8 +50,12 @@ export default function CustomerDetailPage() {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
     salesFinanceService.fetchCustomerOutstanding(id).then(setLiveOutstanding).catch(() => {});
-    salesFinanceService.fetchCustomerPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
-    accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
+    if (canAny(['receipts.view', 'payments.view', 'reports.finance', 'reports.view'])) {
+      salesFinanceService.fetchCustomerPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    }
+    if (canAny(['accounting.reports.view', 'reports.finance', 'reports.view'])) {
+      accountingService.getPartyStatementReport({ partyId: id }).then(setLiveStatement).catch(() => {});
+    }
     insightService.getCustomerDocuments(id).then((items) => setLiveDocs(Array.isArray(items) ? items : [])).catch(() => {});
     dispatch(fetchSalesInvoicesThunk({ customerId: id, pageSize: 50 }));
     dispatch(fetchReceiptsThunk({ customerId: id, pageSize: 50 }));

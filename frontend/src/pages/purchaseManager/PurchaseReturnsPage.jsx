@@ -43,6 +43,7 @@ import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import ApprovalTimeline from '@/components/shared/ApprovalTimeline';
+import ModalLoader from '@/components/ui/ModalLoader';
 
 export default function PurchaseReturnsPage() {
   const dispatch = useDispatch();
@@ -60,6 +61,7 @@ export default function PurchaseReturnsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editReturn, setEditReturn] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [modalLoading, setModalLoading] = useState(false);
   const [purchaseId, setPurchaseId] = useState('');
   const [returnDate, setReturnDate] = useState(TODAY_ISO);
   const [lineQtyMap, setLineQtyMap] = useState({});
@@ -104,25 +106,42 @@ export default function PurchaseReturnsPage() {
   };
 
   const openEditModal = async (ret) => {
-    const full = await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
-    setEditReturn(full);
-    setPurchaseId(full.purchaseId);
-    setReturnDate(full.returnDate || TODAY_ISO);
-    setReason(full.reason || '');
-    const map = {};
-    const whMap = {};
-    (full.lines || []).forEach((l) => {
-      map[l.purchaseLineId] = String(l.quantity);
-      if (l.warehouseId) whMap[l.purchaseLineId] = l.warehouseId;
-    });
-    setLineQtyMap(map);
-    setLineWhMap(whMap);
+    setEditReturn(ret);
     setFormOpen(true);
+    setModalLoading(true);
+    try {
+      const full = await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
+      setEditReturn(full);
+      setPurchaseId(full.purchaseId);
+      setReturnDate(full.returnDate || TODAY_ISO);
+      setReason(full.reason || '');
+      const map = {};
+      const whMap = {};
+      (full.lines || []).forEach((l) => {
+        map[l.purchaseLineId] = String(l.quantity);
+        if (l.warehouseId) whMap[l.purchaseLineId] = l.warehouseId;
+      });
+      setLineQtyMap(map);
+      setLineWhMap(whMap);
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to load purchase return.' }));
+      setFormOpen(false);
+    } finally {
+      setModalLoading(false);
+    }
   };
 
   const openDetail = async (ret) => {
-    await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
     setDetailOpen(true);
+    setModalLoading(true);
+    try {
+      await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to load purchase return details.' }));
+      setDetailOpen(false);
+    } finally {
+      setModalLoading(false);
+    }
   };
 
   const handlePurchaseSelect = (nextPurchaseId) => {
@@ -288,7 +307,10 @@ export default function PurchaseReturnsPage() {
         exportFileName="mill-erp-purchase-returns"
       />
 
-      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editReturn ? `Edit ${editReturn.returnNumber}` : 'Create Purchase Return'} size="lg">
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editReturn ? `Edit ${editReturn.returnNumber || '(Draft)'}` : 'Create Purchase Return'} size="lg">
+        {modalLoading ? (
+          <ModalLoader title="Fetching purchase return..." subtitle="Loading return items and godown details" />
+        ) : (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
@@ -369,10 +391,13 @@ export default function PurchaseReturnsPage() {
             <Button loading={saving} icon={LuSend} onClick={() => handleSave(true)}>Save &amp; Submit</Button>
           </div>
         </div>
+        )}
       </Modal>
 
-      <Modal open={detailOpen} onClose={() => setDetailOpen(false)} title={selectedReturn?.returnNumber || 'Purchase Return'} size="lg">
-        {selectedReturn && (
+      <Modal open={detailOpen} onClose={() => setDetailOpen(false)} title={modalLoading ? 'Loading...' : (selectedReturn?.returnNumber || 'Purchase Return')} size="lg">
+        {modalLoading ? (
+          <ModalLoader title="Fetching purchase return..." subtitle="Loading return items and approval timeline" />
+        ) : selectedReturn && (
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

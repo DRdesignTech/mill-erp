@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuFactory } from 'react-icons/lu';
+import { LuPlus, LuFactory, LuRefreshCw } from 'react-icons/lu';
 import { productsSelectors, warehousesSelectors } from '@/store/slices/mastersSlice';
 import { fetchProductsThunk, fetchWarehousesThunk } from '@/store/thunks/masterThunks';
 import { fetchProductionBatchesThunk, saveProductionBatchThunk } from '@/store/slices/inventorySlice';
@@ -213,7 +213,20 @@ export default function ProductionBatchesPage() {
         title="Milling & Production Batches"
         subtitle="Track raw paddy/pulses issued for milling, finished goods yield, by-products (bran, husk, broken rice), and processing loss"
         badge={<Badge variant="info" icon={LuFactory}>Live Stock Ledger</Badge>}
-        actions={<Button size="sm" icon={LuPlus} onClick={handleOpen}>New Milling Batch</Button>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              icon={LuRefreshCw}
+              loading={loading}
+              onClick={() => dispatch(fetchProductionBatchesThunk({ pageSize: 100 }))}
+            >
+              Refresh
+            </Button>
+            <Button size="sm" icon={LuPlus} onClick={handleOpen}>New Milling Batch</Button>
+          </div>
+        }
       />
 
       <DataTable

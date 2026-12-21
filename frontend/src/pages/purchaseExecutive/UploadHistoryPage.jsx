@@ -69,7 +69,7 @@ export default function UploadHistoryPage() {
   }, [batches, filters]);
 
   const handleDownloadOriginal = async (file) => {
-    setBusyId(file.id);
+    setBusyId(`orig:${file.id}`);
     try {
       const res = await dispatch(downloadImportFileOriginalThunk(file.id)).unwrap();
       if (res?.url) window.open(res.url, '_blank', 'noopener,noreferrer');
@@ -81,7 +81,7 @@ export default function UploadHistoryPage() {
   };
 
   const handleErrorReport = async (file) => {
-    setBusyId(file.id);
+    setBusyId(`err:${file.id}`);
     try {
       await dispatch(
         downloadImportFileErrorReportThunk({
@@ -205,7 +205,7 @@ export default function UploadHistoryPage() {
                 variant="ghost"
                 className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
                 icon={LuDownload}
-                loading={busyId === r.id}
+                loading={busyId === `orig:${r.id}`}
                 title="Download Original File"
                 onClick={() => handleDownloadOriginal(r)}
               />
@@ -215,7 +215,7 @@ export default function UploadHistoryPage() {
                   variant="ghost"
                   className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5 text-warning"
                   icon={LuFileSpreadsheet}
-                  loading={busyId === r.id}
+                  loading={busyId === `err:${r.id}`}
                   title="Download Error Report Excel"
                   onClick={() => handleErrorReport(r)}
                 />

@@ -26,7 +26,7 @@ export default function VendorDetailPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
   const [deactivateModalOpen, setDeactivateModalOpen] = useState(false);
   const [deactivateReason, setDeactivateReason] = useState('');
   const [savedDeactivateReason, setSavedDeactivateReason] = useState(() => {
@@ -55,9 +55,13 @@ export default function VendorDetailPage() {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
     masterService.getPartySummary(id).then(setSummary).catch(() => {});
     salesFinanceService.fetchVendorOutstanding(id).then(setLiveOutstanding).catch(() => {});
-    salesFinanceService.fetchVendorPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    if (canAny(['payments.view', 'reports.finance', 'reports.view'])) {
+      salesFinanceService.fetchVendorPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+    }
     insightService.getVendorDocuments(id).then((items) => setLiveDocs(Array.isArray(items) ? items : [])).catch(() => {});
-    accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
+    if (canAny(['accounting.reports.view', 'reports.finance', 'reports.view'])) {
+      accountingService.getPartyStatementReport({ partyId: id }).then(setLiveStatement).catch(() => {});
+    }
     dispatch(fetchVendorPurchaseHistoryThunk({ vendorId: id, params: { pageSize: 50 } }));
   }, [dispatch, id]);
   const balances = useSelector(selectVendorBalances);

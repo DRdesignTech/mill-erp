@@ -32,6 +32,7 @@ import Input from '@/components/ui/Input';
 import WeightInput from '@/components/shared/WeightInput';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+import ModalLoader from '@/components/ui/ModalLoader';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 const MOVEMENT_TYPES = [
@@ -75,6 +76,7 @@ export default function StockMovementsPage() {
   const [tab, setTab] = useState('ledger'); // 'ledger' | 'documents'
   const [dispatchModal, setDispatchModal] = useState(false);
   const [docDetailModal, setDocDetailModal] = useState(false);
+  const [docLoading, setDocLoading] = useState(false);
   const [reverseDoc, setReverseDoc] = useState(null);
   const [form, setForm] = useState({
     documentDate: TODAY_ISO,
@@ -279,8 +281,9 @@ export default function StockMovementsPage() {
           itemLabel="documents"
           scrollClassName="overflow-x-auto"
           onRowClick={(r) => {
-            dispatch(fetchStockDocumentByIdThunk(r.id));
             setDocDetailModal(true);
+            setDocLoading(true);
+            dispatch(fetchStockDocumentByIdThunk(r.id)).finally(() => setDocLoading(false));
           }}
           columns={[
             alignCol({ key: 'documentNumber', label: 'Document #', render: (r) => <span className="font-bold">{r.documentNumber || 'Draft'}</span> }),
@@ -306,8 +309,10 @@ export default function StockMovementsPage() {
         />
       )}
 
-      <Modal open={docDetailModal} onClose={() => setDocDetailModal(false)} title={`Stock Document — ${selectedDocument?.documentNumber || ''}`} size="lg">
-        {selectedDocument ? (
+      <Modal open={docDetailModal} onClose={() => setDocDetailModal(false)} title={`Stock Document — ${docLoading ? 'Loading...' : (selectedDocument?.documentNumber || '')}`} size="lg">
+        {docLoading ? (
+          <ModalLoader title="Fetching stock document..." subtitle="Loading movement lines and document summary" />
+        ) : selectedDocument ? (
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded border border-border p-3 bg-surface-alt/40">
               <p><strong>Type:</strong> {selectedDocument.type}</p>
