@@ -1,8 +1,9 @@
-import { forwardRef, useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
+import { forwardRef, useState, useRef, useEffect, useCallback, useMemo, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LuChevronDown, LuCheck } from 'react-icons/lu';
 import { EASE_OUT } from '@/utils/motionConfig';
+import { getFieldIcon, ModalFormContext } from './modalFieldPresentation';
 
 const Select = forwardRef(function Select(
   {
@@ -27,6 +28,11 @@ const Select = forwardRef(function Select(
 ) {
   const autoId = useId();
   const selectId = id || name || autoId;
+  const inModalForm = useContext(ModalFormContext);
+  const FieldIcon = inModalForm ? getFieldIcon(label) : null;
+  const resolvedPlaceholder = placeholder ?? (
+    inModalForm && typeof label === 'string' ? `Select ${label.toLowerCase()}` : undefined
+  );
   const isControlled = value !== undefined;
   const [internalVal, setInternalVal] = useState(defaultValue);
   const currentValue = isControlled ? value : internalVal;
@@ -49,8 +55,8 @@ const Select = forwardRef(function Select(
 
   const normalizedOptions = useMemo(() => {
     const list = [];
-    if (placeholder !== undefined && placeholder !== null && placeholder !== '') {
-      list.push({ value: '', label: placeholder, isPlaceholder: true });
+    if (resolvedPlaceholder !== undefined && resolvedPlaceholder !== null && resolvedPlaceholder !== '') {
+      list.push({ value: '', label: resolvedPlaceholder, isPlaceholder: true });
     }
     options.forEach((opt) => {
       if (opt !== null && typeof opt === 'object') {
@@ -60,7 +66,7 @@ const Select = forwardRef(function Select(
       }
     });
     return list;
-  }, [options, placeholder]);
+  }, [options, resolvedPlaceholder]);
 
   const selectedIdx = useMemo(
     () => normalizedOptions.findIndex((o) => String(o.value ?? '') === String(currentValue ?? '')),
@@ -68,7 +74,7 @@ const Select = forwardRef(function Select(
   );
 
   const selectedOption = selectedIdx >= 0 ? normalizedOptions[selectedIdx] : null;
-  const displayLabel = selectedOption ? selectedOption.label : placeholder || 'Select...';
+  const displayLabel = selectedOption ? selectedOption.label : resolvedPlaceholder || 'Select...';
   const isPlaceholderShown = !selectedOption || selectedOption.isPlaceholder;
 
   const updatePosition = useCallback(() => {
@@ -181,7 +187,12 @@ const Select = forwardRef(function Select(
     <div className={`flex flex-col gap-1 ${containerClassName}`}>
       {label && (
         <label htmlFor={selectId} className="text-xs font-medium text-main flex items-center gap-1">
-          <span>{label}</span>
+          {FieldIcon ? (
+            <>
+              <FieldIcon className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
+              <span>{label}</span>
+            </>
+          ) : label}
           {required && <span className="text-danger" aria-hidden="true">*</span>}
         </label>
       )}

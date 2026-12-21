@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPencil, LuArrowLeft, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPencil, LuArrowLeft, LuPower, LuPowerOff, LuClipboardList } from 'react-icons/lu';
 import { customersSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
 import { selectCustomerBalances, selectInvoiceBalances, selectLedgerPostings } from '@/store/selectors/erpSelectors';
@@ -287,7 +287,8 @@ export default function CustomerDetailPage() {
             Deactivating <strong>{customer.name}</strong> ({customer.code}) will prevent new sales invoices, dispatches, and receipts with this customer.
           </p>
           <div>
-            <label className="block font-medium text-main mb-1">
+            <label className="mb-1 flex items-center gap-1.5 font-medium text-main">
+              <LuClipboardList className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
               Reason for deactivation <span className="text-red-600">*</span>
             </label>
             <textarea

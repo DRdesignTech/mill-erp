@@ -135,8 +135,8 @@ const inventorySlice = createSlice({
       })
       .addCase(fetchStockLedgerThunk.fulfilled, (state, action) => {
         state.loading = false;
-        state.ledger = action.payload.items || [];
-        state.ledgerMeta = action.payload.meta || state.ledgerMeta;
+        state.ledger = action.payload?.items || action.payload?.data || (Array.isArray(action.payload) ? action.payload : []);
+        state.ledgerMeta = action.payload?.meta || state.ledgerMeta;
       })
       .addCase(fetchStockLedgerThunk.rejected, (state, action) => {
         state.loading = false;
@@ -241,6 +241,15 @@ const inventorySlice = createSlice({
         (state, action) => {
           state.saving = false;
           state.error = action.payload?.message || action.error?.message;
+        }
+      )
+      .addMatcher(
+        (action) =>
+          action.type.startsWith('inventory/') &&
+          !action.type.startsWith('inventory/fetch') &&
+          action.type.endsWith('/fulfilled'),
+        (state) => {
+          state.saving = false;
         }
       );
   },

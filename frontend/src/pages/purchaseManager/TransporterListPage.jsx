@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff, LuLoader, LuRefreshCw } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff, LuLoader, LuRefreshCw, LuClipboardList } from 'react-icons/lu';
 import {
   transportersSelectors,
   fetchPartiesThunk,
@@ -505,7 +505,8 @@ export default function TransporterListPage() {
               Deactivating <strong>{deactivateTarget.name}</strong> will prevent assigning this transporter or its vehicles to new pickups and dispatches.
             </p>
             <div>
-              <label className="block font-medium text-main mb-1">
+              <label className="mb-1 flex items-center gap-1.5 font-medium text-main">
+                <LuClipboardList className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
                 Reason for deactivation <span className="text-red-600">*</span>
               </label>
               <textarea

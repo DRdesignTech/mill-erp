@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LuX } from 'react-icons/lu';
 import { EASE_OUT } from '@/utils/motionConfig';
+import { getTitleIcon, ModalFormContext } from './modalFieldPresentation';
 
 const SIZES = {
   sm: 'max-w-md',
@@ -12,6 +13,7 @@ const SIZES = {
 };
 
 export default function Modal({ open, onClose, title, subtitle, children, footer, size = 'md' }) {
+  const TitleIcon = getTitleIcon(title);
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {
@@ -45,7 +47,14 @@ export default function Modal({ open, onClose, title, subtitle, children, footer
           >
             <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
               <div>
-                <h2 className="text-base font-bold text-main">{title}</h2>
+                <h2 className={`text-base font-bold text-main ${TitleIcon ? 'flex items-center gap-2.5' : ''}`}>
+                  {TitleIcon && (
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-truffle/10 text-truffle">
+                      <TitleIcon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                  )}
+                  <span>{title}</span>
+                </h2>
                 {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
               </div>
               <button
@@ -57,7 +66,9 @@ export default function Modal({ open, onClose, title, subtitle, children, footer
                 <LuX className="h-4 w-4" />
               </button>
             </div>
-            <div className="overflow-y-auto px-5 py-4 flex-1">{children}</div>
+            <ModalFormContext.Provider value>
+              <div className="overflow-y-auto px-5 py-4 flex-1">{children}</div>
+            </ModalFormContext.Provider>
             {footer && (
               <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 bg-surface-alt/50 rounded-b-lg">
                 {footer}

@@ -37,6 +37,7 @@ import DataTable from '@/components/shared/DataTable';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import Modal from '@/components/ui/Modal';
 
 const COL_OPTS = {
   cellClass: '!px-2 py-2.5 text-[13px] whitespace-nowrap align-middle',
@@ -67,6 +68,7 @@ export default function ApprovalsInboxPage() {
 
   const [tab, setTab] = useState(can('purchases.approve') ? 'purchases' : 'returns');
   const [commentDialog, setCommentDialog] = useState(null); // { mode: 'reject'|'return', item }
+  const [approveDialog, setApproveDialog] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const refreshInbox = () => {
@@ -136,13 +138,15 @@ export default function ApprovalsInboxPage() {
   const handleApproveItem = async (item) => {
     setBusy(true);
     try {
+      const levelNo = item.levelNo ?? item.currentLevelNo;
       if (item.entityType === 'PURCHASE') {
-        await dispatch(approvePurchaseThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+        await dispatch(approvePurchaseThunk({ id: item.entityId, expectedLevelNo: levelNo })).unwrap();
       } else if (item.entityType === 'PURCHASE_RETURN') {
-        await dispatch(approvePurchaseReturnThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+        await dispatch(approvePurchaseReturnThunk({ id: item.entityId, expectedLevelNo: levelNo })).unwrap();
       } else if (item.entityType === 'STOCK_ADJUSTMENT') {
-        await dispatch(approveAdjustmentThunk({ id: item.entityId, expectedLevelNo: item.currentLevelNo })).unwrap();
+        await dispatch(approveAdjustmentThunk({ id: item.entityId, expectedLevelNo: levelNo })).unwrap();
       }
+      setApproveDialog(null);
       refreshInbox();
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Approval failed.' }));
@@ -156,26 +160,28 @@ export default function ApprovalsInboxPage() {
     const { mode, item } = commentDialog;
     setBusy(true);
     try {
+      const levelNo = item.levelNo ?? item.currentLevelNo;
       if (item.entityType === 'PURCHASE') {
         if (mode === 'reject') {
-          await dispatch(rejectPurchaseThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(rejectPurchaseThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         } else {
-          await dispatch(returnPurchaseForChangesThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(returnPurchaseForChangesThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         }
       } else if (item.entityType === 'PURCHASE_RETURN') {
         if (mode === 'reject') {
-          await dispatch(rejectPurchaseReturnThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(rejectPurchaseReturnThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         } else {
-          await dispatch(returnPurchaseReturnForChangesThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(returnPurchaseReturnForChangesThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         }
       } else if (item.entityType === 'STOCK_ADJUSTMENT') {
         if (mode === 'reject') {
-          await dispatch(rejectAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(rejectAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         } else {
-          await dispatch(returnAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: item.currentLevelNo })).unwrap();
+          await dispatch(returnAdjustmentThunk({ id: item.entityId, comment, expectedLevelNo: levelNo })).unwrap();
         }
       }
       setCommentDialog(null);
+      setApproveDialog(null);
       refreshInbox();
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Action failed.' }));
@@ -203,12 +209,12 @@ export default function ApprovalsInboxPage() {
           data={purchaseItems}
           scrollClassName={TABLE_SCROLL_CLASS}
           columns={[
-            inboxCol({ key: 'documentNumber', label: 'Voucher #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
-            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.purchaseDate || r.submittedAt) }),
-            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.entity?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
-            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
-            inboxCol({ key: 'amount', label: 'Final Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amount || r.entity?.netPayable)) }),
-            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({ key: 'documentNumber', label: 'Voucher #', render: (r) => <span className="font-bold">{r.voucherNumber || r.documentNumber || r.summary?.voucherNumber || r.entity?.voucherNumber || '—'}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate || r.summary?.documentDate || r.entity?.purchaseDate || r.waitingSince || r.submittedAt) }),
+            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.vendorName || r.summary?.vendorName || r.entity?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
+            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.levelNo || r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
+            inboxCol({ key: 'amount', label: 'Final Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amountAtSubmit || r.summary?.amount || r.amount || r.entity?.netPayable || 0)) }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.summary?.status || r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
             inboxCol({
               key: 'actions',
               label: 'Action',
@@ -216,7 +222,7 @@ export default function ApprovalsInboxPage() {
               render: (r) => (
                 <div className="inline-flex items-center justify-end gap-1">
                   <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate(`/purchases/${r.entityId}`)}>View</Button>
-                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => setApproveDialog(r)}>Approve</Button>
                   <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
                   <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
                 </div>
@@ -231,18 +237,18 @@ export default function ApprovalsInboxPage() {
           data={returnItems}
           scrollClassName={TABLE_SCROLL_CLASS}
           columns={[
-            inboxCol({ key: 'documentNumber', label: 'Return #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
-            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.returnDate || r.submittedAt) }),
-            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.entity?.purchase?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
-            inboxCol({ key: 'amount', label: 'Return Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amount || r.entity?.netAmount)) }),
-            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({ key: 'documentNumber', label: 'Return #', render: (r) => <span className="font-bold">{r.voucherNumber || r.documentNumber || r.summary?.voucherNumber || r.entity?.voucherNumber || '—'}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate || r.summary?.documentDate || r.entity?.returnDate || r.waitingSince || r.submittedAt) }),
+            inboxCol({ key: 'party', label: 'Vendor', render: (r) => renderTruncated(r.vendorName || r.summary?.vendorName || r.entity?.purchase?.vendor?.name || r.partyName || '—', 'max-w-[140px] xl:max-w-[220px]') }),
+            inboxCol({ key: 'amount', label: 'Return Amount', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => formatINR(toPaise(r.amountAtSubmit || r.summary?.amount || r.amount || r.entity?.netAmount || 0)) }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.summary?.status || r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
             inboxCol({
               key: 'actions',
               label: 'Action',
               align: 'right',
               render: (r) => (
                 <div className="inline-flex items-center justify-end gap-1">
-                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => setApproveDialog(r)}>Approve</Button>
                   <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
                   <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
                 </div>
@@ -257,13 +263,13 @@ export default function ApprovalsInboxPage() {
           data={adjustmentItems}
           scrollClassName={TABLE_SCROLL_CLASS}
           columns={[
-            inboxCol({ key: 'documentNumber', label: 'Adj #', render: (r) => <span className="font-bold">{r.documentNumber || r.entity?.voucherNumber}</span> }),
-            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entity?.documentDate || r.submittedAt) }),
-            inboxCol({ key: 'warehouse', label: 'Godown', render: (r) => r.entity?.warehouseName || '—' }),
-            inboxCol({ key: 'direction', label: 'Dir', render: (r) => r.entity?.direction || '—' }),
-            inboxCol({ key: 'weight', label: 'Weight (KG)', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => `${r.entity?.totalWeightKg || r.amount || '0'} KG` }),
-            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
-            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
+            inboxCol({ key: 'documentNumber', label: 'Adj #', render: (r) => <span className="font-bold">{r.voucherNumber || r.documentNumber || r.summary?.voucherNumber || r.entity?.voucherNumber || '—'}</span> }),
+            inboxCol({ key: 'date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate || r.summary?.documentDate || r.entity?.documentDate || r.waitingSince || r.submittedAt) }),
+            inboxCol({ key: 'warehouse', label: 'Godown', render: (r) => r.summary?.warehouseName || r.entity?.warehouseName || '—' }),
+            inboxCol({ key: 'direction', label: 'Dir', render: (r) => r.summary?.direction || r.entity?.direction || '—' }),
+            inboxCol({ key: 'weight', label: 'Weight (KG)', align: 'right', cellClassName: 'font-medium tabular-nums-slashed', render: (r) => `${r.summary?.totalWeightKg || r.entity?.totalWeightKg || r.amountAtSubmit || r.amount || '0'} KG` }),
+            inboxCol({ key: 'level', label: 'Level', render: (r) => `L${r.levelNo || r.currentLevelNo || 1} / ${r.totalLevels || 1}` }),
+            inboxCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.summary?.status || r.status || 'PENDING_APPROVAL'} className="!px-1.5 !text-[11px]" /> }),
             inboxCol({
               key: 'actions',
               label: 'Action',
@@ -271,7 +277,7 @@ export default function ApprovalsInboxPage() {
               render: (r) => (
                 <div className="inline-flex items-center justify-end gap-1">
                   <Button size="xs" variant="ghost" className={ACTION_BTN_CLASS} icon={LuEye} onClick={() => navigate('/inventory/adjustments')}>View</Button>
-                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => handleApproveItem(r)}>Approve</Button>
+                  <Button size="xs" className={ACTION_BTN_CLASS} icon={LuCircleCheck} disabled={busy} onClick={() => setApproveDialog(r)}>Approve</Button>
                   <Button size="xs" variant="outline" className={ACTION_BTN_CLASS} icon={LuCornerDownLeft} onClick={() => setCommentDialog({ mode: 'return', item: r })}>Return</Button>
                   <Button size="xs" variant="danger" className={ACTION_BTN_CLASS} icon={LuCircleX} onClick={() => setCommentDialog({ mode: 'reject', item: r })}>Reject</Button>
                 </div>
@@ -396,14 +402,91 @@ export default function ApprovalsInboxPage() {
         loading={busy}
         title={
           commentDialog?.mode === 'reject'
-            ? `Reject ${commentDialog?.item?.documentNumber || 'Voucher'}`
-            : `Return ${commentDialog?.item?.documentNumber || 'Voucher'} for Changes`
+            ? `Reject ${commentDialog?.item?.voucherNumber || commentDialog?.item?.documentNumber || 'Voucher'}`
+            : `Return ${commentDialog?.item?.voucherNumber || commentDialog?.item?.documentNumber || 'Voucher'} for Changes`
         }
         message="Please provide a clear reason/comment (at least 3 characters)."
         confirmLabel={commentDialog?.mode === 'reject' ? 'Reject' : 'Send Back'}
         confirmVariant={commentDialog?.mode === 'reject' ? 'danger' : 'primary'}
         requireReason
       />
+
+      <Modal
+        open={Boolean(approveDialog)}
+        onClose={() => !busy && setApproveDialog(null)}
+        title={`Confirm Approval — ${approveDialog?.voucherNumber || approveDialog?.documentNumber || approveDialog?.summary?.voucherNumber || 'Entry'}`}
+        size="lg"
+      >
+        {approveDialog && (() => {
+          const lvl = approveDialog.levelNo || approveDialog.currentLevelNo || 1;
+          const totalLvl = approveDialog.totalLevels || 1;
+          const isFinal = lvl >= totalLvl;
+          const isAdj = approveDialog.entityType === 'STOCK_ADJUSTMENT';
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3 leading-relaxed">
+                <p className="font-semibold text-accent mb-1">What happens when you approve?</p>
+                <p className="font-medium text-ink/90">
+                  {isFinal
+                    ? `This is the final approval (Level ${lvl} of ${totalLvl}). Confirming will immediately mark this entry as POSTED and update ${isAdj ? 'godown stock balances' : 'inventory & accounting ledgers'}.`
+                    : `This approves Level ${lvl} of ${totalLvl}. After your confirmation, it will move to the next approval level before posting.`}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-border bg-surface-alt p-3">
+                <div>
+                  <span className="text-muted block">Document #</span>
+                  <span className="font-bold text-ink">{approveDialog.voucherNumber || approveDialog.documentNumber || approveDialog.summary?.voucherNumber || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-muted block">Date</span>
+                  <span className="font-medium text-ink tabular-nums-slashed">
+                    {formatDate(approveDialog.documentDate || approveDialog.summary?.documentDate || approveDialog.waitingSince)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted block">{isAdj ? 'Godown' : 'Vendor'}</span>
+                  <span className="font-medium text-ink">
+                    {isAdj ? (approveDialog.summary?.warehouseName || '—') : (approveDialog.vendorName || approveDialog.summary?.vendorName || '—')}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted block">{isAdj ? 'Weight & Direction' : 'Final Amount'}</span>
+                  <span className="font-bold text-ink tabular-nums-slashed">
+                    {isAdj
+                      ? `${approveDialog.summary?.totalWeightKg || approveDialog.amountAtSubmit || 0} KG (${approveDialog.summary?.direction || '—'})`
+                      : formatINR(toPaise(approveDialog.amountAtSubmit || approveDialog.summary?.amount || 0))}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted block">Requested By</span>
+                  <span className="font-medium text-ink">{approveDialog.requestedBy?.name || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-muted block">Approval Rule</span>
+                  <span className="font-medium text-ink">
+                    {approveDialog.policyName
+                      ? approveDialog.policyName
+                          .replace(/\s*<=\s*/g, ' up to ')
+                          .replace(/\s*>\s*/g, ' above ')
+                          .replace(/\s*->\s*/g, ', then ')
+                      : `Level ${lvl} of ${totalLvl}`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => setApproveDialog(null)}>
+                  Cancel
+                </Button>
+                <Button size="sm" icon={LuCircleCheck} loading={busy} onClick={() => handleApproveItem(approveDialog)}>
+                  Confirm Approve
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }

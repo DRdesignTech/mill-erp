@@ -320,7 +320,7 @@ export default function ProductCatalogPage() {
         title={`Purchase History — ${historyProduct?.name || ''}`}
         size="xl"
       >
-        {productHistory?.summary?.product?.id === historyProduct?.id ? (
+        {historyProduct && productHistory?.summary?.product?.id === historyProduct.id ? (
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-surface-alt p-2.5">
               <div><span className="text-muted block">Total Lots</span><span className="font-bold">{productHistory.summary.lineCount}</span></div>

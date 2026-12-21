@@ -1,7 +1,7 @@
 import { useMemo, useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuRefreshCw } from 'react-icons/lu';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuRefreshCw, LuClipboardList } from 'react-icons/lu';
 import {
   vendorsSelectors,
   fetchPartiesThunk,
@@ -264,7 +264,8 @@ export default function VendorListPage() {
               Deactivating <strong>{deactivateTarget.name}</strong> ({deactivateTarget.code}) will prevent new purchases, pickups, and payments with this vendor.
             </p>
             <div>
-              <label className="block font-medium text-main mb-1">
+              <label className="mb-1 flex items-center gap-1.5 font-medium text-main">
+                <LuClipboardList className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
                 Reason for deactivation <span className="text-red-600">*</span>
               </label>
               <textarea

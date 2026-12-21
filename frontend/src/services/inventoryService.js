@@ -2,19 +2,21 @@ import { apiRequest, buildQueryString, simulateApi, generateId } from '@/service
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 export async function fetchStockOverview(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.ROOT}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function fetchStockByWarehouse(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.BY_WAREHOUSE}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function fetchProductStockDetail(productId) {
@@ -22,11 +24,12 @@ export async function fetchProductStockDetail(productId) {
 }
 
 export async function fetchStockLedger(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.LEDGER}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function fetchMovementSummary(params = {}) {
@@ -101,11 +104,12 @@ export async function returnAdjustment(id, payload) {
 }
 
 export async function fetchStockDocuments(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.DOCUMENTS}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function fetchStockDocumentById(id) {
@@ -120,11 +124,12 @@ export async function reverseStockDocument(id, payload) {
 }
 
 export async function fetchThresholds(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.THRESHOLDS}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function upsertThreshold(payload) {
@@ -135,11 +140,12 @@ export async function upsertThreshold(payload) {
 }
 
 export async function fetchAlerts(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.STOCK.ALERTS}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function runAlertsCheck() {
