@@ -181,6 +181,8 @@ async function uploadBatch({
   files = [],
   vendorId = null,
   templateId = null,
+  defaultDate = null,
+  groupingMode = null,
   note = null,
   confirmDuplicateFile = false,
   actorUserId,
@@ -295,6 +297,10 @@ async function uploadBatch({
       },
     });
 
+    const uploadOptions = (defaultDate || groupingMode)
+      ? { ...(defaultDate ? { defaultDate } : {}), ...(groupingMode ? { groupingMode } : {}) }
+      : null;
+
     const createdFiles = [];
     for (const entry of storedAttachments) {
       const fileRec = await tx.purchaseImportFile.create({
@@ -309,6 +315,7 @@ async function uploadBatch({
           format: entry.meta.format,
           vendorId: vendorId || null,
           templateId: templateId || null,
+          detectedHeaderInfo: uploadOptions ? { uploadOptions } : undefined,
           status: 'QUEUED',
           uploadedById: actorUserId,
         },
@@ -317,7 +324,11 @@ async function uploadBatch({
 
       await enqueueJob(tx, {
         type: IMPORT_JOB_TYPE,
-        payload: { fileId: fileRec.id },
+        payload: {
+          fileId: fileRec.id,
+          ...(defaultDate ? { defaultDate } : {}),
+          ...(groupingMode ? { groupingMode } : {}),
+        },
       });
     }
 
@@ -472,12 +483,14 @@ async function getFilePreview(id, callerCtx) {
     prisma.importMappingTemplate.findMany({ where: { isActive: true }, select: { id: true, name: true, vendorId: true, groupingMode: true, columnMap: true } }),
   ]);
 
+  const uploadDefaultDate = file.detectedHeaderInfo?.uploadOptions?.defaultDate || null;
   const sheets = (wbMeta.worksheets || []).map((sheet) => {
     const det = detectHeaderAndMapping(sheet.rows, {
       synonyms,
       minHeaderScore: settings.import.minHeaderScore || 3,
       headerBlockLabels: settings.import.headerBlockLabels,
       fileVendorId: file.vendorId,
+      defaultDate: uploadDefaultDate,
     });
     return {
       sheetName: sheet.sheetName,
@@ -545,6 +558,7 @@ async function applyMapping(fileId, body, { actorUserId, canViewAll = true, ip =
       defaultVendorId: body.defaultVendorId || null,
       defaultDate: body.defaultDate || null,
       sheets: body.sheets || null,
+      rowOverrides: body.rowOverrides || null,
     };
 
     await tx.purchaseImportFile.update({
@@ -600,6 +614,7 @@ async function reprocessFile(fileId, { groupingMode = null } = {}, { actorUserId
     throw new AppError('INVALID_STATE_TRANSITION', `Cannot reprocess file in status ${file.status}`);
   }
 
+  const uploadDefaultDate = file.detectedHeaderInfo?.uploadOptions?.defaultDate || null;
   await prisma.$transaction(async (tx) => {
     await tx.purchaseImportFile.update({
       where: { id: fileId },
@@ -613,7 +628,11 @@ async function reprocessFile(fileId, { groupingMode = null } = {}, { actorUserId
     });
     await enqueueJob(tx, {
       type: IMPORT_JOB_TYPE,
-      payload: { fileId, groupingMode },
+      payload: {
+        fileId,
+        groupingMode: groupingMode || file.detectedHeaderInfo?.uploadOptions?.groupingMode || null,
+        defaultDate: uploadDefaultDate,
+      },
     });
     await logActivity(tx, {
       userId: actorUserId,

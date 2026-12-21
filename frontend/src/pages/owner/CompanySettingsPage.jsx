@@ -29,6 +29,8 @@ export default function CompanySettingsPage() {
   const [companyDraft, setCompanyDraft] = useState(null);
   const [opsDraft, setOpsDraft] = useState(null);
   const [importDraft, setImportDraft] = useState(null);
+  const [pickupsDraft, setPickupsDraft] = useState(null);
+  const [inventoryDraft, setInventoryDraft] = useState(null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState([]);
 
@@ -39,6 +41,8 @@ export default function CompanySettingsPage() {
   const company = companyDraft || settings?.company || null;
   const operations = opsDraft || settings?.operations || null;
   const importConfig = importDraft || settings?.import || {};
+  const pickupsConfig = pickupsDraft || settings?.pickups || {};
+  const inventoryConfig = inventoryDraft || settings?.inventory || {};
 
   const getFieldErr = (field) =>
     fieldErrors.find((f) => f.field === field || f.field?.endsWith(`.${field}`))?.message || '';
@@ -53,6 +57,14 @@ export default function CompanySettingsPage() {
 
   const updateImportField = (key, value) => {
     setImportDraft({ ...(importConfig || {}), [key]: value });
+  };
+
+  const updatePickupsField = (key, value) => {
+    setPickupsDraft({ ...(pickupsConfig || {}), [key]: value });
+  };
+
+  const updateInventoryField = (key, value) => {
+    setInventoryDraft({ ...(inventoryConfig || {}), [key]: value });
   };
 
   const handleSave = async (e) => {
@@ -77,12 +89,16 @@ export default function CompanySettingsPage() {
           company,
           operations,
           ...(importDraft ? { import: importDraft } : {}),
+          ...(pickupsDraft ? { pickups: pickupsDraft } : {}),
+          ...(inventoryDraft ? { inventory: inventoryDraft } : {}),
           versions: settings?.versions,
         }),
       ).unwrap();
       setCompanyDraft(null);
       setOpsDraft(null);
       setImportDraft(null);
+      setPickupsDraft(null);
+      setInventoryDraft(null);
       dispatch(pushToast({ type: 'success', message: 'Company settings saved.' }));
     } catch (apiErr) {
       const msg = apiErr?.message || 'Failed to save company settings.';
@@ -346,6 +362,74 @@ export default function CompanySettingsPage() {
                   type="checkbox"
                   checked={Boolean(importConfig.requireDifferentApprover)}
                   onChange={(e) => updateImportField('requireDifferentApprover', e.target.checked)}
+                  className="h-4 w-4 accent-truffle cursor-pointer"
+                />
+              </label>
+            </div>
+          </Card>
+
+          <Card title="Pickup & Inventory Rules" className="lg:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <Input
+                label="Variance Flag (%)"
+                type="number"
+                step="0.1"
+                value={pickupsConfig.varianceFlagPercent ?? 2}
+                onChange={(e) => updatePickupsField('varianceFlagPercent', Number(e.target.value) || 0)}
+              />
+              <Input
+                label="Variance Flag (KG)"
+                type="number"
+                value={pickupsConfig.varianceFlagKg ?? 100}
+                onChange={(e) => updatePickupsField('varianceFlagKg', Number(e.target.value) || 0)}
+              />
+              <Input
+                label="Weighbridge Tolerance (KG)"
+                type="number"
+                value={pickupsConfig.weighbridgeToleranceKg ?? 25}
+                onChange={(e) => updatePickupsField('weighbridgeToleranceKg', Number(e.target.value) || 0)}
+              />
+              <Input
+                label="Overdue After (Days)"
+                type="number"
+                value={pickupsConfig.overdueAfterDays ?? 2}
+                onChange={(e) => updatePickupsField('overdueAfterDays', Number(e.target.value) || 0)}
+              />
+            </div>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt/50 p-3 cursor-pointer">
+                <div>
+                  <span className="font-semibold text-main block">Single Active Pickup / Vehicle</span>
+                  <span className="text-muted">Block vehicle double-booking while active</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={pickupsConfig.enforceVehicleSingleActive !== false}
+                  onChange={(e) => updatePickupsField('enforceVehicleSingleActive', e.target.checked)}
+                  className="h-4 w-4 accent-truffle cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt/50 p-3 cursor-pointer">
+                <div>
+                  <span className="font-semibold text-main block">Inventory Tracking Enabled</span>
+                  <span className="text-muted">Post stock movements on pickup delivery &amp; returns</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={inventoryConfig.enabled !== false}
+                  onChange={(e) => updateInventoryField('enabled', e.target.checked)}
+                  className="h-4 w-4 accent-truffle cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt/50 p-3 cursor-pointer">
+                <div>
+                  <span className="font-semibold text-main block">Allow Negative Stock (Owner)</span>
+                  <span className="text-muted">Permit dispatches/reversals below zero balance</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(inventoryConfig.allowNegativeStock)}
+                  onChange={(e) => updateInventoryField('allowNegativeStock', e.target.checked)}
                   className="h-4 w-4 accent-truffle cursor-pointer"
                 />
               </label>

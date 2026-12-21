@@ -1,82 +1,177 @@
-import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { SEED_PICKUPS } from '@/dummyData/pickups';
-import { pickupService } from '@/services/pickupService';
-import { formatVoucherNumber } from '@/utils/formatters';
-import { VOUCHER_PREFIXES } from '@/utils/constants';
+import { createSlice } from '@reduxjs/toolkit';
 import { resetDemoAction } from '@/store/actions';
-import { markPickupDeliveredThunk } from '@/store/thunks/pickupThunks';
+import {
+  fetchPickupsThunk,
+  fetchPickupByIdThunk,
+  savePickupThunk,
+  markPickedUpThunk,
+  markInTransitThunk,
+  changePickupStatusThunk,
+  deliverPickupThunk,
+  cancelPickupThunk,
+  correctPickupReceiptThunk,
+  uploadPickupAttachmentThunk,
+  deletePickupAttachmentThunk,
+  fetchPickupsSummaryThunk,
+  fetchPickupHistoryThunk,
+  fetchPurchaseReceiptSummaryThunk,
+  lookupTransporterVehiclesThunk,
+} from '@/store/thunks/pickupThunks';
 
 const getInitialState = () => ({
-  pickups: SEED_PICKUPS,
-  nextPickupSeq: SEED_PICKUPS.length + 1,
+  pickups: [],
+  pickupsMeta: { page: 1, pageSize: 25, total: 0 },
+  selectedPickup: null,
+  summary: null,
+  historyByDimension: {
+    person: [],
+    vehicle: [],
+    vendor: [],
+    product: [],
+  },
+  purchaseReceiptSummary: null,
+  vehiclesLookup: [],
   loading: false,
+  saving: false,
   error: null,
 });
 
-export const savePickupThunk = createAsyncThunk('pickups/savePickup', async (pickup, { getState }) => {
-  const seq = getState().pickups.nextPickupSeq;
-  return pickupService.savePickup({
-    ...pickup,
-    pickupNumber: pickup.pickupNumber || formatVoucherNumber(VOUCHER_PREFIXES.pickup, seq),
-  });
-});
+function upsertPickup(state, pickup) {
+  if (!pickup) return;
+  const idx = state.pickups.findIndex((p) => p.id === pickup.id);
+  if (idx >= 0) {
+    state.pickups[idx] = { ...state.pickups[idx], ...pickup };
+  } else {
+    state.pickups.unshift(pickup);
+  }
+  if (state.selectedPickup?.id === pickup.id) {
+    state.selectedPickup = pickup;
+  }
+}
 
 const pickupsSlice = createSlice({
   name: 'pickups',
   initialState: getInitialState(),
   reducers: {
-    updatePickupRecord(state, action) {
-      const idx = state.pickups.findIndex((p) => p.id === action.payload.id);
-      if (idx >= 0) {
-        state.pickups[idx] = { ...state.pickups[idx], ...action.payload };
-      }
+    clearSelectedPickup(state) {
+      state.selectedPickup = null;
+    },
+    clearPickupsError(state) {
+      state.error = null;
     },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(savePickupThunk.pending, (state) => {
-        state.loading = true;
-      })
-      .addCase(savePickupThunk.fulfilled, (state, action) => {
-        state.loading = false;
-        const idx = state.pickups.findIndex((p) => p.id === action.payload.id);
-        if (idx >= 0) {
-          state.pickups[idx] = action.payload;
-        } else {
-          state.pickups.unshift(action.payload);
-          state.nextPickupSeq += 1;
-        }
-      })
-      .addCase(savePickupThunk.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.error.message;
-      })
-      .addCase(markPickupDeliveredThunk.pending, (state) => {
+      .addCase(resetDemoAction, () => getInitialState())
+      .addCase(fetchPickupsThunk.pending, (state) => {
         state.loading = true;
         state.error = null;
       })
-      .addCase(markPickupDeliveredThunk.fulfilled, (state, action) => {
+      .addCase(fetchPickupsThunk.fulfilled, (state, action) => {
         state.loading = false;
-        const { id, status, actualWeightKg, deliveredAt, weighbridgeSlip, remarks } = action.payload;
-        const idx = state.pickups.findIndex((p) => p.id === id);
-        if (idx >= 0) {
-          state.pickups[idx] = {
-            ...state.pickups[idx],
-            status,
-            actualWeightKg,
-            deliveredAt,
-            weighbridgeSlip,
-            remarks,
-          };
-        }
+        state.pickups = action.payload.items || [];
+        state.pickupsMeta = action.payload.meta || state.pickupsMeta;
       })
-      .addCase(markPickupDeliveredThunk.rejected, (state, action) => {
+      .addCase(fetchPickupsThunk.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload?.message || action.error?.message;
       })
-      .addCase(resetDemoAction, () => getInitialState());
+      .addCase(fetchPickupByIdThunk.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchPickupByIdThunk.fulfilled, (state, action) => {
+        state.loading = false;
+        state.selectedPickup = action.payload;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(fetchPickupByIdThunk.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || action.error?.message;
+      })
+      .addCase(savePickupThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+        state.selectedPickup = action.payload;
+      })
+      .addCase(markPickedUpThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(markInTransitThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(changePickupStatusThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(deliverPickupThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(cancelPickupThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(correctPickupReceiptThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        upsertPickup(state, action.payload);
+      })
+      .addCase(uploadPickupAttachmentThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        const { pickupId, attachment } = action.payload;
+        if (state.selectedPickup?.id === pickupId) {
+          const prev = Array.isArray(state.selectedPickup.attachments) ? state.selectedPickup.attachments : [];
+          state.selectedPickup.attachments = [attachment, ...prev];
+        }
+      })
+      .addCase(deletePickupAttachmentThunk.fulfilled, (state, action) => {
+        state.saving = false;
+        const { pickupId, attachmentId } = action.payload;
+        if (state.selectedPickup?.id === pickupId && Array.isArray(state.selectedPickup.attachments)) {
+          state.selectedPickup.attachments = state.selectedPickup.attachments.filter((a) => a.id !== attachmentId);
+        }
+      })
+      .addCase(fetchPickupsSummaryThunk.fulfilled, (state, action) => {
+        state.summary = action.payload;
+      })
+      .addCase(fetchPickupHistoryThunk.fulfilled, (state, action) => {
+        const { dimension, items } = action.payload;
+        if (state.historyByDimension && dimension) {
+          state.historyByDimension[dimension] = items || [];
+        }
+      })
+      .addCase(fetchPurchaseReceiptSummaryThunk.fulfilled, (state, action) => {
+        state.purchaseReceiptSummary = action.payload;
+      })
+      .addCase(lookupTransporterVehiclesThunk.fulfilled, (state, action) => {
+        state.vehiclesLookup = Array.isArray(action.payload) ? action.payload : [];
+      })
+      .addMatcher(
+        (action) =>
+          action.type.startsWith('pickups/') &&
+          !action.type.startsWith('pickups/fetch') &&
+          !action.type.startsWith('pickups/lookup') &&
+          action.type.endsWith('/pending'),
+        (state) => {
+          state.saving = true;
+          state.error = null;
+        }
+      )
+      .addMatcher(
+        (action) =>
+          action.type.startsWith('pickups/') &&
+          !action.type.startsWith('pickups/fetch') &&
+          !action.type.startsWith('pickups/lookup') &&
+          action.type.endsWith('/rejected'),
+        (state, action) => {
+          state.saving = false;
+          state.error = action.payload?.message || action.error?.message;
+        }
+      );
   },
 });
 
-export const { updatePickupRecord } = pickupsSlice.actions;
+export const { clearSelectedPickup, clearPickupsError } = pickupsSlice.actions;
 export default pickupsSlice.reducer;

@@ -5,6 +5,7 @@ const { processNextJob, getDefaultWorkerId } = require('./services/jobs/jobQueue
 
 // Register all background job handlers
 require('./services/imports/purchaseImportWorker');
+const { ensureRecurringInventoryJobs } = require('./services/inventory/inventoryJobWorker');
 
 let shuttingDown = false;
 
@@ -12,6 +13,9 @@ async function startWorker() {
   const dbInfo = await testDbConnection();
   const workerId = getDefaultWorkerId();
   logger.info(`Mill ERP Worker (${workerId}) connected to "${dbInfo.db_name}", polling every ${env.WORKER_POLL_MS}ms`);
+  await ensureRecurringInventoryJobs().catch((err) => {
+    logger.error('Failed to schedule recurring M5 inventory jobs', { error: err?.message });
+  });
 
   while (!shuttingDown) {
     try {

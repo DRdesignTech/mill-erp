@@ -1,14 +1,40 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate, useSearchParams } from 'react-router';
-import { LuSave, LuArrowLeft, LuPackageCheck } from 'react-icons/lu';
-import { vendorsSelectors, transportersSelectors, warehousesSelectors, productsSelectors } from '@/store/slices/mastersSlice';
-import { savePickupThunk } from '@/store/slices/pickupsSlice';
-import { markPickupDeliveredThunk } from '@/store/thunks/pickupThunks';
-import { addActivityLog, pushToast } from '@/store/actions';
-import { PICKUP_STATUSES, TODAY_ISO } from '@/utils/constants';
-import { isValidMobile } from '@/utils/validators';
+import {
+  LuSave,
+  LuArrowLeft,
+  LuPackageCheck,
+  LuTruck,
+  LuBan,
+  LuSlidersHorizontal,
+} from 'react-icons/lu';
+import {
+  transportersSelectors,
+  warehousesSelectors,
+  fetchPartiesThunk,
+  fetchWarehousesThunk,
+} from '@/store/slices/mastersSlice';
+import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
+import {
+  fetchPickupByIdThunk,
+  savePickupThunk,
+  markPickedUpThunk,
+  markInTransitThunk,
+  deliverPickupThunk,
+  cancelPickupThunk,
+  correctPickupReceiptThunk,
+  uploadPickupAttachmentThunk,
+  deletePickupAttachmentThunk,
+  fetchPurchaseReceiptSummaryThunk,
+  lookupTransporterVehiclesThunk,
+} from '@/store/thunks/pickupThunks';
+import { clearSelectedPickup } from '@/store/slices/pickupsSlice';
+import { fileService } from '@/services/fileService';
+import { TODAY_ISO } from '@/utils/constants';
+import { formatDateTime } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
+import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
@@ -18,6 +44,7 @@ import Badge from '@/components/ui/Badge';
 import FileUploader from '@/components/shared/FileUploader';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import Modal from '@/components/ui/Modal';
 
 export default function PickupDetailPage() {
   const { id } = useParams();
@@ -25,200 +52,443 @@ export default function PickupDetailPage() {
   const [searchParams] = useSearchParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { can } = usePermission();
+  const { can, canAny } = usePermission();
 
-  const existing = useSelector((state) => (id ? state.pickups.pickups.find((p) => p.id === id) : null));
-  const approvedPurchases = useSelector((state) => state.purchases.purchases.filter((p) => p.status === 'Approved'));
-  const vendorsMap = useSelector(vendorsSelectors.selectEntities);
+  const existing = useSelector((state) => {
+    if (!id) return null;
+    if (state.pickups.selectedPickup?.id === id) return state.pickups.selectedPickup;
+    return state.pickups.pickups.find((p) => p.id === id) || null;
+  });
+  const loading = useSelector((state) => state.pickups.loading);
+  const receiptSummary = useSelector((state) => state.pickups.purchaseReceiptSummary);
+  const vehiclesLookup = useSelector((state) => state.pickups.vehiclesLookup);
+
+  const approvedPurchases = useSelector((state) =>
+    state.purchases.purchases.filter((p) => p.status === 'Approved' || p.rawStatus === 'APPROVED')
+  );
   const transporters = useSelector(transportersSelectors.selectAll);
   const warehouses = useSelector(warehousesSelectors.selectAll);
-  const products = useSelector(productsSelectors.selectAll);
   const currentUser = useSelector((state) => state.auth.currentUser);
 
-  const prePurchaseId = searchParams.get('purchaseId') || approvedPurchases[0]?.id || '';
-  const [form, setForm] = useState(() =>
-    existing
-      ? { ...existing, actualWeightKg: existing.actualWeightKg || existing.orderedWeightKg }
-      : {
-          purchaseId: prePurchaseId,
-          pickupPerson: currentUser?.name || 'Vikram Pawar',
-          pickupMobile: currentUser?.mobile || '9822000004',
-          transporterId: transporters[0]?.id || '',
-          vehicleNumber: transporters[0]?.vehicles?.[0]?.vehicleNumber || '',
-          driverName: transporters[0]?.vehicles?.[0]?.driverName || '',
-          driverMobile: transporters[0]?.vehicles?.[0]?.driverMobile || '',
-          warehouseId: warehouses[0]?.id || 'wh-1',
-          pickupDate: TODAY_ISO,
-          status: 'Pending',
-          actualWeightKg: 0,
-          remarks: '',
-        }
-  );
-  const [slips, setSlips] = useState(() => (existing?.weighbridgeSlip ? [existing.weighbridgeSlip] : []));
+  const [formDraft, setFormDraft] = useState(null);
+  const [lineQtyMap, setLineQtyMap] = useState({});
+  const [deliverDraft, setDeliverDraft] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deliverConfirm, setDeliverConfirm] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [correctOpen, setCorrectOpen] = useState(false);
+  const [correctReason, setCorrectReason] = useState('');
 
-  const linkedPurchase = approvedPurchases.find((p) => p.id === form.purchaseId) || approvedPurchases[0];
-  const linkedVendor = linkedPurchase ? vendorsMap[linkedPurchase.vendorId] : null;
-  const firstLine = linkedPurchase?.lines?.[0] || {};
-  const orderedWeightKg = existing?.orderedWeightKg || firstLine.weightKg || 1000;
-  const diffKg = Math.round(((Number(form.actualWeightKg) || 0) - orderedWeightKg) * 1000) / 1000;
+  useEffect(() => {
+    dispatch(fetchWarehousesThunk());
+    dispatch(fetchPartiesThunk({ type: 'TRANSPORTER', pageSize: 100 }));
+    dispatch(lookupTransporterVehiclesThunk());
+    if (isNew) {
+      dispatch(clearSelectedPickup());
+      dispatch(fetchPurchasesThunk({ status: 'APPROVED', pageSize: 100 }));
+    } else if (id) {
+      dispatch(fetchPickupByIdThunk(id));
+    }
+    return () => {
+      dispatch(clearSelectedPickup());
+    };
+  }, [dispatch, id, isNew]);
+
+  const defaultWhId = useMemo(() => (warehouses.find((w) => w.isDefault) || warehouses[0])?.id || '', [warehouses]);
+  const defaultPurchaseId = searchParams.get('purchaseId') || approvedPurchases[0]?.id || '';
+
+  const form = useMemo(() => {
+    const base = !isNew && existing && existing.id === id
+      ? {
+          purchaseId: existing.purchaseId || '',
+          warehouseId: existing.warehouseId || '',
+          pickupDate: existing.pickupDate || TODAY_ISO,
+          expectedDeliveryDate: existing.expectedDeliveryDate || '',
+          pickupPersonName: existing.pickupPersonName || existing.pickupPerson || '',
+          pickupPersonMobile: existing.pickupPersonMobile || existing.pickupMobile || '',
+          transporterId: existing.transporterId || '',
+          vehicleId: existing.vehicleId || '',
+          vehicleNumber: existing.vehicleNumber || '',
+          driverName: existing.driverName || '',
+          driverMobile: existing.driverMobile || '',
+          remarks: existing.remarks || '',
+        }
+      : {
+          purchaseId: defaultPurchaseId,
+          warehouseId: defaultWhId,
+          pickupDate: TODAY_ISO,
+          expectedDeliveryDate: '',
+          pickupPersonName: currentUser?.name || '',
+          pickupPersonMobile: currentUser?.mobile || '',
+          transporterId: '',
+          vehicleId: '',
+          vehicleNumber: '',
+          driverName: '',
+          driverMobile: '',
+          remarks: '',
+        };
+    return { ...base, ...(formDraft || {}) };
+  }, [isNew, existing, id, defaultPurchaseId, defaultWhId, currentUser, formDraft]);
+
+  const setForm = (updater) => {
+    setFormDraft((prev) => {
+      const curr = prev ? { ...form, ...prev } : form;
+      return typeof updater === 'function' ? updater(curr) : updater;
+    });
+  };
+
+  useEffect(() => {
+    if (isNew && form.purchaseId) {
+      dispatch(fetchPurchaseReceiptSummaryThunk(form.purchaseId));
+    }
+  }, [dispatch, isNew, form.purchaseId]);
+
+  const deliverForm = useMemo(() => {
+    const defaultActuals = {};
+    (existing?.lines || []).forEach((l) => {
+      defaultActuals[l.id] = {
+        actualQuantity:
+          l.actualQuantity !== null && l.actualQuantity !== undefined
+            ? String(l.actualQuantity)
+            : String(l.orderedQuantity ?? 0),
+        varianceReason: l.varianceReason || '',
+      };
+    });
+    const base = {
+      deliveryDate: TODAY_ISO,
+      weighbridgeSlipNumber: existing?.weighbridgeSlipNumber || '',
+      grossWeightKg: existing?.grossWeightKg ? String(existing.grossWeightKg) : '',
+      tareWeightKg: existing?.tareWeightKg ? String(existing.tareWeightKg) : '',
+      remarks: existing?.remarks || '',
+      lineActuals: defaultActuals,
+    };
+    if (!deliverDraft) return base;
+    return {
+      ...base,
+      ...deliverDraft,
+      lineActuals: { ...defaultActuals, ...(deliverDraft.lineActuals || {}) },
+    };
+  }, [existing, deliverDraft]);
+
+  const setDeliverForm = (updater) => {
+    setDeliverDraft((prev) => {
+      const curr = prev ? { ...deliverForm, ...prev } : deliverForm;
+      return typeof updater === 'function' ? updater(curr) : updater;
+    });
+  };
+
+  const getLineOrderedQty = (purchaseLineId, fallbackQty) => {
+    if (Object.prototype.hasOwnProperty.call(lineQtyMap, purchaseLineId)) {
+      return lineQtyMap[purchaseLineId];
+    }
+    return fallbackQty ?? '0';
+  };
+
+  const rawStatus = existing?.rawStatus || existing?.status || 'PENDING';
+  const canEditPickup = isNew || (rawStatus === 'PENDING' || rawStatus === 'PICKED_UP');
+  const isDelivered = rawStatus === 'DELIVERED';
+  const isCancelled = rawStatus === 'CANCELLED';
+
+  const transporterVehicles = useMemo(() => {
+    if (!form.transporterId) return vehiclesLookup;
+    return vehiclesLookup.filter((v) => v.partyId === form.transporterId);
+  }, [vehiclesLookup, form.transporterId]);
+
+  const orderedWeightKg = useMemo(() => {
+    if (isNew && receiptSummary?.purchaseId === form.purchaseId) {
+      return (receiptSummary.lines || []).reduce((sum, l) => {
+        const q = Number(
+          Object.prototype.hasOwnProperty.call(lineQtyMap, l.purchaseLineId)
+            ? lineQtyMap[l.purchaseLineId]
+            : l.remainingToPickQuantity
+        ) || 0;
+        const origQty = Number(l.orderedQuantity) || 1;
+        const origWt = Number(l.orderedWeightKg) || 0;
+        return sum + (origQty > 0 ? (q / origQty) * origWt : 0);
+      }, 0);
+    }
+    return Number(existing?.orderedWeightKg || 0);
+  }, [isNew, receiptSummary, form.purchaseId, lineQtyMap, existing]);
 
   const handleSave = async (e) => {
     e.preventDefault();
     setError('');
-    if (!form.pickupPerson.trim()) return setError('Pickup person name is required.');
-    if (!isValidMobile(form.pickupMobile)) return setError('Enter valid 10-digit mobile for pickup person.');
-    if (!form.vehicleNumber.trim()) return setError('Vehicle number is required.');
+    if (!form.purchaseId) return setError('Linked approved purchase is required.');
+    if (!form.warehouseId) return setError('Delivery godown is required.');
+    if (!form.pickupPersonName.trim()) return setError('Pickup person name is required.');
 
     setSaving(true);
     try {
-      const wh = warehouses.find((w) => w.id === form.warehouseId);
-      const prod = products.find((p) => p.id === (existing?.productId || firstLine.productId));
       const payload = {
-        ...(existing || {}),
-        ...form,
-        vehicleNumber: form.vehicleNumber.toUpperCase(),
-        purchaseId: linkedPurchase?.id,
-        purchaseVoucher: linkedPurchase?.voucherNumber,
-        vendorId: linkedPurchase?.vendorId,
-        pickupLocation: existing?.pickupLocation || linkedVendor?.address || 'Mandi Yard',
-        deliveryLocation: wh?.name || 'Godown A',
-        pickupDateTime: `${form.pickupDate}T11:30:00+05:30`,
-        productId: prod?.id || firstLine.productId,
-        productName: prod?.name || firstLine.productName,
-        quantity: existing?.quantity || firstLine.quantity || 10,
-        unit: existing?.unit || firstLine.unit || 'Quintal',
-        orderedWeightKg,
-        weighbridgeSlip: slips[0] || existing?.weighbridgeSlip || null,
-        createdBy: existing?.createdBy || currentUser?.id,
-        createdAt: existing?.createdAt || new Date().toISOString(),
+        isEdit: !isNew,
+        id: existing?.id,
+        version: existing?.version,
+        purchaseId: form.purchaseId,
+        warehouseId: form.warehouseId,
+        pickupDate: form.pickupDate,
+        expectedDeliveryDate: form.expectedDeliveryDate || null,
+        pickupPersonName: form.pickupPersonName.trim(),
+        pickupPersonMobile: form.pickupPersonMobile?.trim() || null,
+        transporterId: form.transporterId || null,
+        vehicleId: form.vehicleId || null,
+        vehicleNumber: form.vehicleNumber?.trim() ? form.vehicleNumber.trim().toUpperCase() : null,
+        driverName: form.driverName?.trim() || null,
+        driverMobile: form.driverMobile?.trim() || null,
+        remarks: form.remarks?.trim() || null,
       };
+
+      if (isNew) {
+        const lines = (receiptSummary?.lines || [])
+          .map((l) => ({
+            purchaseLineId: l.purchaseLineId,
+            orderedQuantity: Number(getLineOrderedQty(l.purchaseLineId, l.remainingToPickQuantity)) || 0,
+          }))
+          .filter((l) => l.orderedQuantity > 0);
+        if (lines.length === 0) {
+          setError('Enter ordered quantity > 0 on at least one purchase line.');
+          setSaving(false);
+          return;
+        }
+        payload.lines = lines;
+      } else if (rawStatus === 'PENDING' && existing?.lines?.length) {
+        const lines = existing.lines
+          .map((l) => ({
+            purchaseLineId: l.purchaseLineId,
+            orderedQuantity: Number(getLineOrderedQty(l.purchaseLineId, l.orderedQuantity)) || 0,
+          }))
+          .filter((l) => l.orderedQuantity > 0);
+        if (lines.length > 0) payload.lines = lines;
+      }
+
       const saved = await dispatch(savePickupThunk(payload)).unwrap();
-      dispatch(
-        addActivityLog({
-          userId: currentUser?.id,
-          userName: currentUser?.name,
-          roleCode: currentUser?.roleCode,
-          module: 'Pickup',
-          action: isNew ? 'Created' : 'Updated',
-          details: `${isNew ? 'Created' : 'Updated'} pickup ${saved.pickupNumber}`,
-        })
-      );
-      dispatch(pushToast({ type: 'success', message: `${saved.pickupNumber} saved.` }));
-      navigate(`/pickups/${saved.id}`);
+      setFormDraft(null);
+      if (isNew) navigate(`/pickups/${saved.id}`, { replace: true });
+    } catch (err) {
+      const msg = err?.message || 'Failed to save pickup.';
+      setError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
     } finally {
       setSaving(false);
     }
   };
+
+  const buildDeliverLines = () =>
+    (existing?.lines || []).map((l) => {
+      const entry = deliverForm.lineActuals?.[l.id] || {};
+      return {
+        pickupLineId: l.id,
+        actualQuantity: Number(entry.actualQuantity ?? l.orderedQuantity ?? 0),
+        varianceReason: entry.varianceReason?.trim() || null,
+      };
+    });
 
   const handleConfirmDelivery = async () => {
     if (!existing) return;
-    if (!(Number(form.actualWeightKg) > 0)) {
-      setError('Actual weight must be greater than 0 KG.');
-      setDeliverConfirm(false);
-      return;
-    }
     setSaving(true);
+    setError('');
     try {
       await dispatch(
-        markPickupDeliveredThunk({
+        deliverPickupThunk({
           id: existing.id,
-          actualWeightKg: Number(form.actualWeightKg),
-          weighbridgeSlip: slips[0] || existing.weighbridgeSlip,
-          remarks: form.remarks,
+          deliveryDate: deliverForm.deliveryDate,
+          weighbridgeSlipNumber: deliverForm.weighbridgeSlipNumber || null,
+          grossWeightKg: deliverForm.grossWeightKg || null,
+          tareWeightKg: deliverForm.tareWeightKg || null,
+          remarks: deliverForm.remarks || null,
+          lines: buildDeliverLines(),
         })
       ).unwrap();
+      setDeliverConfirm(false);
+    } catch (err) {
+      const msg = err?.message || 'Failed to record delivery.';
+      setError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
       setDeliverConfirm(false);
     } finally {
       setSaving(false);
     }
   };
+
+  const handleCorrectReceipt = async (e) => {
+    e.preventDefault();
+    if (!existing || !correctReason.trim()) return;
+    setSaving(true);
+    setError('');
+    try {
+      await dispatch(
+        correctPickupReceiptThunk({
+          id: existing.id,
+          reason: correctReason.trim(),
+          correctionDate: deliverForm.deliveryDate,
+          weighbridgeSlipNumber: deliverForm.weighbridgeSlipNumber || null,
+          grossWeightKg: deliverForm.grossWeightKg || null,
+          tareWeightKg: deliverForm.tareWeightKg || null,
+          lines: buildDeliverLines(),
+        })
+      ).unwrap();
+      setCorrectOpen(false);
+      setCorrectReason('');
+    } catch (err) {
+      const msg = err?.message || 'Failed to correct receipt.';
+      setError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTransition = async (action) => {
+    if (!existing) return;
+    setSaving(true);
+    try {
+      if (action === 'PICKED_UP') {
+        await dispatch(markPickedUpThunk({ id: existing.id })).unwrap();
+      } else if (action === 'IN_TRANSIT') {
+        await dispatch(markInTransitThunk({ id: existing.id })).unwrap();
+      }
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Transition failed.' }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAttachmentUpload = async (files) => {
+    const first = files?.[0]?.file || files?.[0];
+    if (!first || !existing?.id) return;
+    try {
+      await dispatch(uploadPickupAttachmentThunk({ pickupId: existing.id, file: first })).unwrap();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Upload failed.' }));
+    }
+  };
+
+  if (!isNew && loading && !existing) {
+    return <div className="p-8 text-center text-xs text-muted">Loading pickup details...</div>;
+  }
 
   return (
     <form onSubmit={handleSave} className="space-y-4">
       <PageHeader
-        title={isNew ? 'Schedule Material Pickup' : `${existing?.pickupNumber || 'Pickup'}`}
-        subtitle={linkedPurchase ? `Purchase: ${linkedPurchase.voucherNumber} • Vendor: ${linkedVendor?.name || ''}` : 'Market pickup & weighbridge receipt'}
+        title={isNew ? 'Schedule Material Pickup' : existing?.pickupNumber || 'Pickup'}
+        subtitle={
+          existing
+            ? `Purchase: ${existing.purchaseVoucher} • Vendor: ${existing.vendorName}${existing.isOverdue ? ' • OVERDUE' : ''}`
+            : 'Assign pickup staff, transporter/vehicle, and target godown for an approved purchase'
+        }
         badge={!isNew && existing ? <Badge status={existing.status} /> : null}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/pickups')}>Back</Button>
-            {can('pickups.edit') && existing?.status !== 'Delivered' && (
-              <>
-                <Button type="submit" variant="secondary" size="sm" icon={LuSave} loading={saving}>Save Details</Button>
-                {!isNew && (
-                  <Button type="button" size="sm" icon={LuPackageCheck} onClick={() => setDeliverConfirm(true)}>
-                    Mark Delivered &amp; Update Stock
-                  </Button>
-                )}
-              </>
-            )}
+            <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/pickups')}>
+              Back
+            </Button>
             {isNew && (
-              <Button type="submit" size="sm" icon={LuSave} loading={saving}>Create Pickup</Button>
+              <Button type="submit" size="sm" icon={LuSave} loading={saving}>
+                Create Pickup
+              </Button>
+            )}
+            {!isNew && canAny(['pickups.update', 'pickups.edit']) && canEditPickup && (
+              <Button type="submit" variant="secondary" size="sm" icon={LuSave} loading={saving}>
+                Save Changes
+              </Button>
+            )}
+            {!isNew && canAny(['pickups.update', 'pickups.edit']) && rawStatus === 'PENDING' && (
+              <Button type="button" size="sm" icon={LuTruck} loading={saving} onClick={() => handleTransition('PICKED_UP')}>
+                Mark Picked Up
+              </Button>
+            )}
+            {!isNew && canAny(['pickups.update', 'pickups.edit']) && rawStatus === 'PICKED_UP' && (
+              <Button type="button" size="sm" icon={LuTruck} loading={saving} onClick={() => handleTransition('IN_TRANSIT')}>
+                Mark In Transit
+              </Button>
+            )}
+            {!isNew && can('pickups.receive') && rawStatus === 'IN_TRANSIT' && (
+              <Button type="button" size="sm" icon={LuPackageCheck} onClick={() => setDeliverConfirm(true)}>
+                Deliver &amp; Update Stock
+              </Button>
+            )}
+            {!isNew && can('pickups.cancel') && !isDelivered && !isCancelled && (
+              <Button type="button" size="sm" variant="danger" icon={LuBan} onClick={() => setCancelOpen(true)}>
+                Cancel Pickup
+              </Button>
+            )}
+            {!isNew && can('pickups.receipt.correct') && isDelivered && (
+              <Button type="button" size="sm" variant="outline" icon={LuSlidersHorizontal} onClick={() => setCorrectOpen(true)}>
+                Correct Receipt
+              </Button>
             )}
           </div>
         }
       />
 
-      {error && <p className="text-xs text-danger font-medium">{error}</p>}
+      {error && <p className="rounded-lg border border-danger/40 bg-danger-soft/30 px-3 py-2 text-xs text-danger font-medium">{error}</p>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="1. Pickup Person & Purchase Link">
+        <Card title="1. Pickup Assignment & Purchase Link">
           <div className="space-y-3">
-            <Select
-              label="Linked Approved Purchase"
-              required
-              disabled={!isNew}
-              value={form.purchaseId}
-              onChange={(e) => setForm({ ...form, purchaseId: e.target.value })}
-              options={approvedPurchases.map((p) => ({
-                value: p.id,
-                label: `${p.voucherNumber} — ${vendorsMap[p.vendorId]?.name || ''} (${p.lines?.[0]?.productName})`,
-              }))}
-            />
+            {isNew ? (
+              <Select
+                label="Linked Approved Purchase"
+                required
+                value={form.purchaseId}
+                onChange={(e) => setForm({ ...form, purchaseId: e.target.value })}
+                options={approvedPurchases.map((p) => ({
+                  value: p.id,
+                  label: `${p.voucherNumber} — ${p.vendorName || p.vendor?.name || ''}`,
+                }))}
+              />
+            ) : (
+              <Input label="Linked Purchase" disabled value={`${existing?.purchaseVoucher || ''} — ${existing?.vendorName || ''}`} />
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Pickup Person (Collected By)" required value={form.pickupPerson} onChange={(e) => setForm({ ...form, pickupPerson: e.target.value })} />
-              <Input label="Pickup Mobile" required value={form.pickupMobile} onChange={(e) => setForm({ ...form, pickupMobile: e.target.value })} />
+              <Input label="Pickup Person" required disabled={!canEditPickup} value={form.pickupPersonName} onChange={(e) => setForm({ ...form, pickupPersonName: e.target.value })} />
+              <Input label="Pickup Mobile" disabled={!canEditPickup} value={form.pickupPersonMobile} onChange={(e) => setForm({ ...form, pickupPersonMobile: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Pickup Date" type="date" value={form.pickupDate} onChange={(e) => setForm({ ...form, pickupDate: e.target.value })} />
-              {!isNew && existing?.status !== 'Delivered' && (
-                <Select
-                  label="Current Status"
-                  value={form.status}
-                  onChange={(e) => setForm({ ...form, status: e.target.value })}
-                  options={PICKUP_STATUSES.filter((s) => s !== 'Delivered')}
-                />
-              )}
+              <Input label="Pickup Date" type="date" required disabled={!canEditPickup} value={form.pickupDate} onChange={(e) => setForm({ ...form, pickupDate: e.target.value })} />
+              <Input label="Expected Delivery Date" type="date" disabled={!canEditPickup} value={form.expectedDeliveryDate} onChange={(e) => setForm({ ...form, expectedDeliveryDate: e.target.value })} />
             </div>
           </div>
         </Card>
 
-        <Card title="2. Vehicle, Driver & Godown">
+        <Card title="2. Transporter, Vehicle & Godown">
           <div className="space-y-3">
-            <Select
-              label="Transporter"
-              value={form.transporterId}
-              onChange={(e) => {
-                const t = transporters.find((x) => x.id === e.target.value);
-                setForm({
-                  ...form,
-                  transporterId: e.target.value,
-                  vehicleNumber: t?.vehicles?.[0]?.vehicleNumber || form.vehicleNumber,
-                  driverName: t?.vehicles?.[0]?.driverName || form.driverName,
-                  driverMobile: t?.vehicles?.[0]?.driverMobile || form.driverMobile,
-                });
-              }}
-              options={transporters.map((t) => ({ value: t.id, label: t.name }))}
-            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Vehicle Number" required value={form.vehicleNumber} onChange={(e) => setForm({ ...form, vehicleNumber: e.target.value.toUpperCase() })} />
-              <Input label="Driver Name" value={form.driverName} onChange={(e) => setForm({ ...form, driverName: e.target.value })} />
+              <Select
+                label="Transporter"
+                disabled={!canEditPickup}
+                value={form.transporterId}
+                onChange={(e) => setForm({ ...form, transporterId: e.target.value, vehicleId: '' })}
+                options={[{ value: '', label: 'Own / Unassigned' }, ...transporters.map((t) => ({ value: t.id, label: t.name }))]}
+              />
+              <Select
+                label="Saved Vehicle"
+                disabled={!canEditPickup}
+                value={form.vehicleId}
+                onChange={(e) => {
+                  const v = transporterVehicles.find((x) => x.id === e.target.value);
+                  setForm({
+                    ...form,
+                    vehicleId: e.target.value,
+                    transporterId: v?.partyId || form.transporterId,
+                    vehicleNumber: v?.vehicleNumber || form.vehicleNumber,
+                    driverName: v?.driverName || form.driverName,
+                    driverMobile: v?.driverMobile || form.driverMobile,
+                  });
+                }}
+                options={[{ value: '', label: 'Custom / Select vehicle' }, ...transporterVehicles.map((v) => ({ value: v.id, label: `${v.vehicleNumber}${v.driverName ? ` (${v.driverName})` : ''}` }))]}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input label="Vehicle Number" disabled={!canEditPickup} value={form.vehicleNumber} onChange={(e) => setForm({ ...form, vehicleNumber: e.target.value.toUpperCase() })} />
+              <Input label="Driver Name" disabled={!canEditPickup} value={form.driverName} onChange={(e) => setForm({ ...form, driverName: e.target.value })} />
+              <Input label="Driver Mobile" disabled={!canEditPickup} value={form.driverMobile} onChange={(e) => setForm({ ...form, driverMobile: e.target.value })} />
             </div>
             <Select
-              label="Delivery Godown / Mill"
+              label="Destination Godown"
+              required
+              disabled={!canEditPickup}
               value={form.warehouseId}
               onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
               options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
@@ -226,38 +496,201 @@ export default function PickupDetailPage() {
           </div>
         </Card>
 
-        <Card title="3. Weighbridge Verification & Difference" className="lg:col-span-2">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-            <Input label="Ordered Weight (KG)" disabled value={orderedWeightKg.toFixed(3)} className="tabular-nums-slashed" />
-            <Input
-              label="Actual Weighbridge Weight (KG)"
-              type="number"
-              step="0.001"
-              disabled={existing?.status === 'Delivered'}
-              value={form.actualWeightKg}
-              onChange={(e) => setForm({ ...form, actualWeightKg: e.target.value })}
-              className="tabular-nums-slashed font-bold"
-            />
-            <Input
-              label="Ordered vs Received Variance (KG)"
-              disabled
-              value={`${diffKg > 0 ? '+' : ''}${diffKg.toFixed(3)} KG`}
-              className={`tabular-nums-slashed font-bold ${diffKg < 0 ? 'text-danger' : 'text-success'}`}
-            />
+        <Card title="3. Pickup Line Quantities & Weighbridge Verification" className="lg:col-span-2">
+          {isNew ? (
+            <div className="overflow-x-auto rounded border border-border mb-4">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-alt border-b border-border">
+                  <tr>
+                    <th className="p-2 text-left">Variety</th>
+                    <th className="p-2 text-right">Purchased</th>
+                    <th className="p-2 text-right">Remaining to Pick</th>
+                    <th className="p-2 text-right w-40">Pickup Quantity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {(receiptSummary?.lines || []).map((l) => (
+                    <tr key={l.purchaseLineId}>
+                      <td className="p-2 font-medium">{l.product?.name}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{l.orderedQuantity} {l.unit}</td>
+                      <td className="p-2 text-right tabular-nums-slashed font-semibold">{l.remainingToPickQuantity} {l.unit}</td>
+                      <td className="p-2 text-right">
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0"
+                          max={l.remainingToPickQuantity}
+                          value={getLineOrderedQty(l.purchaseLineId, l.remainingToPickQuantity)}
+                          onChange={(e) => setLineQtyMap((prev) => ({ ...prev, [l.purchaseLineId]: e.target.value }))}
+                          className="h-7 w-28 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded border border-border mb-4">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-alt border-b border-border">
+                  <tr>
+                    <th className="p-2 text-left">Variety</th>
+                    <th className="p-2 text-right">Ordered</th>
+                    <th className="p-2 text-right">Ordered (KG)</th>
+                    <th className="p-2 text-right">Actual Qty</th>
+                    <th className="p-2 text-right">Actual (KG)</th>
+                    <th className="p-2 text-right">Variance (KG)</th>
+                    <th className="p-2 text-left">Variance Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {(existing?.lines || []).map((l) => {
+                    const act = deliverForm.lineActuals?.[l.id] || {};
+                    const editableActual = rawStatus === 'IN_TRANSIT' && can('pickups.receive');
+                    return (
+                      <tr key={l.id}>
+                        <td className="p-2 font-medium">{l.productName}</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{l.orderedQuantity} {l.unit}</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{Number(l.orderedWeightKg).toFixed(3)}</td>
+                        <td className="p-2 text-right">
+                          {editableActual ? (
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={act.actualQuantity ?? ''}
+                              onChange={(e) =>
+                                setDeliverForm((prev) => ({
+                                  ...prev,
+                                  lineActuals: {
+                                    ...prev.lineActuals,
+                                    [l.id]: { ...(prev.lineActuals?.[l.id] || {}), actualQuantity: e.target.value },
+                                  },
+                                }))
+                              }
+                              className="h-7 w-24 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                            />
+                          ) : (
+                            <span>{l.actualQuantity !== null ? `${l.actualQuantity} ${l.unit}` : '—'}</span>
+                          )}
+                        </td>
+                        <td className="p-2 text-right tabular-nums-slashed">{l.actualWeightKg !== null ? Number(l.actualWeightKg).toFixed(3) : '—'}</td>
+                        <td className={`p-2 text-right tabular-nums-slashed font-medium ${(l.varianceKg || 0) < 0 ? 'text-danger' : 'text-success'}`}>
+                          {l.varianceKg !== null ? `${l.varianceKg > 0 ? '+' : ''}${Number(l.varianceKg).toFixed(3)}` : '—'}
+                        </td>
+                        <td className="p-2">
+                          {editableActual ? (
+                            <input
+                              type="text"
+                              value={act.varianceReason || ''}
+                              onChange={(e) =>
+                                setDeliverForm((prev) => ({
+                                  ...prev,
+                                  lineActuals: {
+                                    ...prev.lineActuals,
+                                    [l.id]: { ...(prev.lineActuals?.[l.id] || {}), varianceReason: e.target.value },
+                                  },
+                                }))
+                              }
+                              placeholder="Shortage/moisture note..."
+                              className="h-7 w-full rounded border border-border bg-surface px-2 text-xs"
+                            />
+                          ) : (
+                            <span>{l.varianceReason || '—'}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
+            <Input label="Ordered Total (KG)" disabled value={orderedWeightKg.toFixed(3)} className="tabular-nums-slashed" />
+            {!isNew && (
+              <>
+                <Input
+                  label="Delivery Date"
+                  type="date"
+                  disabled={rawStatus !== 'IN_TRANSIT'}
+                  value={deliverForm.deliveryDate}
+                  onChange={(e) => setDeliverForm({ ...deliverForm, deliveryDate: e.target.value })}
+                />
+                <Input
+                  label="Weighbridge Slip #"
+                  disabled={rawStatus !== 'IN_TRANSIT'}
+                  value={deliverForm.weighbridgeSlipNumber}
+                  onChange={(e) => setDeliverForm({ ...deliverForm, weighbridgeSlipNumber: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    label="Gross (KG)"
+                    type="number"
+                    step="0.001"
+                    disabled={rawStatus !== 'IN_TRANSIT'}
+                    value={deliverForm.grossWeightKg}
+                    onChange={(e) => setDeliverForm({ ...deliverForm, grossWeightKg: e.target.value })}
+                  />
+                  <Input
+                    label="Tare (KG)"
+                    type="number"
+                    step="0.001"
+                    disabled={rawStatus !== 'IN_TRANSIT'}
+                    value={deliverForm.tareWeightKg}
+                    onChange={(e) => setDeliverForm({ ...deliverForm, tareWeightKg: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
           </div>
 
-          {existing?.status === 'Delivered' ? (
-            <AttachmentViewer attachments={slips} emptyText="No weighbridge slip uploaded." />
-          ) : (
-            <FileUploader
-              label="Weighbridge Slip / Transit Receipt (Camera supported on mobile)"
-              multiple={false}
-              allowCamera
-              files={slips}
-              onChange={setSlips}
-            />
+          {!isNew && (
+            <div className="space-y-3">
+              {!isCancelled && canAny(['pickups.update', 'pickups.edit', 'pickups.receive']) && (
+                <FileUploader
+                  label="Upload Weighbridge Slip / Delivery Challan (PDF, JPG, PNG)"
+                  multiple={false}
+                  allowCamera
+                  files={[]}
+                  onChange={handleAttachmentUpload}
+                />
+              )}
+              <AttachmentViewer
+                attachments={existing?.attachments || []}
+                emptyText="No weighbridge slips attached."
+                customGetUrl={async (att) => (await fileService.getFileSignedUrl(att.id)).absoluteUrl}
+                onDelete={
+                  !isCancelled && canAny(['pickups.update', 'pickups.edit', 'pickups.receive'])
+                    ? async (att) => {
+                        await dispatch(deletePickupAttachmentThunk({ pickupId: existing.id, attachmentId: att.id })).unwrap();
+                      }
+                    : undefined
+                }
+              />
+            </div>
           )}
         </Card>
+
+        {!isNew && existing?.statusHistory?.length > 0 && (
+          <Card title="4. Status Timeline" className="lg:col-span-2">
+            <div className="space-y-2 text-xs">
+              {existing.statusHistory.map((h) => (
+                <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-3 py-2">
+                  <div>
+                    <Badge status={h.toStatus} className="mr-2" />
+                    <span className="font-medium">{h.note || `${h.fromStatus || 'NEW'} -> ${h.toStatus}`}</span>
+                  </div>
+                  <span className="text-muted">
+                    {h.changedBy?.name || 'System'} • {formatDateTime(h.changedAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
       </div>
 
       <ConfirmDialog
@@ -265,10 +698,83 @@ export default function PickupDetailPage() {
         onClose={() => setDeliverConfirm(false)}
         onConfirm={handleConfirmDelivery}
         loading={saving}
-        title="Confirm Delivery & Stock Inward"
-        message={`Mark ${existing?.pickupNumber} as Delivered with actual weight ${Number(form.actualWeightKg || 0).toFixed(3)} KG? Stock in ${warehouses.find((w) => w.id === form.warehouseId)?.name || 'Godown'} will increase once by this exact weight.`}
+        title="Confirm Delivery & Stock Receipt"
+        message={`Mark ${existing?.pickupNumber} as Delivered? Stock in ${existing?.warehouseName || 'Godown'} will increase atomically by the line actual weights.`}
         confirmLabel="Confirm Delivery"
       />
+
+      <ConfirmDialog
+        open={cancelOpen}
+        onClose={() => setCancelOpen(false)}
+        onConfirm={async (reason) => {
+          setSaving(true);
+          try {
+            await dispatch(cancelPickupThunk({ id: existing.id, reason })).unwrap();
+            setCancelOpen(false);
+          } finally {
+            setSaving(false);
+          }
+        }}
+        loading={saving}
+        title="Cancel Active Pickup"
+        message={`Cancel ${existing?.pickupNumber}? Remaining quantity on the purchase will become available for scheduling again.`}
+        confirmLabel="Cancel Pickup"
+        confirmVariant="danger"
+        requireReason
+      />
+
+      <Modal open={correctOpen} onClose={() => setCorrectOpen(false)} title="Owner Receipt Correction" size="lg">
+        <div className="space-y-3 text-xs">
+          <p className="text-muted">
+            Appends a new <code>PICKUP_RECEIPT</code> and reverses prior receipt movement(s) inside one transaction. Fails if stock was already dispatched.
+          </p>
+          <div className="overflow-x-auto rounded border border-border">
+            <table className="w-full text-xs">
+              <thead className="bg-surface-alt border-b border-border">
+                <tr>
+                  <th className="p-2 text-left">Variety</th>
+                  <th className="p-2 text-right">Previous Qty</th>
+                  <th className="p-2 text-right">Corrected Qty</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {(existing?.lines || []).map((l) => {
+                  const act = deliverForm.lineActuals?.[l.id] || {};
+                  return (
+                    <tr key={l.id}>
+                      <td className="p-2 font-medium">{l.productName}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{l.actualQuantity} {l.unit}</td>
+                      <td className="p-2 text-right">
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0"
+                          value={act.actualQuantity ?? ''}
+                          onChange={(e) =>
+                            setDeliverForm((prev) => ({
+                              ...prev,
+                              lineActuals: {
+                                ...prev.lineActuals,
+                                [l.id]: { ...(prev.lineActuals?.[l.id] || {}), actualQuantity: e.target.value },
+                              },
+                            }))
+                          }
+                          className="h-7 w-28 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <Input label="Correction Reason" required value={correctReason} onChange={(e) => setCorrectReason(e.target.value)} placeholder="Explain weighbridge typo or audit adjustment..." />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setCorrectOpen(false)}>Close</Button>
+            <Button loading={saving} onClick={handleCorrectReceipt}>Apply Correction</Button>
+          </div>
+        </div>
+      </Modal>
     </form>
   );
 }

@@ -1,14 +1,31 @@
-import { SEED_CUSTOMERS } from '@/dummyData/customers';
-import { SEED_PRODUCTS } from '@/dummyData/products';
-import { SEED_WAREHOUSES } from '@/dummyData/warehouses';
 import { createSeededRng, seededInt, dateDaysAgo } from '@/dummyData/seedRandom';
 import { formatVoucherNumber } from '@/utils/formatters';
 import { COMPANY_STATE_CODE, PAYMENT_MODES, VOUCHER_PREFIXES } from '@/utils/constants';
 
+// Minimal local fixtures for unbuilt M6 Sales dummy seed generation
+const SEED_CUSTOMERS = [
+  { id: 'cust-1', billingAddress: 'Nagpur Sitabuldi Wholesale Market, MH', shippingAddress: 'Nagpur Sitabuldi Wholesale Market, MH', stateCode: '27', gstin: '27AABCA2200F1Z1' },
+  { id: 'cust-2', billingAddress: 'Pune Market Yard Gultekdi, MH', shippingAddress: 'Pune Market Yard Gultekdi, MH', stateCode: '27', gstin: '27AABCB2241G1Z2' },
+  { id: 'cust-3', billingAddress: 'Hyderabad Begum Bazar, TS', shippingAddress: 'Hyderabad Begum Bazar, TS', stateCode: '36', gstin: '36AABCC2282H1Z3' },
+  { id: 'cust-4', billingAddress: 'Raipur Gudhiyari Road, CG', shippingAddress: 'Raipur Gudhiyari Road, CG', stateCode: '22', gstin: '22AABCD2323I1Z4' },
+  { id: 'cust-5', billingAddress: 'Amravati Rajkamal Chowk, MH', shippingAddress: 'Amravati Rajkamal Chowk, MH', stateCode: '27', gstin: '27AABCE2364J1Z5' },
+  { id: 'cust-6', billingAddress: 'Thane APMC Vashi Sector 19, MH', shippingAddress: 'Thane APMC Vashi Sector 19, MH', stateCode: '27', gstin: '27AABCF2405K1Z6' },
+];
+
+const FINISHED_PRODUCTS = [
+  { id: 'prd-5', name: 'HMT Kolam Raw Rice', category: 'Raw Rice', hsn: '100630', gstRate: 5, defaultRatePerQuintalPaise: 465000 },
+  { id: 'prd-6', name: 'Sona Masoori Raw Rice', category: 'Raw Rice', hsn: '100630', gstRate: 5, defaultRatePerQuintalPaise: 485000 },
+  { id: 'prd-8', name: '1121 Steam Basmati Rice', category: 'Basmati Rice', hsn: '100630', gstRate: 5, defaultRatePerQuintalPaise: 840000 },
+  { id: 'prd-18', name: 'Chana Dal Sortex', category: 'Chana Dal', hsn: '071320', gstRate: 5, defaultRatePerQuintalPaise: 725000 },
+  { id: 'prd-21', name: 'Moong Dal Dhuli (Yellow)', category: 'Moong Dal', hsn: '071331', gstRate: 5, defaultRatePerQuintalPaise: 985000 },
+  { id: 'prd-26', name: 'Toor Dal Fatka (Polished)', category: 'Toor Dal', hsn: '071360', gstRate: 5, defaultRatePerQuintalPaise: 1290000 },
+];
+
+const SEED_WAREHOUSES = [{ id: 'wh-1' }, { id: 'wh-2' }, { id: 'wh-3' }];
+
 function buildInvoices() {
   const rng = createSeededRng(4004);
-  // Finished goods (rice, wheat, dals, by-products)
-  const finishedProducts = SEED_PRODUCTS.slice(4);
+  const finishedProducts = FINISHED_PRODUCTS;
   const invoices = [];
 
   // 60 invoices:

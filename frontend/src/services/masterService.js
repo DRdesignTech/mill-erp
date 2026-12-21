@@ -460,4 +460,9 @@ export const masterService = {
 
   commitPartyImport: (batchId) =>
     apiRequest(`${API_ENDPOINTS.PARTY_IMPORT}/${batchId}/commit`, { method: 'POST' }),
+
+  lookupVehicles: (params = {}) =>
+    apiRequest(`${API_ENDPOINTS.LOOKUPS.VEHICLES}${buildQueryString(params)}`, {
+      method: 'GET',
+    }),
 };

@@ -11,6 +11,7 @@ import {
   fetchImportBatchByIdThunk,
 } from '@/store/thunks/purchaseImportThunks';
 import { pushToast } from '@/store/actions';
+import { TODAY_ISO } from '@/utils/constants';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
@@ -33,6 +34,8 @@ export default function ExcelUploadPage() {
   const [files, setFiles] = useState([]);
   const [vendorId, setVendorId] = useState('');
   const [templateId, setTemplateId] = useState('');
+  const [defaultDate, setDefaultDate] = useState(TODAY_ISO);
+  const [groupingMode, setGroupingMode] = useState('PER_ROW');
   const [note, setNote] = useState('');
   const [activeBatchId, setActiveBatchId] = useState(null);
   const [duplicatePrompt, setDuplicatePrompt] = useState(null);
@@ -75,6 +78,8 @@ export default function ExcelUploadPage() {
           files: rawFiles,
           vendorId: vendorId || undefined,
           templateId: templateId || undefined,
+          defaultDate: defaultDate || undefined,
+          groupingMode: groupingMode || undefined,
           note: note.trim() || undefined,
           confirmDuplicateFile,
         })
@@ -118,16 +123,33 @@ export default function ExcelUploadPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card title="1. Upload File(s) & Optional Hints" className="lg:col-span-2">
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <Select
-                label="Vendor Hint (optional — leave blank for multi-vendor sheets)"
+                label="Vendor Hint (optional)"
                 placeholder="Auto-detect from Excel columns / header"
                 value={vendorId}
                 onChange={(e) => setVendorId(e.target.value)}
                 options={vendors.map((v) => ({ value: v.id, label: `${v.name} (${v.code})` }))}
               />
+              <Input
+                label="Default Purchase Date"
+                type="date"
+                value={defaultDate}
+                onChange={(e) => setDefaultDate(e.target.value)}
+                helperText="Used when sheet has no Date column"
+              />
               <Select
-                label="Saved Mapping Template (optional)"
+                label="Grouping Mode"
+                value={groupingMode}
+                onChange={(e) => setGroupingMode(e.target.value)}
+                options={[
+                  { value: 'PER_ROW', label: 'One Purchase per Row' },
+                  { value: 'BY_BILL_NUMBER', label: 'Group by Vendor + Bill #' },
+                  { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date' },
+                ]}
+              />
+              <Select
+                label="Saved Template (optional)"
                 placeholder="Auto-detect column headers"
                 value={templateId}
                 onChange={(e) => setTemplateId(e.target.value)}
@@ -224,6 +246,11 @@ export default function ExcelUploadPage() {
                     <p className="text-muted">
                       Progress: {f.progressPercent ?? 0}% • Total: {f.totalRows || 0} • Valid: {f.validRows || 0} • Warnings: {f.warningRows || 0} • Errors: {f.errorRows || 0}
                     </p>
+                    {needsMap && f.detectedHeaderInfo?.sheets?.[0]?.missingFields?.length > 0 && (
+                      <p className="text-warning mt-0.5">
+                        Needs mapping for: {f.detectedHeaderInfo.sheets[0].missingFields.join(', ')}
+                      </p>
+                    )}
                     {f.failureMessage && <p className="text-danger mt-0.5">{f.failureMessage}</p>}
                   </div>
                   <div className="flex items-center gap-2">

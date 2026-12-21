@@ -12,7 +12,15 @@ const emptyToUndefined = (v) => (v === '' ? undefined : v);
 const decimalOrNumber = z.union([z.string().trim().min(1), z.number()]);
 const idParamSchema = z.object({ id: z.string().uuid('Invalid policy ID') });
 
-const APPROVAL_ENTITY_TYPES = ['PURCHASE', 'PURCHASE_RETURN', 'RECEIPT', 'PAYMENT', 'SALES_INVOICE', 'EXPENSE'];
+const APPROVAL_ENTITY_TYPES = [
+  'PURCHASE',
+  'PURCHASE_RETURN',
+  'STOCK_ADJUSTMENT',
+  'RECEIPT',
+  'PAYMENT',
+  'SALES_INVOICE',
+  'EXPENSE',
+];
 
 const inboxQuerySchema = z.object({
   page: z.coerce.number().int().positive().optional(),
@@ -56,6 +64,7 @@ const updatePolicySchema = z.object({
 const APPROVER_PERMS = [
   'purchases.approve',
   'purchases.return.approve',
+  'inventory.adjustment.approve',
   'receipts.approve',
   'payments.approve',
   'expenses.approve',

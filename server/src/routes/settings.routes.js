@@ -66,6 +66,24 @@ const updateSettingsSchema = z.object({
       workerStaleLockSeconds: z.coerce.number().int().min(10).max(3600).optional(),
     })
     .optional(),
+  pickups: z
+    .object({
+      varianceFlagPercent: z.coerce.number().min(0).max(100).optional(),
+      varianceFlagKg: z.coerce.number().min(0).max(100000).optional(),
+      weighbridgeToleranceKg: z.coerce.number().min(0).max(10000).optional(),
+      overdueAfterDays: z.coerce.number().int().min(0).max(365).optional(),
+      enforceVehicleSingleActive: z.boolean().optional(),
+      attachmentMaxMb: z.coerce.number().positive().max(50).optional(),
+    })
+    .optional(),
+  inventory: z
+    .object({
+      enabled: z.boolean().optional(),
+      allowNegativeStock: z.boolean().optional(),
+      lowStockCheckIntervalMinutes: z.coerce.number().int().min(1).max(1440).optional(),
+      overdueCheckIntervalMinutes: z.coerce.number().int().min(1).max(1440).optional(),
+    })
+    .optional(),
   versions: z
     .object({
       company: z.coerce.number().int().positive().optional(),
@@ -73,6 +91,8 @@ const updateSettingsSchema = z.object({
       purchase: z.coerce.number().int().positive().optional(),
       approval: z.coerce.number().int().positive().optional(),
       import: z.coerce.number().int().positive().optional(),
+      pickups: z.coerce.number().int().positive().optional(),
+      inventory: z.coerce.number().int().positive().optional(),
     })
     .optional(),
 });

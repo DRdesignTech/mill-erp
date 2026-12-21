@@ -26,6 +26,7 @@ import {
   deletePurchaseAttachmentThunk,
   downloadPurchaseAttachmentThunk,
 } from '@/store/thunks/purchaseThunks';
+import { fetchPurchaseReceiptSummaryThunk } from '@/store/thunks/pickupThunks';
 import { pushToast } from '@/store/actions';
 import { buildPurchaseJournal } from '@/utils/accounting';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
@@ -52,7 +53,10 @@ export default function PurchaseDetailPage() {
   });
   const loading = useSelector((state) => state.purchases.loading);
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
-  const pickups = useSelector((state) => state.pickups.pickups.filter((pk) => pk.purchaseId === id));
+  const receiptSummary = useSelector((state) =>
+    state.pickups.purchaseReceiptSummary?.purchaseId === id ? state.pickups.purchaseReceiptSummary : null
+  );
+  const pickups = receiptSummary?.pickups || [];
 
   const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'duplicateSubmit'
   const [busy, setBusy] = useState(false);
@@ -60,6 +64,12 @@ export default function PurchaseDetailPage() {
   useEffect(() => {
     if (id) dispatch(fetchPurchaseByIdThunk(id));
   }, [dispatch, id]);
+
+  useEffect(() => {
+    if (id && (purchase?.status === 'Approved' || purchase?.rawStatus === 'APPROVED')) {
+      dispatch(fetchPurchaseReceiptSummaryThunk(id));
+    }
+  }, [dispatch, id, purchase?.status, purchase?.rawStatus]);
 
   const vendor = purchase?.vendor || (purchase ? vendorsMap[purchase.vendorId] : null);
 
@@ -248,7 +258,41 @@ export default function PurchaseDetailPage() {
             title={purchase.journalEntry?.entryNumber ? `Posted Journal (${purchase.journalEntry.entryNumber})` : 'Accounting Journal Impact'}
           />
 
-          <Card title="Linked Material Pickups" subtitle={`${pickups.length} pickup(s) linked to this purchase`}>
+          <Card
+            title="Linked Material Pickups & Receipt Progress"
+            subtitle={`${pickups.length} pickup(s) linked to this purchase`}
+            action={
+              (purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && can('pickups.create') && (
+                <Button size="xs" icon={LuTruck} onClick={() => navigate(`/pickups/new?purchaseId=${purchase.id}`)}>
+                  Schedule Pickup
+                </Button>
+              )
+            }
+          >
+            {receiptSummary?.lines?.length > 0 && (
+              <div className="overflow-x-auto rounded border border-border mb-3">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-alt border-b border-border">
+                    <tr>
+                      <th className="p-2 text-left">Variety</th>
+                      <th className="p-2 text-right">Ordered (KG)</th>
+                      <th className="p-2 text-right">Delivered (KG)</th>
+                      <th className="p-2 text-right">Remaining (KG)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {receiptSummary.lines.map((rl) => (
+                      <tr key={rl.purchaseLineId}>
+                        <td className="p-2 font-medium">{rl.product?.name}</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{rl.orderedWeightKg}</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{rl.deliveredActualWeightKg}</td>
+                        <td className="p-2 text-right font-semibold tabular-nums-slashed">{rl.remainingToPickWeightKg}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {pickups.length === 0 ? (
               <p className="text-xs text-muted">No pickups scheduled yet for this purchase.</p>
             ) : (
@@ -261,7 +305,9 @@ export default function PurchaseDetailPage() {
                   >
                     <div>
                       <span className="font-bold">{pk.pickupNumber}</span>
-                      <span className="text-muted ml-2">{pk.pickupPerson} • {pk.vehicleNumber}</span>
+                      <span className="text-muted ml-2">
+                        {pk.pickupPersonName || pk.pickupPerson} • {pk.vehicleNumber || 'No vehicle'}
+                      </span>
                     </div>
                     <Badge status={pk.status} />
                   </div>

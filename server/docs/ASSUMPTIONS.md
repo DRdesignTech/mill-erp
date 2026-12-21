@@ -91,3 +91,18 @@
 8. **Vendor Excel Onboarding & Open Questions**:
    - Standard template downloadable from `GET /api/v1/imports/purchases/sample-template`.
    - Open for client confirmation: (a) whether to bundle LibreOffice (`libreoffice-calc`) in production for legacy `.xls` files; (b) confirm 163 seeded Hinglish column synonyms (`Bori`, `Bhav`, `Hamali`, `Jins`, `Rakam`, `Tarikh`); (c) confirm `import.requireDifferentApprover` (`false` default so PM can import & approve PE uploads, or `true` if dual-control is mandatory even on PM uploads).
+
+---
+
+## M5 — Pickup & Inventory Assumptions & Open Questions
+
+1. **Sequential Pickup State Machine (`PENDING -> PICKED_UP -> IN_TRANSIT -> DELIVERED`)**: Enforced strict sequential progression without skipping directly from `PENDING` to `IN_TRANSIT` or `DELIVERED`, and prevented cancelling a `DELIVERED` pickup (Owner must use `POST /pickups/:id/correct-receipt` to adjust erroneous delivered weights).
+2. **Delivered Receipt Correction Sequencing**: `correctDeliveredReceipt` inserts replacement `PICKUP_RECEIPT` movements before `REVERSAL` movements inside one atomic transaction so reducing an earlier receipt (e.g. `1000kg -> 900kg` when `800kg` remains) succeeds cleanly whenever net post-correction stock is non-negative, while still failing with `409 INSUFFICIENT_STOCK_TO_REVERSE` if net stock would drop below zero.
+3. **Synchronous + Queued Threshold Evaluation**: Outward & inward movements trigger threshold evaluation immediately inside the movement transaction via `stockService.registerPostMovementHook`, ensuring `OPEN`/`RESOLVED` alerts and domain events reflect immediately, while M4's `LOW_STOCK_CHECK` and `PICKUP_OVERDUE` background jobs also run periodically.
+4. **Stock Adjustment Policy Units**: Reuses `approval_policies` (`entityType = 'STOCK_ADJUSTMENT'`) matching `totalWeightKg` (`<= 100` kg -> Level 1 `PM`; `> 100` kg -> `PM -> OW`), clamped to `100.01` when weights fall in `(100.000, 100.005]` so fractional excess over 100 kg always triggers Tier 2 escalation.
+5. **Dual-Permission Compatibility**: Preserved M0/M1 keys (`pickups.edit`, `inventory.create`, `inventory.edit`, `production.view/edit`) alongside M5 granular keys (`pickups.update`, `pickups.receive`, `pickups.cancel`, `pickups.receipt.correct`, `pickups.history.view`, `pickups.view.all`, `inventory.ledger.view`, `inventory.dispatch`, `inventory.transfer`, `inventory.adjustment.*`, `inventory.document.reverse`, `inventory.openingstock.post`, `inventory.thresholds.manage`, `inventory.settings.manage`). Changing `inventory.allowNegativeStock` is restricted strictly to `OW` (Owner).
+6. **Client Confirmation Items (M5)**:
+   - Confirm variance flagging thresholds (`pickups.varianceFlagPercent = 2%`, `pickups.varianceFlagKg = 100 KG`) and weighbridge tolerance (`pickups.weighbridgeToleranceKg = 25 KG`).
+   - Confirm single-active-vehicle constraint (`pickups.enforceVehicleSingleActive = true` across `PENDING`/`PICKED_UP`/`IN_TRANSIT`).
+   - Confirm `overdueAfterDays = 2` default and whether `expectedDeliveryDate` is mandatory on pickup creation (currently optional).
+   - Confirm adjustment approval threshold (`<= 100 kg` Purchase Manager only; `> 100 kg` Purchase Manager -> Owner).

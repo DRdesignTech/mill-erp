@@ -25,6 +25,7 @@ const {
 
 const IMPORT_JOB_TYPE = 'PURCHASE_IMPORT_PROCESS';
 const WORKER_TX_OPTS = { maxWait: 10000, timeout: 60000 };
+const DOC_SHEET_NAME_REGEX = /^(instructions?|guide|help|readme|notes?)$/i;
 
 async function syncBatchStatus(tx, batchId) {
   const files = await tx.purchaseImportFile.findMany({
@@ -107,7 +108,13 @@ function extractRawAndMappedForRow(cells, detection, { fileVendorId, template, e
 
 async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
   const payload = job.payload || job || {};
-  const { fileId, explicitMapping = null, templateIdOverride = null, groupingMode = null } = payload;
+  const {
+    fileId,
+    explicitMapping = null,
+    templateIdOverride = null,
+    groupingMode = null,
+    defaultDate = null,
+  } = payload;
   if (!fileId) {
     throw new Error('Job payload missing fileId');
   }
@@ -120,6 +127,10 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
   if (fileRec.status === 'CANCELLED' || fileRec.status === 'COMPLETED') {
     return { skipped: true, reason: `FILE_${fileRec.status}` };
   }
+
+  const priorUploadOptions = fileRec.detectedHeaderInfo?.uploadOptions || {};
+  const effectiveDefaultDate = explicitMapping?.defaultDate || defaultDate || priorUploadOptions.defaultDate || null;
+  const effectiveGroupingOverride = groupingMode || explicitMapping?.groupingMode || priorUploadOptions.groupingMode || null;
 
   await prisma.purchaseImportFile.update({
     where: { id: fileId },
@@ -244,14 +255,25 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
       headerBlockLabels: settings.import.headerBlockLabels,
       template: candidateTpl,
       fileVendorId: fileRec.vendorId,
+      defaultDate: effectiveDefaultDate,
       explicitMapping: sheetExplicit,
     });
     return { sheet, detection };
   });
 
-  const sheetsNeedingMapping = sheetDetections.filter((sd) => sd.detection.needsMapping);
+  // Ignore non-data helper tabs (e.g. "Instructions") when at least one mapped data sheet exists
+  const mappedDataSheets = sheetDetections.filter(
+    (sd) => !DOC_SHEET_NAME_REGEX.test(String(sd.sheet.sheetName || '').trim()) || sd.detection.headerScore > 0
+  );
+  const activeSheetDetections = mappedDataSheets.length > 0 ? mappedDataSheets : sheetDetections;
+
+  const sheetsNeedingMapping = activeSheetDetections.filter((sd) => sd.detection.needsMapping);
   const detectedHeaderInfo = {
-    sheets: sheetDetections.map(({ sheet, detection }) => ({
+    uploadOptions: {
+      ...(effectiveDefaultDate ? { defaultDate: effectiveDefaultDate } : {}),
+      ...(effectiveGroupingOverride ? { groupingMode: effectiveGroupingOverride } : {}),
+    },
+    sheets: activeSheetDetections.map(({ sheet, detection }) => ({
       sheetName: sheet.sheetName,
       date1904: Boolean(workbookMeta.date1904),
       rowCount: sheet.rows.length,
@@ -319,17 +341,16 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
   });
   const importedGroupKeySet = new Set(existingImportedGroups.map((g) => g.groupKey));
 
-  const effectiveGroupingMode = groupingMode
-    || explicitMapping?.groupingMode
+  const effectiveGroupingMode = effectiveGroupingOverride
     || preferredTemplate?.groupingMode
     || 'PER_ROW';
 
   const stagedSkippedRows = [];
   const rowDrafts = [];
   const explicitDefaultVendorId = explicitMapping?.defaultVendorId || null;
-  const explicitDefaultDate = explicitMapping?.defaultDate || null;
+  const explicitDefaultDate = effectiveDefaultDate;
 
-  for (const { sheet, detection } of sheetDetections) {
+  for (const { sheet, detection } of activeSheetDetections) {
     const dataRows = sheet.rows.slice(detection.dataStartRowIndex);
     // Trim trailing completely blank rows so spreadsheets with empty trailing styling don't inflate counts
     let lastNonEmptyIdx = dataRows.length - 1;
@@ -343,6 +364,9 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
       if (idx > 0 && idx % 500 === 0 && touchHeartbeat) {
         await touchHeartbeat();
       }
+      const overriddenCells = explicitMapping?.rowOverrides?.[sheet.sheetName]?.[String(r.rowNumber)];
+      const effectiveCells = Array.isArray(overriddenCells) ? overriddenCells : r.cells;
+
       if (r.isHidden) {
         stagedSkippedRows.push({
           id: crypto.randomUUID(),
@@ -356,7 +380,7 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
         });
         continue;
       }
-      if (isBlankRow(r.cells)) {
+      if (isBlankRow(effectiveCells)) {
         stagedSkippedRows.push({
           id: crypto.randomUUID(),
           fileId,
@@ -369,7 +393,7 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
         });
         continue;
       }
-      if (isSummaryRow(r.cells, detection.columnMapping)) {
+      if (isSummaryRow(effectiveCells, detection.columnMapping)) {
         stagedSkippedRows.push({
           id: crypto.randomUUID(),
           fileId,
@@ -388,7 +412,13 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
         continue;
       }
 
-      const { rawData, mappedInput } = extractRawAndMappedForRow(r.cells, detection, {
+      const { rawData } = extractRawAndMappedForRow(r.cells, detection, {
+        fileVendorId: fileRec.vendorId,
+        template: preferredTemplate,
+        explicitDefaultVendorId,
+        explicitDefaultDate,
+      });
+      const { mappedInput } = extractRawAndMappedForRow(effectiveCells, detection, {
         fileVendorId: fileRec.vendorId,
         template: preferredTemplate,
         explicitDefaultVendorId,
@@ -520,7 +550,7 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
   }
 
   totalRows += importedRows;
-  const usedTemplateId = sheetDetections.find((sd) => sd.detection.usedTemplateId)?.detection.usedTemplateId || fileRec.templateId || null;
+  const usedTemplateId = activeSheetDetections.find((sd) => sd.detection.usedTemplateId)?.detection.usedTemplateId || fileRec.templateId || null;
 
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`
@@ -558,7 +588,7 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
     await tx.purchaseImportFile.update({
       where: { id: fileId },
       data: {
-        sheetCount: worksheets.length,
+        sheetCount: activeSheetDetections.length,
         templateId: usedTemplateId,
         detectedHeaderInfo,
         status: nextFileStatus,
@@ -652,9 +682,7 @@ async function onImportJobFailed(job, err) {
 }
 
 function registerPurchaseImportWorkerHandlers() {
-  registerJobHandler(IMPORT_JOB_TYPE, processPurchaseImportFileJob, {
-    onFailed: onImportJobFailed,
-  });
+  registerJobHandler(IMPORT_JOB_TYPE, processPurchaseImportFileJob, onImportJobFailed);
 }
 
 // Auto-register when module is required

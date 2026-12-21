@@ -61,7 +61,7 @@ export async function downloadSampleImportTemplate() {
 }
 
 export async function uploadPurchaseImportBatch(
-  { files, vendorId, templateId, note, confirmDuplicateFile },
+  { files, vendorId, templateId, defaultDate, groupingMode, note, confirmDuplicateFile },
   idempotencyKey
 ) {
   const formData = new FormData();
@@ -70,6 +70,8 @@ export async function uploadPurchaseImportBatch(
   });
   if (vendorId) formData.append('vendorId', vendorId);
   if (templateId) formData.append('templateId', templateId);
+  if (defaultDate) formData.append('defaultDate', defaultDate);
+  if (groupingMode) formData.append('groupingMode', groupingMode);
   if (note) formData.append('note', note);
   if (confirmDuplicateFile) formData.append('confirmDuplicateFile', 'true');
 

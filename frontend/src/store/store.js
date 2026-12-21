@@ -99,6 +99,21 @@ function loadPersistedState() {
       parsed.purchaseImports.uploading = false;
       parsed.purchaseImports.actionLoading = false;
     }
+    if (parsed.pickups) {
+      parsed.pickups.pickups = Array.isArray(parsed.pickups.pickups) ? parsed.pickups.pickups : [];
+      parsed.pickups.loading = false;
+      parsed.pickups.saving = false;
+    }
+    if (parsed.inventory) {
+      parsed.inventory.stockOverview = Array.isArray(parsed.inventory.stockOverview) ? parsed.inventory.stockOverview : [];
+      parsed.inventory.byWarehouse = Array.isArray(parsed.inventory.byWarehouse) ? parsed.inventory.byWarehouse : [];
+      parsed.inventory.ledger = Array.isArray(parsed.inventory.ledger) ? parsed.inventory.ledger : [];
+      parsed.inventory.documents = Array.isArray(parsed.inventory.documents) ? parsed.inventory.documents : [];
+      parsed.inventory.thresholds = Array.isArray(parsed.inventory.thresholds) ? parsed.inventory.thresholds : [];
+      parsed.inventory.alerts = Array.isArray(parsed.inventory.alerts) ? parsed.inventory.alerts : [];
+      parsed.inventory.loading = false;
+      parsed.inventory.saving = false;
+    }
     // Restore active login session only from sessionStorage
     parsed.auth = {
       currentUser: sessionAuth?.currentUser || null,

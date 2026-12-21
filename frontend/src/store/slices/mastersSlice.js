@@ -1,9 +1,4 @@
 import { createSlice, createEntityAdapter } from '@reduxjs/toolkit';
-import { SEED_VENDORS } from '@/dummyData/vendors';
-import { SEED_CUSTOMERS } from '@/dummyData/customers';
-import { SEED_TRANSPORTERS } from '@/dummyData/transporters';
-import { SEED_PRODUCTS } from '@/dummyData/products';
-import { SEED_WAREHOUSES } from '@/dummyData/warehouses';
 import { PRODUCT_CATEGORIES } from '@/utils/constants';
 import { resetDemoAction } from '@/store/actions';
 import {
@@ -34,11 +29,11 @@ export const productsAdapter = createEntityAdapter();
 export const warehousesAdapter = createEntityAdapter();
 
 const getInitialState = () => ({
-  vendors: vendorsAdapter.setAll(vendorsAdapter.getInitialState(), SEED_VENDORS),
-  customers: customersAdapter.setAll(customersAdapter.getInitialState(), SEED_CUSTOMERS),
-  transporters: transportersAdapter.setAll(transportersAdapter.getInitialState(), SEED_TRANSPORTERS),
-  products: productsAdapter.setAll(productsAdapter.getInitialState(), SEED_PRODUCTS),
-  warehouses: warehousesAdapter.setAll(warehousesAdapter.getInitialState(), SEED_WAREHOUSES),
+  vendors: vendorsAdapter.getInitialState(),
+  customers: customersAdapter.getInitialState(),
+  transporters: transportersAdapter.getInitialState(),
+  products: productsAdapter.getInitialState(),
+  warehouses: warehousesAdapter.getInitialState(),
   categories: [...PRODUCT_CATEGORIES],
   categoryItems: [],
   vendorTypes: [],
