@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
+import { getFieldIcon } from '@/components/ui/modalFieldPresentation';
 
 function ConfirmDialogBody({
   onClose,
@@ -16,6 +17,7 @@ function ConfirmDialogBody({
 }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  const ReasonIcon = getFieldIcon(reasonLabel);
 
   const handleConfirm = () => {
     if (requireReason && !reason.trim()) {
@@ -45,7 +47,8 @@ function ConfirmDialogBody({
       <p className="text-sm text-main">{message}</p>
       {requireReason && (
         <div className="mt-3">
-          <label className="text-xs font-medium text-main block mb-1">
+          <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-main">
+            {ReasonIcon && <ReasonIcon className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />}
             {reasonLabel} <span className="text-danger">*</span>
           </label>
           <textarea

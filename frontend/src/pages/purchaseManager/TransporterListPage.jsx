@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTruck, LuPower, LuPowerOff, LuLoader, LuRefreshCw, LuClipboardList } from 'react-icons/lu';
 import {
   transportersSelectors,
   fetchPartiesThunk,
@@ -30,9 +30,12 @@ export default function TransporterListPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', contactPerson: '', mobile: '', gstin: '', address: '', vehicleNumber: '', driverName: '' });
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // Vehicles management modal
   const [vehiclesModalParty, setVehiclesModalParty] = useState(null);
+  const [vehiclesByParty, setVehiclesByParty] = useState({});
+  const [listVehiclesLoading, setListVehiclesLoading] = useState(false);
   const [vehiclesList, setVehiclesList] = useState([]);
   const [vehiclesLoading, setVehiclesLoading] = useState(false);
   const [vehForm, setVehForm] = useState({ id: null, vehicleNumber: '', vehicleType: '12-Wheeler Truck', driverName: '', driverMobile: '' });
@@ -41,6 +44,33 @@ export default function TransporterListPage() {
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
   }, [dispatch]);
+
+  useEffect(() => {
+    if (!transporters.length) return;
+    let cancelled = false;
+    setListVehiclesLoading(true);
+    Promise.all(
+      transporters.map((t) =>
+        masterService
+          .listPartyVehicles(t.id)
+          .then((list) => [t.id, Array.isArray(list) ? list : []])
+          .catch(() => [t.id, t.vehicles || []])
+      )
+    )
+      .then((entries) => {
+        if (!cancelled) {
+          setVehiclesByParty(Object.fromEntries(entries));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setListVehiclesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [transporters]);
 
   const loadVehicles = useCallback(async (party) => {
     if (!party?.id || !/^[0-9a-f-]{36}$/i.test(party.id)) {
@@ -69,6 +99,7 @@ export default function TransporterListPage() {
   }, [transporters, filters.q]);
 
   const openModal = (t = null) => {
+    setFormError('');
     if (t) {
       setForm({
         ...t,
@@ -84,6 +115,7 @@ export default function TransporterListPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
+    setFormError('');
     setSaving(true);
     try {
       const saved = await dispatch(saveTransporterThunk(form)).unwrap();
@@ -103,7 +135,12 @@ export default function TransporterListPage() {
       dispatch(pushToast({ type: 'success', message: `${saved.name} saved.` }));
       setOpen(false);
     } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save transporter.' }));
+      const fieldMsg = Array.isArray(err?.fields) && err.fields.length
+        ? err.fields.map((f) => f.message).join(' • ')
+        : '';
+      const msg = fieldMsg || err?.message || 'Failed to save transporter.';
+      setFormError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
     } finally {
       setSaving(false);
     }
@@ -155,23 +192,20 @@ export default function TransporterListPage() {
     }
   };
 
-  const handleActivateVehicle = async (vehicleId) => {
-    if (!vehiclesModalParty?.id) return;
-    try {
-      await masterService.activatePartyVehicle(vehiclesModalParty.id, vehicleId);
-      dispatch(pushToast({ type: 'success', message: 'Vehicle activated.' }));
-      await loadVehicles(vehiclesModalParty);
-      dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }));
-    } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to activate vehicle.' }));
-    }
-  };
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [deactivating, setDeactivating] = useState(false);
 
   const handleToggleStatus = async (r) => {
-    const activate = r.status !== 'Active';
+    if (r.status === 'Active') {
+      setDeactivateReason('');
+      setDeactivateTarget(r);
+      return;
+    }
     try {
-      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
-      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate: true })).unwrap();
+      try { localStorage.removeItem(`transporter_deactivate_reason_${r.id}`); } catch {}
+      dispatch(pushToast({ type: 'success', message: `${r.name} activated.` }));
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
@@ -195,16 +229,17 @@ export default function TransporterListPage() {
     trpCol({
       key: 'vehicles',
       label: 'Vehicles & Drivers',
-      cellClassName: '!whitespace-normal',
-      render: (r) => (
-        <div className="flex flex-wrap gap-1">
-          {r.vehicles.map((v) => (
-            <span key={v.vehicleNumber} className="inline-flex items-center gap-1 rounded bg-surface-alt border border-border px-1.5 py-0.5 text-[11px] whitespace-nowrap">
-              <LuTruck className="h-3 w-3 text-muted shrink-0" /> {v.vehicleNumber} ({v.driverName})
-            </span>
-          ))}
-        </div>
-      ),
+      render: (r) => {
+        if (listVehiclesLoading && !(r.id in vehiclesByParty)) {
+          return <LuLoader className="h-3.5 w-3.5 animate-spin text-muted" />;
+        }
+        const list = vehiclesByParty[r.id] ?? r.vehicles ?? [];
+        if (!list.length) return <span className="text-xs text-muted">—</span>;
+        const summary = list
+          .map((v) => `${v.vehicleType || v.type || v.vehicleNumber}${v.driverName ? ` (${v.driverName})` : ''}`)
+          .join(' • ');
+        return renderTruncated(summary, 'max-w-[140px] xl:max-w-[240px] 2xl:max-w-[360px]');
+      },
     }),
     trpCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
     trpCol({
@@ -218,18 +253,26 @@ export default function TransporterListPage() {
             <Button
               size="xs"
               variant="outline"
-              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              className={`!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
               icon={LuTruck}
-              onClick={() => openVehiclesModal(r)}
+              title={r.status !== 'Active' ? 'Activate transporter to manage vehicles' : 'Vehicles'}
+              onClick={() => {
+                if (r.status !== 'Active') return;
+                openVehiclesModal(r);
+              }}
             >
               Vehicles
             </Button>
             <Button
               size="xs"
               variant="ghost"
-              className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
+              className={`!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
               icon={LuPencil}
-              onClick={() => openModal(r)}
+              title={r.status !== 'Active' ? 'Activate transporter to edit' : 'Edit'}
+              onClick={() => {
+                if (r.status !== 'Active') return;
+                openModal(r);
+              }}
             >
               Edit
             </Button>
@@ -237,10 +280,17 @@ export default function TransporterListPage() {
               size="xs"
               variant="ghost"
               className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={r.status === 'Active' ? LuPowerOff : LuPower}
+              icon={r.status === 'Active' ? LuPowerOff : undefined}
               title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
               onClick={() => handleToggleStatus(r)}
-            />
+            >
+              {r.status !== 'Active' && (
+                <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                  <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                </span>
+              )}
+            </Button>
           </div>
         ) : null,
     }),
@@ -252,11 +302,21 @@ export default function TransporterListPage() {
         title="Transporters & Fleet"
         subtitle="Manage transport agencies, vehicles, and assigned drivers"
         actions={
-          can('vendors.create') && (
-            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
-              Add Transporter
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => dispatch(fetchPartiesThunk({ type: 'TRANSPORTER' }))}
+            >
+              Refresh
             </Button>
-          )
+            {can('vendors.create') && (
+              <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
+                Add Transporter
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -280,10 +340,23 @@ export default function TransporterListPage() {
 
       <Modal open={open} onClose={() => setOpen(false)} title={form.id ? 'Edit Transporter' : 'Add Transporter'} size="md">
         <form onSubmit={handleSave} className="space-y-3">
+          {formError && (
+            <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {formError}
+            </div>
+          )}
           <Input label="Transporter Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Contact Person" value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} />
-            <Input label="Mobile" required value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+            <Input
+              label="Mobile"
+              required
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="10-digit mobile (e.g. 9822000000)"
+              value={form.mobile}
+              onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+            />
           </div>
           {!form.id && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -321,42 +394,29 @@ export default function TransporterListPage() {
                   </div>
                   <div className="flex items-center gap-1">
                     <Badge status={v.isActive === false ? 'Inactive' : 'Active'} />
-                    {v.id && (
-                      v.isActive !== false ? (
-                        <>
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            icon={LuPencil}
-                            onClick={() =>
-                              setVehForm({
-                                id: v.id,
-                                vehicleNumber: v.vehicleNumber || '',
-                                vehicleType: v.vehicleType || '12-Wheeler Truck',
-                                driverName: v.driverName || '',
-                                driverMobile: v.driverMobile || '',
-                              })
-                            }
-                          />
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            icon={LuPowerOff}
-                            title="Deactivate"
-                            onClick={() => handleDeactivateVehicle(v.id)}
-                          />
-                        </>
-                      ) : (
+                    {v.id && v.isActive !== false && (
+                      <>
                         <Button
                           size="xs"
-                          variant="outline"
-                          icon={LuPower}
-                          title="Activate"
-                          onClick={() => handleActivateVehicle(v.id)}
-                        >
-                          Activate
-                        </Button>
-                      )
+                          variant="ghost"
+                          icon={LuPencil}
+                          onClick={() =>
+                            setVehForm({
+                              id: v.id,
+                              vehicleNumber: v.vehicleNumber || '',
+                              vehicleType: v.vehicleType || '12-Wheeler Truck',
+                              driverName: v.driverName || '',
+                              driverMobile: v.driverMobile || '',
+                            })
+                          }
+                        />
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          icon={LuPowerOff}
+                          onClick={() => handleDeactivateVehicle(v.id)}
+                        />
+                      </>
                     )}
                   </div>
                 </div>
@@ -389,8 +449,11 @@ export default function TransporterListPage() {
               />
               <Input
                 label="Driver Mobile"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit mobile (e.g. 9822000000)"
                 value={vehForm.driverMobile}
-                onChange={(e) => setVehForm({ ...vehForm, driverMobile: e.target.value })}
+                onChange={(e) => setVehForm({ ...vehForm, driverMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -409,6 +472,61 @@ export default function TransporterListPage() {
             </div>
           </form>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!deactivateTarget}
+        onClose={() => !deactivating && setDeactivateTarget(null)}
+        title="Deactivate Transporter"
+        size="sm"
+      >
+        {deactivateTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!deactivateReason.trim()) return;
+              setDeactivating(true);
+              try {
+                await dispatch(togglePartyActiveThunk({ id: deactivateTarget.id, activate: false })).unwrap();
+                try { localStorage.setItem(`transporter_deactivate_reason_${deactivateTarget.id}`, deactivateReason.trim()); } catch {}
+                dispatch(pushToast({ type: 'success', message: `${deactivateTarget.name} deactivated.` }));
+                setDeactivateTarget(null);
+                setDeactivateReason('');
+              } catch (err) {
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
+              } finally {
+                setDeactivating(false);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <p className="text-main">
+              Deactivating <strong>{deactivateTarget.name}</strong> will prevent assigning this transporter or its vehicles to new pickups and dispatches.
+            </p>
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 font-medium text-main">
+                <LuClipboardList className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
+                Reason for deactivation <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Enter reason (e.g., Contract ended, fleet unavailable, duplicate transporter)..."
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setDeactivateTarget(null)} disabled={deactivating}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="danger" loading={deactivating} disabled={!deactivateReason.trim()}>
+                Confirm Deactivate
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

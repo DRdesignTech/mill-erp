@@ -286,6 +286,30 @@
   animation: shimmer-sweep 1.4s infinite linear;
 }
 
+@keyframes activate-attention-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(46, 125, 80, 0.38);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(46, 125, 80, 0);
+    transform: scale(1.035);
+  }
+}
+
+.activate-attention-pulse {
+  background-color: var(--bg-success-soft) !important;
+  color: var(--color-success) !important;
+  animation: activate-attention-pulse 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activate-attention-pulse {
+    animation: none;
+  }
+}
+
 .dark .skeleton-shimmer {
   background-color: rgba(68, 84, 106, 0.38);
   background-image: linear-gradient(

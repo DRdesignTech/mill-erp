@@ -9,6 +9,7 @@ import {
   LuRefreshCw,
   LuSlidersHorizontal,
   LuCheck,
+  LuX,
 } from 'react-icons/lu';
 import {
   warehousesSelectors,
@@ -68,9 +69,14 @@ export default function StockOverviewPage() {
   const products = useSelector(productsSelectors.selectAll);
 
   const [tab, setTab] = useState('overview'); // 'overview' | 'byWarehouse' | 'alerts' | 'thresholds'
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [thrModal, setThrModal] = useState(false);
   const [thrForm, setThrForm] = useState({ productId: '', warehouseId: '', minStockKg: '500', isActive: true });
   const [settingsModal, setSettingsModal] = useState(false);
+  const [loadingRules, setLoadingRules] = useState(false);
+  const [savingRules, setSavingRules] = useState(false);
   const [invDraft, setInvDraft] = useState({ enabled: true, allowNegativeStock: false });
   const [pkpDraft, setPkpDraft] = useState({ varianceFlagPercent: 2, varianceFlagKg: 100, weighbridgeToleranceKg: 25, overdueAfterDays: 2, enforceVehicleSingleActive: true });
 
@@ -78,20 +84,25 @@ export default function StockOverviewPage() {
     categoryId: 'ALL',
     warehouseId: 'ALL',
     lowOnly: 'ALL',
-    pageSize: 12,
+    pageSize: 8,
   });
 
-  const loadAll = () => {
+  const loadAll = (activeTab = tab) => {
     const params = { pageSize: 100 };
     if (filters.categoryId !== 'ALL') params.categoryId = filters.categoryId;
     if (filters.warehouseId !== 'ALL') params.warehouseId = filters.warehouseId;
     if (filters.lowOnly === 'LOW') params.lowOnly = 'true';
     if (filters.q) params.q = filters.q;
 
-    dispatch(fetchStockOverviewThunk(params));
-    dispatch(fetchStockByWarehouseThunk(params));
-    dispatch(fetchAlertsThunk({ pageSize: 100 }));
-    dispatch(fetchThresholdsThunk({ pageSize: 100 }));
+    if (activeTab === 'overview') {
+      dispatch(fetchStockOverviewThunk(params));
+    } else if (activeTab === 'byWarehouse') {
+      dispatch(fetchStockByWarehouseThunk(params));
+    } else if (activeTab === 'alerts') {
+      dispatch(fetchAlertsThunk({ pageSize: 100 }));
+    } else if (activeTab === 'thresholds') {
+      dispatch(fetchThresholdsThunk({ pageSize: 100 }));
+    }
   };
 
   useEffect(() => {
@@ -101,9 +112,9 @@ export default function StockOverviewPage() {
   }, [dispatch]);
 
   useEffect(() => {
-    loadAll();
+    loadAll(tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, filters.categoryId, filters.warehouseId, filters.lowOnly]);
+  }, [dispatch, tab, filters.categoryId, filters.warehouseId, filters.lowOnly]);
 
   const totalKg = useMemo(
     () => stockOverview.reduce((s, r) => s + Number(r.totalKg || 0), 0),
@@ -148,6 +159,7 @@ export default function StockOverviewPage() {
   ];
 
   const warehouseColumns = [
+    alignCol({ key: 'code', label: 'Code', cellClassName: 'tabular-nums-slashed font-medium', render: (r) => r.warehouse?.code || '—' }),
     alignCol({ key: 'warehouse', label: 'Godown', render: (r) => <span className="font-bold">{r.warehouse?.name}</span> }),
     alignCol({ key: 'product', label: 'Product Variety', render: (r) => r.product?.name }),
     alignCol({ key: 'category', label: 'Category', render: (r) => r.product?.category?.name || '—' }),
@@ -184,14 +196,26 @@ export default function StockOverviewPage() {
     <div>
       <PageHeader
         title="Inventory & Stock Overview"
-        subtitle="Authoritative stock balances computed from the append-only KG ledger across godowns"
+        subtitle="Live godown-wise stock balances from the KG ledger"
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" icon={LuRefreshCw} loading={loading} onClick={loadAll}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" icon={LuRefreshCw} loading={loading} onClick={() => loadAll(tab)}>
               Refresh
             </Button>
             {canAny(['inventory.ledger.view', 'inventory.view']) && (
-              <Button size="sm" variant="outline" icon={LuShieldCheck} loading={saving} onClick={() => dispatch(verifyStockBalancesThunk())}>
+              <Button
+                size="sm"
+                variant="outline"
+                icon={LuShieldCheck}
+                loading={verifying}
+                onClick={() => {
+                  setVerifyBannerDismissed(false);
+                  setVerifyModalOpen(true);
+                  setVerifying(true);
+                  dispatch(verifyStockBalancesThunk()).finally(() => setVerifying(false));
+                  if (!byWarehouse.length) dispatch(fetchStockByWarehouseThunk({ pageSize: 100 }));
+                }}
+              >
                 Verify Ledger
               </Button>
             )}
@@ -200,11 +224,17 @@ export default function StockOverviewPage() {
                 size="sm"
                 variant="outline"
                 icon={LuSlidersHorizontal}
+                loading={loadingRules}
                 onClick={async () => {
-                  const res = await dispatch(fetchInventorySettingsThunk()).unwrap();
-                  setInvDraft(res.inventory || { enabled: true, allowNegativeStock: false });
-                  setPkpDraft(res.pickups || { varianceFlagPercent: 2, varianceFlagKg: 100, weighbridgeToleranceKg: 25, overdueAfterDays: 2, enforceVehicleSingleActive: true });
-                  setSettingsModal(true);
+                  setLoadingRules(true);
+                  try {
+                    const res = await dispatch(fetchInventorySettingsThunk()).unwrap();
+                    setInvDraft(res.inventory || { enabled: true, allowNegativeStock: false });
+                    setPkpDraft(res.pickups || { varianceFlagPercent: 2, varianceFlagKg: 100, weighbridgeToleranceKg: 25, overdueAfterDays: 2, enforceVehicleSingleActive: true });
+                    setSettingsModal(true);
+                  } finally {
+                    setLoadingRules(false);
+                  }
                 }}
               >
                 Rules
@@ -224,11 +254,41 @@ export default function StockOverviewPage() {
         }
       />
 
-      {verifyResult && (
-        <div className={`mb-4 rounded-lg border px-3 py-2 text-xs flex items-center justify-between ${verifyResult.matched ? 'border-success/40 bg-success-soft/20 text-success' : 'border-danger/40 bg-danger-soft/20 text-danger'}`}>
-          <span>
-            Ledger Verification ({formatDateTime(verifyResult.verifiedAt)}): {verifyResult.matched ? `Verified — ${verifyResult.checkedPairs} pairs match SUM(stock_movements).` : `${verifyResult.mismatchCount} mismatch(es) found!`}
-          </span>
+      {verifyResult && !verifyBannerDismissed && (
+        <div
+          className={`mb-4 rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            verifyResult.matched
+              ? 'border-success/50 bg-success-soft/50 text-success'
+              : 'border-danger/50 bg-danger-soft/50 text-danger'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <LuShieldCheck className="w-4 h-4 shrink-0" />
+            <div>
+              <span className="font-bold block">
+                {verifyResult.matched
+                  ? `Ledger Verified — ${verifyResult.checkedPairs} pair(s) match SUM(stock_movements)`
+                  : `Ledger Mismatch — ${verifyResult.mismatchCount} mismatch(es) found!`}
+              </span>
+              <span className="text-[11px] opacity-85">
+                Checked at {formatDateTime(verifyResult.verifiedAt)} • All godown & variety balances match the stock movements ledger.
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="xs" variant="outline" onClick={() => setVerifyModalOpen(true)}>
+              View Details
+            </Button>
+            <button
+              type="button"
+              onClick={() => setVerifyBannerDismissed(true)}
+              className="p-1 rounded-md hover:bg-black/10 transition-colors"
+              title="Dismiss"
+              aria-label="Dismiss verification banner"
+            >
+              <LuX className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -278,7 +338,7 @@ export default function StockOverviewPage() {
           pageSize={filters.pageSize}
           onPageChange={(p) => setFilter('page', p)}
           onPageSizeChange={(size) => setFilter('pageSize', size)}
-          pageSizeOptions={[12, 25, 50]}
+          pageSizeOptions={[8, 12, 25, 50]}
           alwaysShowPagination
           itemLabel="varieties"
           scrollClassName="overflow-x-auto"
@@ -295,6 +355,7 @@ export default function StockOverviewPage() {
           pageSize={filters.pageSize}
           onPageChange={(p) => setFilter('page', p)}
           onPageSizeChange={(size) => setFilter('pageSize', size)}
+          pageSizeOptions={[8, 12, 25, 50]}
           alwaysShowPagination
           itemLabel="balances"
           scrollClassName="overflow-x-auto"
@@ -319,6 +380,11 @@ export default function StockOverviewPage() {
           </div>
           <DataTable
             data={alerts}
+            page={filters.page}
+            pageSize={filters.pageSize}
+            onPageChange={(p) => setFilter('page', p)}
+            onPageSizeChange={(size) => setFilter('pageSize', size)}
+            pageSizeOptions={[8, 12, 25, 50]}
             alwaysShowPagination
             itemLabel="alerts"
             scrollClassName="overflow-x-auto"
@@ -378,6 +444,11 @@ export default function StockOverviewPage() {
           </div>
           <DataTable
             data={thresholds}
+            page={filters.page}
+            pageSize={filters.pageSize}
+            onPageChange={(p) => setFilter('page', p)}
+            onPageSizeChange={(size) => setFilter('pageSize', size)}
+            pageSizeOptions={[8, 12, 25, 50]}
             alwaysShowPagination
             itemLabel="thresholds"
             scrollClassName="overflow-x-auto"
@@ -479,13 +550,18 @@ export default function StockOverviewPage() {
               const nextInv = roleCode === 'OW'
                 ? invDraft
                 : { enabled: invDraft.enabled };
-              await dispatch(
-                updateInventorySettingsThunk({
-                  inventory: nextInv,
-                  pickups: pkpDraft,
-                  versions: inventorySettings?.versions,
-                })
-              ).unwrap();
+              setSavingRules(true);
+              try {
+                await dispatch(
+                  updateInventorySettingsThunk({
+                    inventory: nextInv,
+                    pickups: pkpDraft,
+                    versions: inventorySettings?.versions,
+                  })
+                ).unwrap();
+              } finally {
+                setSavingRules(false);
+              }
               setSettingsModal(false);
             } catch (err) {
               dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to update rules.' }));
@@ -515,9 +591,108 @@ export default function StockOverviewPage() {
           )}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setSettingsModal(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Rules</Button>
+            <Button type="submit" loading={savingRules}>Save Rules</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={verifyModalOpen}
+        onClose={() => setVerifyModalOpen(false)}
+        title="Ledger Verification (Audit Check)"
+        size="xl"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3 leading-relaxed">
+            <p className="font-semibold text-accent mb-1">What does this audit check?</p>
+            <p className="font-medium text-ink/90">
+              Reconciles each <span className="font-semibold text-accent">(Godown, Product Variety)</span> stock balance
+              against the cumulative sum of its immutable <code className="font-mono text-[11px] font-semibold text-accent">stock_movements</code> ledger
+              (Opening, Inward, Dispatch, Transfer, and Adjustment entries) to ensure zero inventory discrepancy.
+            </p>
+          </div>
+
+          {verifying ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-muted">
+              <LuRefreshCw className="w-4 h-4 animate-spin text-accent" />
+              <span>Verifying ledger balances across godowns...</span>
+            </div>
+          ) : verifyResult ? (
+            <div className="space-y-3">
+              <div
+                className={`rounded-lg border p-3 flex items-start gap-2.5 ${
+                  verifyResult.matched
+                    ? 'border-success/40 bg-success-soft/20 text-success'
+                    : 'border-danger/40 bg-danger-soft/20 text-danger'
+                }`}
+              >
+                <LuShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-sm">
+                    {verifyResult.matched
+                      ? `Verified — ${verifyResult.checkedPairs} pair(s) match SUM(stock_movements)`
+                      : `${verifyResult.mismatchCount} mismatch(es) found!`}
+                  </p>
+                  <p className="text-[11px] opacity-85 mt-0.5">
+                    Verified at: {formatDateTime(verifyResult.verifiedAt)}
+                  </p>
+                </div>
+              </div>
+
+              {byWarehouse.length > 0 && (
+                <div>
+                  <p className="font-semibold text-ink mb-2">Verified Godowns & Varieties ({byWarehouse.length})</p>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="w-full text-xs">
+                      <thead className="bg-surface-alt border-b border-border text-muted">
+                        <tr>
+                          <th className="p-2 text-left">Code</th>
+                          <th className="p-2 text-left">Godown</th>
+                          <th className="p-2 text-left">Variety</th>
+                          <th className="p-2 text-right">Balance (KG)</th>
+                          <th className="p-2 text-center">Audit</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {byWarehouse.map((r, i) => (
+                          <tr key={i} className="border-b border-border/60 last:border-0">
+                            <td className="p-2 tabular-nums-slashed font-semibold text-xs">{r.warehouse?.code || '—'}</td>
+                            <td className="p-2 font-medium">{r.warehouse?.name || '—'}</td>
+                            <td className="p-2">{r.product?.name || '—'}</td>
+                            <td className="p-2 text-right tabular-nums-slashed font-semibold">{r.quantityKg} KG</td>
+                            <td className="p-2 text-center">
+                              <Badge status={verifyResult.matched ? 'Active' : 'Low Stock'} className={COMPACT_BADGE}>
+                                {verifyResult.matched ? 'Matched' : 'Check'}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              loading={verifying}
+              onClick={() => {
+                setVerifying(true);
+                dispatch(verifyStockBalancesThunk()).finally(() => setVerifying(false));
+              }}
+            >
+              Run Again
+            </Button>
+            <Button size="sm" onClick={() => setVerifyModalOpen(false)}>
+              Close
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

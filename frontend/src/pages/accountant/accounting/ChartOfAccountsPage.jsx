@@ -31,6 +31,7 @@ import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import StatCard from '@/components/shared/StatCard';
 import Modal from '@/components/ui/Modal';
+import ModalLoader from '@/components/ui/ModalLoader';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
@@ -82,6 +83,8 @@ export default function ChartOfAccountsPage() {
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [manualPostingConfirm, setManualPostingConfirm] = useState(null);
+  const [showInactiveConfirm, setShowInactiveConfirm] = useState(null);
 
   const [openingOpen, setOpeningOpen] = useState(false);
 
@@ -232,8 +235,12 @@ export default function ChartOfAccountsPage() {
     try {
       await dispatch(fetchAccountDetailThunk(acc.id)).unwrap();
     } catch (err) {
-      dispatch(pushToast({ type: 'error', title: 'Error', message: err.message }));
       setDetailOpen(false);
+      if (err?.status === 403 || err?.code === 'FORBIDDEN' || /Missing required permission/i.test(err?.message || '')) {
+        navigate('/403');
+        return;
+      }
+      dispatch(pushToast({ type: 'error', title: 'Error', message: err.message }));
     } finally {
       setDetailLoading(false);
     }
@@ -250,8 +257,11 @@ export default function ChartOfAccountsPage() {
       ).unwrap();
       dispatch(
         pushToast({
-          type: 'success',
-          message: `Account "${acc.name}" ${acc.isActive ? 'deactivated' : 'activated'}.`,
+          type: acc.isActive ? 'info' : 'success',
+          title: acc.isActive ? 'Account Deactivated' : 'Account Activated',
+          message: acc.isActive
+            ? `"${acc.name}" is now inactive — new entries cannot be posted. Check "Show inactive" to view or reactivate it.`
+            : `"${acc.name}" is now active and available for posting entries.`,
         })
       );
       dispatch(fetchTrialBalanceThunk({}));
@@ -373,7 +383,7 @@ export default function ChartOfAccountsPage() {
             <input
               type="checkbox"
               checked={showInactive}
-              onChange={(e) => setShowInactive(e.target.checked)}
+              onChange={(e) => setShowInactiveConfirm(e.target.checked)}
               className="h-4 w-4 accent-truffle rounded"
             />
             Show inactive
@@ -385,16 +395,16 @@ export default function ChartOfAccountsPage() {
       <div className="space-y-4">
         {groupedSections.map((sec) => (
           <Card key={sec.key} title={`${sec.title} — ${sec.rows.length} account(s)`}>
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-hidden">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-border text-muted">
-                    <th className="py-1.5 text-left w-24">Code</th>
-                    <th className="py-1.5 text-left">Account Name</th>
-                    <th className="py-1.5 text-left">Flags</th>
-                    <th className="py-1.5 text-right">Closing Dr</th>
-                    <th className="py-1.5 text-right">Closing Cr</th>
-                    {hasLiveAccounts && <th className="py-1.5 text-right w-32">Actions</th>}
+                    <th className="py-1.5 pr-1.5 text-left w-12">Code</th>
+                    <th className="py-1.5 pr-1.5 text-left">Account Name</th>
+                    <th className="py-1.5 pr-1.5 text-left">Flags</th>
+                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Closing Dr</th>
+                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Closing Cr</th>
+                    {hasLiveAccounts && <th className="py-1.5 pl-1.5 text-right w-20 whitespace-nowrap">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50">
@@ -407,37 +417,38 @@ export default function ChartOfAccountsPage() {
                   ) : (
                     sec.rows.map((r) => (
                       <tr key={r.id} className={r.isActive === false ? 'opacity-60' : 'hover:bg-surface-alt/30'}>
-                        <td className="py-2 tabular-nums-slashed font-medium text-muted">{r.code}</td>
-                        <td className="py-2 font-medium text-main">
+                        <td className="py-2 pr-1.5 tabular-nums-slashed font-medium text-muted">{r.code}</td>
+                        <td className="py-2 pr-1.5 font-medium text-main max-w-[125px] xl:max-w-[200px] 2xl:max-w-[280px]">
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(r)}
-                            className={`text-left ${r.isLive ? 'hover:text-accent hover:underline cursor-pointer' : ''}`}
+                            title={r.name}
+                            className={`text-left block w-full truncate ${r.isLive ? 'hover:text-accent hover:underline cursor-pointer' : ''}`}
                           >
                             {r.name}
                           </button>
                         </td>
-                        <td className="py-2">
+                        <td className="py-2 pr-2">
                           <div className="flex flex-wrap gap-1">
-                            {r.isSystem && <Badge tone="neutral">System</Badge>}
+                            {r.isSystem && <Badge variant="info">System</Badge>}
                             {r.controlType && r.controlType !== 'NONE' && (
-                              <Badge tone="info">{r.controlType}</Badge>
+                              <Badge variant="success">{r.controlType}</Badge>
                             )}
                             {r.allowManualPosting === false && (
-                              <Badge tone="warning">No Manual JV</Badge>
+                              <Badge variant="warning">No Manual JV</Badge>
                             )}
-                            {r.isActive === false && <Badge tone="danger">Inactive</Badge>}
+                            {r.isActive === false && <Badge variant="danger">Inactive</Badge>}
                           </div>
                         </td>
-                        <td className="py-2 text-right tabular-nums-slashed">
+                        <td className="py-2 px-1.5 text-right tabular-nums-slashed whitespace-nowrap">
                           {r.closingDebitPaise ? formatINR(r.closingDebitPaise) : '—'}
                         </td>
-                        <td className="py-2 text-right tabular-nums-slashed">
+                        <td className="py-2 px-1.5 text-right tabular-nums-slashed whitespace-nowrap">
                           {r.closingCreditPaise ? formatINR(r.closingCreditPaise) : '—'}
                         </td>
                         {hasLiveAccounts && (
-                          <td className="py-2 text-right">
-                            <div className="inline-flex items-center justify-end gap-1">
+                          <td className="py-2 pl-1.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-0.5">
                               <button
                                 type="button"
                                 onClick={() => handleOpenDetail(r)}
@@ -478,7 +489,10 @@ export default function ChartOfAccountsPage() {
                                       {r.isActive ? (
                                         <LuPowerOff className="h-3.5 w-3.5" />
                                       ) : (
-                                        <LuPower className="h-3.5 w-3.5" />
+                                        <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                                          <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                                        </span>
                                       )}
                                     </button>
                                   )}
@@ -556,7 +570,7 @@ export default function ChartOfAccountsPage() {
             <input
               type="checkbox"
               checked={form.allowManualPosting}
-              onChange={(e) => setForm((p) => ({ ...p, allowManualPosting: e.target.checked }))}
+              onChange={(e) => setManualPostingConfirm(e.target.checked)}
               className="h-4 w-4 accent-truffle"
             />
           </label>
@@ -583,7 +597,7 @@ export default function ChartOfAccountsPage() {
         size="md"
       >
         {detailLoading || !selectedAccountDetail ? (
-          <div className="py-8 text-center text-xs text-muted">Loading live account balance...</div>
+          <ModalLoader title="Fetching account details..." subtitle="Loading live account balance & summary" />
         ) : (
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-3 gap-3">
@@ -651,6 +665,81 @@ export default function ChartOfAccountsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={manualPostingConfirm !== null}
+        onClose={() => setManualPostingConfirm(null)}
+        title={manualPostingConfirm ? 'Enable Manual Journal Posting?' : 'Restrict Manual Journal Posting?'}
+        size="sm"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-main">
+            {manualPostingConfirm
+              ? 'You are about to allow manual Journal & Contra entries on this account.'
+              : 'You are about to restrict manual Journal & Contra entries on this account (No Manual JV).'}
+          </p>
+          <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 space-y-1.5 text-main">
+            <p>
+              <strong>When ON (Checked):</strong> This account will appear in the <strong>Journal &amp; Contra</strong> dropdown, allowing users to post manual Debit/Credit entries (e.g., <em>Cash in Hand, Electricity, Diesel &amp; Fuel</em>).
+            </p>
+            <p>
+              <strong>When OFF (Unchecked — No Manual JV):</strong> This account will be hidden from manual Journal/Contra dropdowns and can only be updated automatically by system vouchers like Purchase, Sales, or GST (e.g., <em>Stock in Hand, GST Input CGST/SGST</em>).
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setManualPostingConfirm(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant={manualPostingConfirm ? 'primary' : 'danger'}
+              onClick={() => {
+                setForm((p) => ({ ...p, allowManualPosting: Boolean(manualPostingConfirm) }));
+                setManualPostingConfirm(null);
+              }}
+            >
+              {manualPostingConfirm ? 'Confirm Enable' : 'Confirm Restrict'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={showInactiveConfirm !== null}
+        onClose={() => setShowInactiveConfirm(null)}
+        title={showInactiveConfirm ? 'Show Inactive Accounts?' : 'Hide Inactive Accounts?'}
+        size="sm"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-main">
+            {showInactiveConfirm
+              ? 'Deactivated accounts will now be shown in the table.'
+              : 'Deactivated accounts will be hidden from the table.'}
+          </p>
+          <div className="rounded-lg border border-sky-300 bg-sky-50/80 p-2.5 space-y-1.5 text-main">
+            <p>
+              <strong>When Checked (ON):</strong> Previously deactivated accounts become visible so you can view their past ledger history or click the <strong>Activate</strong> icon to re-enable them.
+            </p>
+            <p>
+              <strong>When Unchecked (OFF — Default):</strong> Only active accounts are displayed in the list while deactivated accounts stay hidden.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setShowInactiveConfirm(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setShowInactive(Boolean(showInactiveConfirm));
+                setShowInactiveConfirm(null);
+              }}
+            >
+              {showInactiveConfirm ? 'Show Inactive' : 'Hide Inactive'}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Opening Balances Preview & Post Modal */}

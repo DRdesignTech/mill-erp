@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuTrash2, LuPlus, LuRefreshCw } from 'react-icons/lu';
+import { LuTrash2, LuPlus, LuRefreshCw, LuFileText } from 'react-icons/lu';
 import { vendorsSelectors, productsSelectors, fetchPartiesThunk, fetchProductsThunk } from '@/store/slices/mastersSlice';
 import {
   fetchImportTemplatesThunk,
@@ -315,11 +315,15 @@ export default function MappingTemplatesPage() {
             <Select label="Date Format" value={tplForm.dateFormat} onChange={(e) => setTplForm({ ...tplForm, dateFormat: e.target.value })} options={[{ value: 'DMY', label: 'DMY' }, { value: 'MDY', label: 'MDY' }, { value: 'ISO', label: 'ISO' }]} />
           </div>
           <div>
-            <label className="block text-xs font-medium text-main mb-1">Column Map (JSON)</label>
+            <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-main">
+              <LuFileText className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
+              Column Map (JSON)
+            </label>
             <textarea
               rows={4}
               value={tplForm.columnMapJson}
               onChange={(e) => setTplForm({ ...tplForm, columnMapJson: e.target.value })}
+              placeholder='{"vendorName":"Vendor Name","quantity":"Qty"}'
               className="w-full rounded border border-border bg-surface p-2 text-xs font-mono text-main"
             />
           </div>

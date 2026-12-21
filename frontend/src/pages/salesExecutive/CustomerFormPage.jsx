@@ -93,6 +93,10 @@ export default function CustomerFormPage() {
         fieldErrs[f.field] = f.message;
       });
       if (Object.keys(fieldErrs).length) setErrors((prev) => ({ ...prev, ...fieldErrs }));
+      if (err?.status === 403 || err?.code === 'FORBIDDEN' || /Missing required permission/i.test(err?.message || '')) {
+        navigate('/403', { replace: true });
+        return;
+      }
       setApiError(err?.message || 'Failed to save customer.');
     } finally {
       setSaving(false);
@@ -153,7 +157,16 @@ export default function CustomerFormPage() {
             <Input label="Customer Name" required value={form.name} onChange={(e) => setField('name', e.target.value)} error={errors.name} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input label="Contact Person" value={form.contactPerson} onChange={(e) => setField('contactPerson', e.target.value)} />
-              <Input label="Mobile Number" required value={form.mobile} onChange={(e) => setField('mobile', e.target.value)} error={errors.mobile} />
+              <Input
+                label="Mobile Number"
+                required
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit mobile (e.g. 9822000000)"
+                value={form.mobile}
+                onChange={(e) => setField('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                error={errors.mobile}
+              />
             </div>
             <Input label="Email" type="email" value={form.email} onChange={(e) => setField('email', e.target.value)} />
           </div>
