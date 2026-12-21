@@ -75,7 +75,7 @@ export default function ColumnMappingPage() {
   const [selectedSheetName, setSelectedSheetName] = useState('');
   const [headerRow, setHeaderRow] = useState(1);
   const [mapping, setMapping] = useState({});
-  const [groupingMode, setGroupingMode] = useState('PER_ROW');
+  const [groupingMode, setGroupingMode] = useState('BY_VENDOR_DATE');
   const [dateFormat, setDateFormat] = useState('DMY');
   const [defaultVendorId, setDefaultVendorId] = useState('');
   const [defaultDate, setDefaultDate] = useState(TODAY_ISO);
@@ -380,10 +380,11 @@ export default function ColumnMappingPage() {
               label="Purchase Grouping Mode"
               value={groupingMode}
               onChange={(e) => setGroupingMode(e.target.value)}
+              helperText="Rows for same vendor & date become 1 purchase for approval"
               options={[
-                { value: 'PER_ROW', label: 'One Purchase per Row' },
+                { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date (Recommended)' },
                 { value: 'BY_BILL_NUMBER', label: 'Group by Vendor + Bill #' },
-                { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date' },
+                { value: 'PER_ROW', label: 'One Purchase per Row' },
               ]}
             />
             <Input

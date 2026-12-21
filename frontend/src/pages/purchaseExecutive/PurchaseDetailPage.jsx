@@ -59,6 +59,7 @@ export default function PurchaseDetailPage() {
     return state.purchases.purchases.find((p) => p.id === id) || null;
   });
   const loading = useSelector((state) => state.purchases.loading);
+  const currentUser = useSelector((state) => state.auth.currentUser);
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
   const receiptSummary = useSelector((state) =>
     state.pickups.purchaseReceiptSummary?.purchaseId === id ? state.pickups.purchaseReceiptSummary : null
@@ -123,7 +124,39 @@ export default function PurchaseDetailPage() {
 
   const isDraftOrReturned = purchase.status === 'Draft' || purchase.status === 'Returned';
   const isPendingApproval = purchase.status === 'Pending Approval';
-  const expectedLevelNo = purchase.approvalInstance?.currentLevelNo || undefined;
+
+  const historyRequests = Array.isArray(purchase.approvalHistory) ? purchase.approvalHistory : [];
+  const activeApproval =
+    purchase.approvalInstance ||
+    historyRequests.find((r) => r.status === 'PENDING') ||
+    historyRequests[0] ||
+    null;
+  const expectedLevelNo = activeApproval?.currentLevelNo || undefined;
+
+  const approvalSteps = activeApproval?.steps || [];
+  const approvalActions = activeApproval?.actions || [];
+  const currentStep = approvalSteps.find(
+    (s) => s.status === 'PENDING' && (expectedLevelNo ? s.levelNo === expectedLevelNo : true)
+  ) || null;
+
+  const alreadyApprovedByMe = Boolean(
+    currentUser?.id && (
+      approvalSteps.some((s) => s.status === 'APPROVED' && (s.actedById === currentUser.id || s.actedBy?.id === currentUser.id)) ||
+      approvalActions.some((a) => String(a.action || '').toUpperCase() === 'APPROVE' && (a.actorId === currentUser.id || a.actor?.id === currentUser.id))
+    )
+  );
+
+  const isMyTurnToApprove = Boolean(
+    isPendingApproval &&
+    can('purchases.approve') &&
+    !alreadyApprovedByMe &&
+    (
+      !currentStep ||
+      currentUser?.roleCode === 'OW' ||
+      !currentStep.approverRoleCode ||
+      currentStep.approverRoleCode === currentUser?.roleCode
+    )
+  );
 
   const handleConfirm = async (reasonOrComment) => {
     setBusy(true);
@@ -250,7 +283,19 @@ export default function PurchaseDetailPage() {
                 Weight Diff Note
               </Button>
             )}
-            {can('purchases.approve') && isPendingApproval && (
+            {isPendingApproval && alreadyApprovedByMe && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-success/35 bg-success/10 px-3 py-1.5 text-xs font-semibold text-success">
+                <LuCircleCheck className="h-3.5 w-3.5" />
+                Approved from your side
+                {currentStep?.approverRoleName ? ` — waiting for ${currentStep.approverRoleName}` : ''}
+              </span>
+            )}
+            {isPendingApproval && !alreadyApprovedByMe && !isMyTurnToApprove && currentStep?.approverRoleName && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-alt px-3 py-1.5 text-xs font-medium text-muted">
+                Waiting for {currentStep.approverRoleName} approval
+              </span>
+            )}
+            {isMyTurnToApprove && (
               <>
                 <Button size="sm" icon={LuCircleCheck} onClick={() => setDialog('approve')}>Approve</Button>
                 <Button variant="outline" size="sm" icon={LuCornerDownLeft} onClick={() => setDialog('return')}>Send Back</Button>
@@ -398,7 +443,7 @@ export default function PurchaseDetailPage() {
           </Card>
 
           <Card
-            title="Purchase Bill Attachments"
+            title="Purchase Attachments"
             action={
               canAny(['purchases.edit', 'purchases.update']) && (
                 <>

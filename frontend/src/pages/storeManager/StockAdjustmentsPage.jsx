@@ -17,6 +17,7 @@ import {
 } from '@/store/slices/mastersSlice';
 import {
   fetchStockDocumentsThunk,
+  fetchStockByWarehouseThunk,
   createTransferThunk,
   createAdjustmentThunk,
   createOpeningStockThunk,
@@ -59,6 +60,7 @@ export default function StockAdjustmentsPage() {
   const products = useSelector(productsSelectors.selectAll);
   const warehouses = useSelector(warehousesSelectors.selectAll);
   const documents = useSelector((state) => state.inventory.documents);
+  const byWarehouse = useSelector((state) => state.inventory.byWarehouse);
   const saving = useSelector((state) => state.inventory.saving);
   const { filters, setFilter } = useTableFilters({ pageSize: 10 });
 
@@ -92,6 +94,7 @@ export default function StockAdjustmentsPage() {
 
   const loadDocuments = () => {
     dispatch(fetchStockDocumentsThunk({ pageSize: 100 }));
+    dispatch(fetchStockByWarehouseThunk({ pageSize: 100 }));
   };
 
   useEffect(() => {
@@ -357,8 +360,21 @@ export default function StockAdjustmentsPage() {
           <Card title="Post Opening Stock Balance" className="min-w-0">
             <form onSubmit={submitOpening} className="space-y-3">
               <Input label="As-of Date" type="date" required value={effOp.documentDate} onChange={(e) => setOp({ ...effOp, documentDate: e.target.value })} />
-              <Select label="Variety" required options={products.map((p) => ({ value: p.id, label: p.name }))} value={effOp.productId} onChange={(e) => setOp({ ...effOp, productId: e.target.value })} />
               <Select label="Godown" required options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={effOp.warehouseId} onChange={(e) => setOp({ ...effOp, warehouseId: e.target.value })} />
+              <Select
+                label="Variety"
+                required
+                options={products.map((p) => {
+                  const row = byWarehouse.find((b) => b.warehouseId === effOp.warehouseId && b.productId === p.id);
+                  const qtyKg = row ? Number(row.quantityKg || 0) : 0;
+                  return {
+                    value: p.id,
+                    label: `${p.name} — ${qtyKg.toFixed(3)} KG (${(qtyKg / 100).toFixed(2)} Qtl)`,
+                  };
+                })}
+                value={effOp.productId}
+                onChange={(e) => setOp({ ...effOp, productId: e.target.value })}
+              />
               <WeightInput quantity={effOp.quantity} unit={effOp.unit} onQuantityChange={(q) => setOp({ ...effOp, quantity: q })} onUnitChange={(u) => setOp({ ...effOp, unit: u })} required />
               <Button type="submit" className="w-full" loading={formAction === 'opening'}>Post Opening Stock</Button>
             </form>

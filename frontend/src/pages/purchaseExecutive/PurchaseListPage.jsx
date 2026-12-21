@@ -155,15 +155,6 @@ export default function PurchaseListPage() {
       render: (r) => renderTruncated(r.vendorName, 'max-w-[64px] xl:max-w-[135px] 2xl:max-w-[180px]'),
     }),
     purchaseCol({
-      key: 'primaryProduct',
-      label: 'Variety',
-      render: (r) =>
-        renderTruncated(
-          `${r.primaryProduct}${r.lines?.length > 1 ? ` +${r.lines.length - 1}` : ''}`,
-          'max-w-[62px] xl:max-w-[125px] 2xl:max-w-[170px]'
-        ),
-    }),
-    purchaseCol({
       key: 'totalWeightKg',
       label: 'Weight',
       align: 'right',

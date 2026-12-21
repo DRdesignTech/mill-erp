@@ -1,4 +1,4 @@
-const { prisma } = require('../../lib/prisma');
+const { prisma, pool } = require('../../lib/prisma');
 const { AppError } = require('../../utils/errors');
 const { formatMoney } = require('../../utils/money');
 const { parsePagination } = require('../../utils/pagination');
@@ -357,22 +357,12 @@ async function actOnApproval(
     );
   }
 
-  // Capture the active level before blocking on row lock (or honor explicit expectedLevelNo)
-  // so concurrent Level-1 approvers cannot silently spill over into Level-2 after Level-1 commits.
-  const preLockReq = await tx.approvalRequest.findFirst({
-    where: { entityType, entityId, status: 'PENDING' },
-    select: { id: true, currentLevelNo: true },
-  });
-  if (!preLockReq) {
-    throw new AppError('APPROVAL_ALREADY_ACTED', `No active pending approval request for this ${entityType}`);
-  }
-  const expectedLevel = context.expectedLevelNo ?? preLockReq.currentLevelNo;
-
-  // Acquire row lock on active pending approval request to serialize concurrent actors cleanly
+  // Lock the active pending approval request directly in one round-trip to serialize concurrent actors
   const lockedReqRows = await tx.$queryRaw`
     SELECT "id", "status", "current_level_no"
     FROM "approval_requests"
-    WHERE "id" = ${preLockReq.id}::uuid
+    WHERE "entity_type" = ${entityType}
+      AND "entity_id" = ${entityId}::uuid
       AND "status" = 'PENDING'
     FOR UPDATE
   `;
@@ -383,24 +373,12 @@ async function actOnApproval(
 
   const requestId = lockedReqRows[0].id;
   const targetLevelNo = lockedReqRows[0].current_level_no;
+  const expectedLevel = context.expectedLevelNo ?? targetLevelNo;
   if (targetLevelNo !== expectedLevel) {
     throw new AppError(
       'APPROVAL_ALREADY_ACTED',
       `Approval level ${expectedLevel} has already been acted on`
     );
-  }
-
-  // Lock current step row as well
-  const lockedStepRows = await tx.$queryRaw`
-    SELECT "id", "status", "level_no", "approver_role_id", "require_distinct_approver"
-    FROM "approval_steps"
-    WHERE "request_id" = ${requestId}::uuid
-      AND "level_no" = ${targetLevelNo}
-    FOR UPDATE
-  `;
-
-  if (!lockedStepRows || lockedStepRows.length === 0 || lockedStepRows[0].status !== 'PENDING') {
-    throw new AppError('APPROVAL_ALREADY_ACTED', 'Approval step has already been acted on');
   }
 
   const request = await tx.approvalRequest.findUnique({
@@ -690,6 +668,76 @@ async function actOnApproval(
 }
 
 async function getApprovalHistoryForEntity(entityType, entityId, client = prisma) {
+  if (client === prisma) {
+    const res = await pool.query(
+      `
+      SELECT
+        ar.id,
+        ar.entity_type AS "entityType",
+        ar.entity_id AS "entityId",
+        ar.policy_id AS "policyId",
+        ap.name AS "policyName",
+        ar.round_no AS "roundNo",
+        ar.amount_at_submit AS "amountAtSubmit",
+        ar.status,
+        ar.current_level_no AS "currentLevelNo",
+        ar.requested_by_id AS "requestedById",
+        CASE WHEN ru.id IS NOT NULL THEN json_build_object('id', ru.id, 'userCode', ru.user_code, 'name', ru.name) ELSE NULL END AS "requestedBy",
+        ar.requested_at AS "requestedAt",
+        ar.completed_at AS "completedAt",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', s.id,
+              'levelNo', s.level_no,
+              'approverRoleId', s.approver_role_id,
+              'approverRoleCode', rl.code,
+              'approverRoleName', rl.name,
+              'requireDistinctApprover', s.require_distinct_approver,
+              'status', s.status,
+              'actedById', s.acted_by_id,
+              'actedBy', CASE WHEN au.id IS NOT NULL THEN json_build_object('id', au.id, 'userCode', au.user_code, 'name', au.name) ELSE NULL END,
+              'actedAt', s.acted_at,
+              'comment', s.comment,
+              'isOwnerOverride', s.is_owner_override
+            ) ORDER BY s.level_no ASC
+          )
+          FROM approval_steps s
+          LEFT JOIN roles rl ON rl.id = s.approver_role_id
+          LEFT JOIN users au ON au.id = s.acted_by_id
+          WHERE s.request_id = ar.id
+        ), '[]'::json) AS steps,
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', aa.id,
+              'stepId', aa.step_id,
+              'action', aa.action,
+              'actorId', aa.actor_id,
+              'actor', CASE WHEN acu.id IS NOT NULL THEN json_build_object('id', acu.id, 'userCode', acu.user_code, 'name', acu.name) ELSE NULL END,
+              'comment', aa.comment,
+              'isOwnerOverride', aa.is_owner_override,
+              'createdAt', aa.created_at
+            ) ORDER BY aa.created_at ASC
+          )
+          FROM approval_actions aa
+          LEFT JOIN users acu ON acu.id = aa.actor_id
+          WHERE aa.request_id = ar.id
+        ), '[]'::json) AS actions
+      FROM approval_requests ar
+      LEFT JOIN approval_policies ap ON ap.id = ar.policy_id
+      LEFT JOIN users ru ON ru.id = ar.requested_by_id
+      WHERE ar.entity_type = $1 AND ar.entity_id = $2::uuid
+      ORDER BY ar.round_no ASC
+      `,
+      [entityType, entityId]
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      amountAtSubmit: formatMoney(r.amountAtSubmit),
+    }));
+  }
+
   const requests = await client.approvalRequest.findMany({
     where: { entityType, entityId },
     include: REQUEST_INCLUDE,

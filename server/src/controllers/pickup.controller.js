@@ -180,7 +180,11 @@ async function deleteAttachment(req, res) {
 }
 
 async function getSummary(req, res) {
-  const data = await pickupService.getPickupsSummary(req.validatedQuery || req.query);
+  const canViewAll = req.userPermissions.has('pickups.view.all');
+  const data = await pickupService.getPickupsSummary(req.validatedQuery || req.query, {
+    canViewAll,
+    userId: req.user.id,
+  });
   return sendSuccess(res, data);
 }
 

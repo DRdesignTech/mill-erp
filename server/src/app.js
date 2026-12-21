@@ -31,6 +31,7 @@ app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 if (env.NODE_ENV !== 'test') {
   morgan.token('requestId', (req) => req.requestId || '-');
+  app.use(morgan('[:requestId] --> :method :url', { immediate: true }));
   app.use(morgan('[:requestId] :method :url :status :res[content-length] - :response-time ms'));
 }
 
