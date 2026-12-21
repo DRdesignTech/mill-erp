@@ -1,7 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LuChevronLeft, LuWheat } from 'react-icons/lu';
+import { LuChevronLeft, LuChevronDown, LuWheat } from 'react-icons/lu';
 import { NAV_GROUPS } from '@/components/layout/navConfig';
 import { usePermission } from '@/hooks/usePermission';
 import { EASE_OUT, SPRING_SNAPPY } from '@/utils/motionConfig';
@@ -37,6 +37,8 @@ function isNavItemActive(to, pathname) {
 export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   const { can, canAny } = usePermission();
   const { pathname } = useLocation();
+  const desktopNavRef = useRef(null);
+  const [closedGroups, setClosedGroups] = useState({});
 
   const visibleGroups = useMemo(
     () =>
@@ -50,6 +52,36 @@ export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onClo
       })).filter((g) => g.items.length > 0),
     [can, canAny]
   );
+
+  // Ensure the group containing the active route stays open
+  useEffect(() => {
+    const activeGroup = visibleGroups.find((g) =>
+      g.items.some((item) => isNavItemActive(item.to, pathname))
+    );
+    if (activeGroup) {
+      setClosedGroups((prev) => {
+        if (!prev[activeGroup.label]) return prev;
+        const next = { ...prev };
+        delete next[activeGroup.label];
+        return next;
+      });
+    }
+  }, [pathname, visibleGroups]);
+
+  // Auto-scroll the active nav item into view on refresh or route change
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const el = desktopNavRef.current?.querySelector('[aria-current="page"]');
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [pathname]);
+
+  const toggleGroup = (label) => {
+    setClosedGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
 
   const navBody = (isMobile) => {
     const isCollapsed = collapsed && !isMobile;
@@ -147,10 +179,13 @@ export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onClo
           className="relative w-full flex-1 min-h-0 rounded-[14px] overflow-hidden border border-[rgba(243,240,230,0.12)] bg-[#303B2E] text-[#F3F0E6] shadow-sm flex flex-col py-2.5"
         >
           <nav
+            ref={isMobile ? undefined : desktopNavRef}
             aria-label="Primary navigation"
             className="sidebar-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-2"
           >
-            {visibleGroups.map((group, groupIdx) => (
+            {visibleGroups.map((group, groupIdx) => {
+              const isGroupOpen = isCollapsed || !closedGroups[group.label];
+              return (
               <div
                 key={group.label}
                 style={{
@@ -159,14 +194,24 @@ export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onClo
                 }}
                 className={groupIdx > 0 ? (isCollapsed ? 'mt-1' : 'mt-2.5') : ''}
               >
-                <p
+                <button
+                  type="button"
+                  onClick={() => !isCollapsed && toggleGroup(group.label)}
+                  aria-expanded={isGroupOpen}
                   style={groupTitleTransitionStyle}
-                  className={`overflow-hidden whitespace-nowrap px-2.5 text-[10px] font-bold uppercase tracking-wider text-[#F3F0E6]/60 ${
-                    isCollapsed ? 'opacity-0 h-0 mb-0' : 'opacity-100 h-[18px] mb-1'
+                  className={`flex w-full items-center justify-between overflow-hidden whitespace-nowrap px-2.5 text-[10px] font-bold uppercase tracking-wider text-[#F3F0E6]/60 hover:text-[#F3F0E6] cursor-pointer transition-colors ${
+                    isCollapsed ? 'opacity-0 h-0 mb-0 pointer-events-none' : 'opacity-100 h-[20px] mb-1'
                   }`}
                 >
-                  {group.label}
-                </p>
+                  <span className="truncate">{group.label}</span>
+                  <LuChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                      isGroupOpen ? 'rotate-0' : '-rotate-90'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {isGroupOpen && (
                 <ul className="space-y-1">
                   {group.items.map((item) => {
                     const Icon = item.icon;
@@ -208,8 +253,10 @@ export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onClo
                     );
                   })}
                 </ul>
+                )}
               </div>
-            ))}
+              );
+            })}
           </nav>
         </div>
       </div>

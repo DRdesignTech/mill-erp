@@ -70,6 +70,8 @@ export default function StockAdjustmentsPage() {
   const [adj, setAdj] = useState({ documentDate: TODAY_ISO, productId: '', warehouseId: '', direction: 'OUT', quantity: '1', unit: 'Quintal', reason: '' });
   const [op, setOp] = useState({ documentDate: '2026-04-01', productId: '', warehouseId: '', quantity: '20', unit: 'Quintal', reason: 'Initial FY Opening Stock' });
   const [reverseDoc, setReverseDoc] = useState(null);
+  const [formAction, setFormAction] = useState(null); // 'transfer' | 'adj-draft' | 'adj-submit' | 'opening'
+  const [rowBusyId, setRowBusyId] = useState(null);
 
   const effTrf = {
     ...trf,
@@ -111,6 +113,7 @@ export default function StockAdjustmentsPage() {
       dispatch(pushToast({ type: 'error', message: 'Source and destination godowns must be different.' }));
       return;
     }
+    setFormAction('transfer');
     try {
       await dispatch(
         createTransferThunk({
@@ -125,6 +128,8 @@ export default function StockAdjustmentsPage() {
       loadDocuments();
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Transfer failed.' }));
+    } finally {
+      setFormAction(null);
     }
   };
 
@@ -133,6 +138,7 @@ export default function StockAdjustmentsPage() {
       dispatch(pushToast({ type: 'error', message: 'Adjustment reason (min 3 chars) is mandatory.' }));
       return;
     }
+    setFormAction(submitAfter ? 'adj-submit' : 'adj-draft');
     try {
       await dispatch(
         createAdjustmentThunk({
@@ -148,11 +154,14 @@ export default function StockAdjustmentsPage() {
       loadDocuments();
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Adjustment failed.' }));
+    } finally {
+      setFormAction(null);
     }
   };
 
   const submitOpening = async (e) => {
     e.preventDefault();
+    setFormAction('opening');
     try {
       await dispatch(
         createOpeningStockThunk({
@@ -165,6 +174,8 @@ export default function StockAdjustmentsPage() {
       loadDocuments();
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Opening stock failed.' }));
+    } finally {
+      setFormAction(null);
     }
   };
 
@@ -197,7 +208,7 @@ export default function StockAdjustmentsPage() {
               <Select label="To Godown" required options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={effTrf.toWarehouseId} onChange={(e) => setTrf({ ...effTrf, toWarehouseId: e.target.value })} />
               <WeightInput quantity={effTrf.quantity} unit={effTrf.unit} onQuantityChange={(q) => setTrf({ ...effTrf, quantity: q })} onUnitChange={(u) => setTrf({ ...effTrf, unit: u })} required />
               <Input label="Reason / Notes" value={effTrf.reason} onChange={(e) => setTrf({ ...effTrf, reason: e.target.value })} placeholder="Transfer reason..." />
-              <Button type="submit" className="w-full" loading={saving}>Post Transfer</Button>
+              <Button type="submit" className="w-full" loading={formAction === 'transfer'}>Post Transfer</Button>
             </form>
           </Card>
           <div className="lg:col-span-2 min-w-0">
@@ -234,7 +245,7 @@ export default function StockAdjustmentsPage() {
 
       {tab === 'adjustments' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-          <Card title="New Physical Stock Adjustment" subtitle="<= 100 KG: PM approval; > 100 KG: PM + Owner" className="min-w-0">
+          <Card title="New Physical Stock Adjustment" subtitle="Up to 100 KG: Purchase Manager (PM) • Above 100 KG: PM + Owner" className="min-w-0">
             <div className="space-y-3">
               <Input label="Date" type="date" required value={effAdj.documentDate} onChange={(e) => setAdj({ ...effAdj, documentDate: e.target.value })} />
               <Select label="Variety" required options={products.map((p) => ({ value: p.id, label: p.name }))} value={effAdj.productId} onChange={(e) => setAdj({ ...effAdj, productId: e.target.value })} />
@@ -251,8 +262,8 @@ export default function StockAdjustmentsPage() {
               <WeightInput quantity={effAdj.quantity} unit={effAdj.unit} onQuantityChange={(q) => setAdj({ ...effAdj, quantity: q })} onUnitChange={(u) => setAdj({ ...effAdj, unit: u })} required />
               <Input label="Mandatory Reason" required value={effAdj.reason} onChange={(e) => setAdj({ ...effAdj, reason: e.target.value })} placeholder="Moisture shrinkage / physical audit variance..." />
               <div className="flex gap-2">
-                <Button type="button" variant="outline" className="flex-1" loading={saving} onClick={() => handleAdjustmentSave(false)}>Save Draft</Button>
-                <Button type="button" className="flex-1" icon={LuSend} loading={saving} onClick={() => handleAdjustmentSave(true)}>Submit</Button>
+                <Button type="button" variant="outline" className="flex-1" loading={formAction === 'adj-draft'} onClick={() => handleAdjustmentSave(false)}>Save Draft</Button>
+                <Button type="button" className="flex-1" icon={LuSend} loading={formAction === 'adj-submit'} onClick={() => handleAdjustmentSave(true)}>Submit</Button>
               </div>
             </div>
           </Card>
@@ -280,12 +291,50 @@ export default function StockAdjustmentsPage() {
                   render: (r) => (
                     <div className="inline-flex gap-1">
                       {(r.status === 'DRAFT' || r.status === 'RETURNED') && (
-                        <Button size="xs" icon={LuSend} onClick={async () => { await dispatch(submitAdjustmentThunk({ id: r.id })).unwrap(); loadDocuments(); }}>
+                        <Button
+                          size="xs"
+                          icon={LuSend}
+                          loading={rowBusyId === r.id}
+                          onClick={async () => {
+                            setRowBusyId(r.id);
+                            try {
+                              await dispatch(submitAdjustmentThunk({ id: r.id })).unwrap();
+                              loadDocuments();
+                            } catch (err) {
+                              dispatch(pushToast({ type: 'error', message: err?.message || 'Submit failed.' }));
+                            } finally {
+                              setRowBusyId(null);
+                            }
+                          }}
+                        >
                           Submit
                         </Button>
                       )}
                       {r.status === 'PENDING_APPROVAL' && can('inventory.adjustment.approve') && (
-                        <Button size="xs" icon={LuCircleCheck} onClick={async () => { await dispatch(approveAdjustmentThunk({ id: r.id })).unwrap(); loadDocuments(); }}>
+                        <Button
+                          size="xs"
+                          icon={LuCircleCheck}
+                          loading={rowBusyId === r.id}
+                          onClick={async () => {
+                            setRowBusyId(r.id);
+                            try {
+                              await dispatch(approveAdjustmentThunk({ id: r.id })).unwrap();
+                              loadDocuments();
+                            } catch (err) {
+                              const rawMsg = err?.message || 'Approval failed.';
+                              const isSmall = Number(r.totalWeightKg || 0) <= 100;
+                              const ruleHint = isSmall
+                                ? 'For adjustments up to 100 KG, Purchase Manager (PM) approval is required.'
+                                : 'For adjustments above 100 KG, both Purchase Manager (PM) and Owner approvals are required.';
+                              const friendlyMsg = rawMsg.toLowerCase().includes('maker-checker')
+                                ? `You cannot approve your own submitted entry. ${ruleHint}`
+                                : `${rawMsg} — ${ruleHint}`;
+                              dispatch(pushToast({ type: 'error', title: 'Approval Required', message: friendlyMsg }));
+                            } finally {
+                              setRowBusyId(null);
+                            }
+                          }}
+                        >
                           Approve
                         </Button>
                       )}
@@ -311,7 +360,7 @@ export default function StockAdjustmentsPage() {
               <Select label="Variety" required options={products.map((p) => ({ value: p.id, label: p.name }))} value={effOp.productId} onChange={(e) => setOp({ ...effOp, productId: e.target.value })} />
               <Select label="Godown" required options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={effOp.warehouseId} onChange={(e) => setOp({ ...effOp, warehouseId: e.target.value })} />
               <WeightInput quantity={effOp.quantity} unit={effOp.unit} onQuantityChange={(q) => setOp({ ...effOp, quantity: q })} onUnitChange={(u) => setOp({ ...effOp, unit: u })} required />
-              <Button type="submit" className="w-full" loading={saving}>Post Opening Stock</Button>
+              <Button type="submit" className="w-full" loading={formAction === 'opening'}>Post Opening Stock</Button>
             </form>
           </Card>
           <div className="lg:col-span-2 min-w-0">

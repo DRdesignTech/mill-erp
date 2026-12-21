@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuBan, LuCircleCheck, LuKeyRound, LuRefreshCw, LuCircleAlert } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuBan, LuCircleCheck, LuKeyRound, LuRefreshCw, LuCircleAlert, LuEye, LuEyeOff } from 'react-icons/lu';
 import {
   fetchUsersThunk,
   saveUserThunk,
@@ -167,16 +167,27 @@ export default function UsersPage() {
     }
   };
 
-  const toggleStatus = async (user) => {
-    const nextActive = user.status !== 'Active';
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [showResetPassword, setShowResetPassword] = useState(false);
+
+  const toggleStatus = (user) => {
+    setStatusTarget(user);
+  };
+
+  const confirmToggleStatus = async () => {
+    if (!statusTarget) return;
+    const nextActive = statusTarget.status !== 'Active';
+    setStatusSaving(true);
     try {
-      await dispatch(toggleUserStatusThunk({ id: user.id, isActive: nextActive })).unwrap();
+      await dispatch(toggleUserStatusThunk({ id: statusTarget.id, isActive: nextActive })).unwrap();
       dispatch(
         pushToast({
           type: 'info',
-          message: `${user.name} marked ${nextActive ? 'Active' : 'Inactive'}.`,
+          message: `${statusTarget.name} marked ${nextActive ? 'Active' : 'Inactive'}.`,
         }),
       );
+      setStatusTarget(null);
     } catch (apiErr) {
       dispatch(
         pushToast({
@@ -184,6 +195,8 @@ export default function UsersPage() {
           message: apiErr?.message || 'Failed to update user status.',
         }),
       );
+    } finally {
+      setStatusSaving(false);
     }
   };
 
@@ -408,8 +421,11 @@ export default function UsersPage() {
             <Input
               label="Mobile"
               required
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="10-digit mobile (e.g. 9822000000)"
               value={form.mobile}
-              onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+              onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
               error={getFieldErr('mobile')}
             />
             <Select
@@ -461,13 +477,24 @@ export default function UsersPage() {
               <span>{resetErr}</span>
             </div>
           )}
-          <Input
-            label="New Password (Optional)"
-            type="password"
-            placeholder="Minimum 8 characters (leave blank to auto-generate)"
-            value={resetPassValue}
-            onChange={(e) => setResetPassValue(e.target.value)}
-          />
+          <div className="relative">
+            <Input
+              label="New Password (Optional)"
+              type={showResetPassword ? 'text' : 'password'}
+              placeholder="Minimum 8 characters (leave blank to auto-generate)"
+              value={resetPassValue}
+              onChange={(e) => setResetPassValue(e.target.value)}
+              className="pr-9"
+            />
+            <button
+              type="button"
+              onClick={() => setShowResetPassword((v) => !v)}
+              aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-[30px] text-muted hover:text-main cursor-pointer"
+            >
+              {showResetPassword ? <LuEyeOff className="h-4 w-4" /> : <LuEye className="h-4 w-4" />}
+            </button>
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
               Cancel
@@ -477,6 +504,40 @@ export default function UsersPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!statusTarget}
+        onClose={() => !statusSaving && setStatusTarget(null)}
+        title={statusTarget?.status === 'Active' ? 'Deactivate User' : 'Activate User'}
+        size="sm"
+      >
+        {statusTarget && (
+          <div className="space-y-3 text-xs">
+            <p className="text-main">
+              {statusTarget.status === 'Active'
+                ? `Are you sure you want to deactivate ${statusTarget.name}? They will no longer be able to log in.`
+                : `Are you sure you want to activate ${statusTarget.name}? They will regain access to Mill ERP.`}
+            </p>
+            <div className="rounded-lg border border-border bg-surface-alt/50 p-2.5 space-y-0.5">
+              <div className="font-semibold text-main">{statusTarget.name}</div>
+              <div className="text-muted">{statusTarget.email} · {statusTarget.role}</div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setStatusTarget(null)} disabled={statusSaving}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant={statusTarget.status === 'Active' ? 'danger' : 'primary'}
+                onClick={confirmToggleStatus}
+                loading={statusSaving}
+              >
+                You Sure
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -10,25 +10,20 @@ import {
   LuRefreshCw,
   LuPaperclip,
   LuUpload,
-  LuDownload,
+  LuFolderPlus,
 } from 'react-icons/lu';
-import { insightService } from '@/services/insightService';
-import { triggerBlobDownload } from '@/services/apiClient';
-import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlice';
-import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
-import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
 import {
-  fetchPaymentsThunk,
-  fetchPaymentByIdThunk,
-  savePaymentThunk,
-  submitPaymentThunk,
-  approvePaymentThunk,
-  rejectPaymentThunk,
-  cancelPaymentThunk,
-  allocatePaymentThunk,
+  fetchExpenseCategoriesThunk,
+  createExpenseCategoryThunk,
+  fetchExpensesThunk,
+  saveExpenseThunk,
+  submitExpenseThunk,
+  approveExpenseThunk,
+  rejectExpenseThunk,
+  cancelExpenseThunk,
 } from '@/store/thunks/salesFinanceThunks';
 import * as salesFinanceService from '@/services/salesFinanceService';
-import { TODAY_ISO } from '@/utils/constants';
+import { TODAY_ISO, GST_RATES } from '@/utils/constants';
 import { isNotFutureDate } from '@/utils/validators';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
@@ -61,96 +56,91 @@ const UI_STATUS_TO_API = {
   Cancelled: 'CANCELLED',
 };
 
-export default function PaymentsPage() {
+export default function ExpensesPage() {
   const dispatch = useDispatch();
   const { can, canAny } = usePermission();
   const fileInputRef = useRef(null);
 
-  const payments = useSelector((state) => state.salesFinance.payments);
-  const selectedPayment = useSelector((state) => state.salesFinance.selectedPayment);
+  const expenses = useSelector((state) => state.salesFinance.expenses);
+  const categories = useSelector((state) => state.salesFinance.expenseCategories);
   const loading = useSelector((state) => state.salesFinance.loading);
-  const purchases = useSelector((state) => state.purchases.purchases.filter((p) => p.rawStatus === 'APPROVED' || p.status === 'Approved'));
-  const vendors = useSelector(vendorsSelectors.selectAll);
-  const customers = useSelector(customersSelectors.selectAll);
-  const vendorsMap = useSelector(vendorsSelectors.selectEntities);
-  const customersMap = useSelector(customersSelectors.selectEntities);
 
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', pageSize: 12 });
+  const { filters, setFilter, setSort, resetFilters } = useTableFilters({ category: 'ALL', status: 'ALL', pageSize: 12 });
 
   const [open, setOpen] = useState(false);
+  const [catOpen, setCatOpen] = useState(false);
+  const [allCategories, setAllCategories] = useState([]);
+  const [editingCatId, setEditingCatId] = useState(null);
+  const [catForm, setCatForm] = useState({ name: '', code: '', description: '' });
   const [detailTarget, setDetailTarget] = useState(null);
-  const [allocPurchaseId, setAllocPurchaseId] = useState('');
-  const [allocAmountPaise, setAllocAmountPaise] = useState(0);
-  const [allocSaving, setAllocSaving] = useState(false);
   const [printVoucher, setPrintVoucher] = useState(null);
-  const [actionDialog, setActionDialog] = useState(null); // { mode: 'reject' | 'cancel', row }
+  const [actionDialog, setActionDialog] = useState(null);
   const [form, setForm] = useState({
-    payeeType: 'VENDOR',
     date: todayCalendarIso(),
-    partyId: '',
-    purchaseId: '',
-    amountPaise: 2500000,
+    categoryId: '',
+    payeeName: '',
+    description: '',
+    amountPaise: 500000,
+    gstApplicable: false,
+    gstRate: 18,
+    isInterState: false,
     submitNow: true,
-    payment: { mode: 'NEFT', companyBankAccountId: null, bankAccountId: '', transactionId: '', rrn: '', utr: '', remarks: '' },
+    payment: { mode: 'Cash', companyBankAccountId: null, bankAccountId: '', transactionId: '', rrn: '', utr: '', remarks: '' },
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const loadList = () => {
     const params = { pageSize: 100 };
-    if (filters.type !== 'ALL') params.payeeType = filters.type;
+    if (filters.category !== 'ALL') params.categoryId = filters.category;
     if (filters.status !== 'ALL') params.status = UI_STATUS_TO_API[filters.status] || filters.status;
     if (filters.q) params.q = filters.q;
-    dispatch(fetchPaymentsThunk(params));
+    dispatch(fetchExpensesThunk(params));
   };
 
   useEffect(() => {
-    if (can('vendors.view')) dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
-    if (can('customers.view')) dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
-    if (can('purchases.view')) dispatch(fetchPurchasesThunk({ status: 'APPROVED', pageSize: 100 }));
+    dispatch(fetchExpenseCategoriesThunk({ isActive: 'true' }));
     loadList();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.type, filters.status, filters.q]);
+  }, [filters.category, filters.status, filters.q]);
 
   const rows = useMemo(() => {
     const q = filters.q.toLowerCase();
-    return payments
-      .map((p) => ({
-        ...p,
-        partyName:
-          p.party?.name ||
-          (p.partyType === 'customer' ? customersMap[p.partyId]?.name : vendorsMap[p.partyId]?.name) ||
-          p.partyId,
-      }))
-      .filter((p) => {
-        if (filters.type !== 'ALL' && p.payeeType !== filters.type) return false;
-        if (filters.status !== 'ALL' && p.status !== filters.status) return false;
-        if (
-          q &&
-          !(p.voucherNumber || '').toLowerCase().includes(q) &&
-          !(p.partyName || '').toLowerCase().includes(q) &&
-          !(p.utr || '').toLowerCase().includes(q)
-        ) {
-          return false;
-        }
-        return true;
-      });
-  }, [payments, vendorsMap, customersMap, filters]);
+    return expenses.filter((e) => {
+      if (filters.category !== 'ALL' && e.categoryId !== filters.category) return false;
+      if (filters.status !== 'ALL' && e.status !== filters.status) return false;
+      if (
+        q &&
+        !(e.voucherNumber || '').toLowerCase().includes(q) &&
+        !(e.payeeName || '').toLowerCase().includes(q) &&
+        !(e.description || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [expenses, filters]);
 
   const submitSave = async (extra = {}) => {
     setError('');
-    if (!form.partyId) return setError('Select a party.');
-    if (!isNotFutureDate(form.date)) return setError('Payment date cannot be in the future.');
+    if (!form.categoryId) return setError('Select an expense category.');
+    if (!form.payeeName.trim()) return setError('Payee name is required.');
+    if (!isNotFutureDate(form.date)) return setError('Date cannot be in the future.');
     if (!(form.amountPaise > 0)) return setError('Amount must be greater than 0.');
 
+    const selectedCat = categories.find((c) => c.id === form.categoryId);
     setSaving(true);
     try {
       await dispatch(
-        savePaymentThunk({
-          payeeType: form.payeeType,
-          partyId: form.partyId,
-          paymentDate: form.date,
+        saveExpenseThunk({
+          expenseDate: form.date,
+          categoryId: form.categoryId,
+          payeeName: form.payeeName.trim(),
+          description: form.description.trim() || `${selectedCat?.name || 'Operational'} expense — ${form.payeeName.trim()}`,
           amount: (form.amountPaise / 100).toFixed(2),
+          gstApplicable: form.gstApplicable,
+          gstRate: form.gstApplicable ? Number(form.gstRate) || 0 : undefined,
+          isInterState: form.isInterState,
           paymentMode: salesFinanceService.toApiMode(form.payment.mode),
           companyBankAccountId:
             form.payment.mode === 'Cash'
@@ -163,10 +153,6 @@ export default function PaymentsPage() {
           instrumentNumber: form.payment.instrumentNumber?.trim() || null,
           instrumentDate: form.payment.instrumentDate || null,
           remarks: form.payment.remarks?.trim() || null,
-          allocations:
-            form.payeeType === 'VENDOR' && form.purchaseId
-              ? [{ purchaseId: form.purchaseId, amount: (form.amountPaise / 100).toFixed(2) }]
-              : undefined,
           submit: form.submitNow,
           ...extra,
         })
@@ -180,41 +166,40 @@ export default function PaymentsPage() {
         const ok = window.confirm(`${err.message}\n\nConfirm duplicate payment reference?`);
         if (ok) return submitSave({ ...extra, confirmDuplicate: true });
       } else {
-        setError(err?.message || 'Failed to save payment');
+        setError(err?.message || 'Failed to save expense');
       }
     } finally {
       setSaving(false);
     }
   };
 
-  const payCol = (col) => alignCol(col, COMPACT_COL_OPTS);
+  const refreshDetail = async (expId) => {
+    const fresh = await salesFinanceService.fetchExpenseById(expId);
+    setDetailTarget(fresh);
+    loadList();
+  };
+
+  const expCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
   const columns = [
-    payCol({ key: 'voucherNumber', label: 'Payment #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber || 'DRAFT'}</span> }),
-    payCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
-    payCol({ key: 'paymentType', label: 'Type', render: (r) => renderTruncated(r.paymentType, 'max-w-[85px] xl:max-w-[130px]') }),
-    payCol({ key: 'partyName', label: 'Vendor / Payee', sortable: true, render: (r) => renderTruncated(r.partyName, 'max-w-[80px] xl:max-w-[155px] 2xl:max-w-[210px]') }),
-    payCol({ key: 'mode', label: 'Mode' }),
-    payCol({
-      key: 'utr',
-      label: 'RRN / UTR',
-      cellClassName: 'tabular-nums-slashed',
-      exportValue: (r) => r.utr || r.rrn || r.transactionId || '—',
-      render: (r) => renderTruncated(r.utr || r.rrn || r.transactionId || '—', 'max-w-[75px] xl:max-w-[125px]'),
-    }),
-    payCol({
+    expCol({ key: 'voucherNumber', label: 'Expense #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber || 'DRAFT'}</span> }),
+    expCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
+    expCol({ key: 'category', label: 'Category', sortable: true, render: (r) => renderTruncated(r.category, 'max-w-[95px] xl:max-w-[165px] 2xl:max-w-[210px]') }),
+    expCol({ key: 'payeeName', label: 'Payee', sortable: true, render: (r) => renderTruncated(r.payeeName || r.description, 'max-w-[100px] xl:max-w-[180px] 2xl:max-w-[230px]') }),
+    expCol({ key: 'mode', label: 'Mode' }),
+    expCol({
       key: 'amountPaise',
-      label: 'Amount',
+      label: 'Total Amount',
       align: 'right',
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => <span className="font-bold">{formatINR(r.amountPaise)}</span>,
       footer: (list) => formatINR(list.reduce((s, r) => s + (r.amountPaise || 0), 0)),
     }),
-    payCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
-    payCol({
+    expCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
+    expCol({
       key: 'actions',
-      label: 'Actions',
+      label: 'Action',
       align: 'right',
       noExport: true,
       render: (r) => (
@@ -224,11 +209,8 @@ export default function PaymentsPage() {
             variant="ghost"
             className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
             icon={LuPaperclip}
-            onClick={() => {
-              setDetailTarget(r);
-              dispatch(fetchPaymentByIdThunk(r.id));
-            }}
-            title="Details & Attachments"
+            onClick={() => refreshDetail(r.id)}
+            title="Bills & Attachments"
           />
           <Button
             size="xs"
@@ -236,28 +218,28 @@ export default function PaymentsPage() {
             className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
             icon={LuPrinter}
             onClick={() => setPrintVoucher(r)}
-            aria-label="Print"
+            aria-label="Print expense voucher"
             title="Print"
           />
-          {can('payments.create') && (r.rawStatus === 'DRAFT' || r.rawStatus === 'REJECTED') && (
+          {can('expenses.create') && (r.rawStatus === 'DRAFT' || r.rawStatus === 'REJECTED') && (
             <Button
               size="xs"
               variant="outline"
               className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3 [&>svg]:w-3"
               icon={LuSend}
-              onClick={() => dispatch(submitPaymentThunk({ id: r.id }))}
+              onClick={() => dispatch(submitExpenseThunk({ id: r.id }))}
             >
               Submit
             </Button>
           )}
-          {can('payments.approve') && r.rawStatus === 'PENDING_APPROVAL' && (
+          {can('expenses.approve') && r.rawStatus === 'PENDING_APPROVAL' && (
             <>
               <Button
                 size="xs"
                 variant="outline"
                 className="!px-1.5 !h-6 !text-[11px] !gap-1 [&>svg]:h-3.5 [&>svg]:w-3.5"
                 icon={LuCircleCheck}
-                onClick={() => dispatch(approvePaymentThunk(r.id))}
+                onClick={() => dispatch(approveExpenseThunk(r.id))}
               >
                 Approve
               </Button>
@@ -271,14 +253,13 @@ export default function PaymentsPage() {
               />
             </>
           )}
-          {can('payments.cancel') && r.rawStatus !== 'CANCELLED' && (
+          {can('expenses.cancel') && r.rawStatus !== 'CANCELLED' && (
             <Button
               size="xs"
               variant="ghost"
               className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
               icon={LuBan}
               onClick={() => setActionDialog({ mode: 'cancel', row: r })}
-              aria-label="Cancel"
               title="Cancel"
             />
           )}
@@ -287,44 +268,58 @@ export default function PaymentsPage() {
     }),
   ];
 
-  const activeDetail = selectedPayment?.id === detailTarget?.id ? selectedPayment : detailTarget;
-
   return (
     <div>
       <PageHeader
-        title="Vendor Payments, Advances & Customer Refunds"
-        subtitle="Outgoing settlements, purchase allocations, and customer refunds posted to the ledger"
+        title="Mill & Operational Expenses"
+        subtitle="Track electricity, labour, loading, machinery maintenance, packaging, and warehouse expenses with GST"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadList}>
               Refresh
             </Button>
-            {can('payments.create') && (
+            {canAny(['finance.settings.manage', 'admin.settings']) && (
+              <Button
+                variant="outline"
+                size="sm"
+                icon={LuFolderPlus}
+                onClick={async () => {
+                  setEditingCatId(null);
+                  setCatForm({ name: '', code: '', description: '' });
+                  setCatOpen(true);
+                  try {
+                    const list = await salesFinanceService.fetchExpenseCategories({});
+                    setAllCategories(list);
+                  } catch {
+                    setAllCategories(categories);
+                  }
+                }}
+              >
+                Manage Categories
+              </Button>
+            )}
+            {can('expenses.create') && (
               <Button
                 size="sm"
                 icon={LuPlus}
                 onClick={() => {
                   setError('');
-                  setForm((prev) => ({ ...prev, partyId: prev.partyId || vendors[0]?.id || '' }));
+                  setForm((prev) => ({ ...prev, categoryId: prev.categoryId || categories[0]?.id || '' }));
                   setOpen(true);
                 }}
               >
-                New Payment Voucher
+                New Expense
               </Button>
             )}
           </div>
         }
       />
 
-      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search voucher #, UTR, or party..." onReset={resetFilters}>
+      <FilterBar searchValue={filters.q} onSearchChange={(v) => setFilter('q', v)} searchPlaceholder="Search expense #, payee, or description..." onReset={resetFilters}>
         <Select
-          value={filters.type}
-          onChange={(e) => setFilter('type', e.target.value)}
-          options={[
-            { value: 'ALL', label: 'All Payee Types' },
-            { value: 'VENDOR', label: 'Vendor Payment' },
-            { value: 'CUSTOMER', label: 'Customer Refund' },
-          ]}
+          value={filters.category}
+          onChange={(e) => setFilter('category', e.target.value)}
+          options={[{ value: 'ALL', label: 'All Categories' }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
         />
         <Select
           value={filters.status}
@@ -353,13 +348,13 @@ export default function PaymentsPage() {
         onPageSizeChange={(size) => setFilter('pageSize', size)}
         pageSizeOptions={[8, 12, 20, 50]}
         alwaysShowPagination
-        itemLabel="payments"
+        itemLabel="expenses"
         scrollClassName="overflow-x-auto"
         showTotals
-        exportFileName="mill-erp-payments"
+        exportFileName="mill-erp-expenses"
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Record Outgoing Payment / Refund" size="lg">
+      <Modal open={open} onClose={() => setOpen(false)} title="Record Operational Expense" size="lg">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -370,50 +365,34 @@ export default function PaymentsPage() {
           {error && <p className="text-xs text-danger">{error}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Select
-              label="Voucher Type"
-              options={[
-                { value: 'VENDOR', label: 'Vendor Payment' },
-                ...(can('payments.refund.create') ? [{ value: 'CUSTOMER', label: 'Customer Refund' }] : []),
-              ]}
-              value={form.payeeType}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  payeeType: e.target.value,
-                  partyId: e.target.value === 'CUSTOMER' ? customers[0]?.id || '' : vendors[0]?.id || '',
-                  purchaseId: '',
-                })
-              }
-            />
-            <Select
-              label={form.payeeType === 'CUSTOMER' ? 'Customer' : 'Vendor'}
+              label="Category"
               required
-              options={(form.payeeType === 'CUSTOMER' ? customers : vendors).map((p) => ({ value: p.id, label: p.name }))}
-              value={form.partyId}
-              onChange={(e) => setForm({ ...form, partyId: e.target.value, purchaseId: '' })}
+              options={categories.map((c) => ({ value: c.id, label: c.name }))}
+              value={form.categoryId}
+              onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
             />
-            <Input
-              label="Payment Date"
-              required
-              type="date"
-              max={todayCalendarIso()}
-              value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
-            />
+            <Input label="Payee / Vendor" required value={form.payeeName} onChange={(e) => setForm({ ...form, payeeName: e.target.value })} />
+            <Input label="Expense Date" required type="date" max={todayCalendarIso()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           </div>
-          {form.payeeType === 'VENDOR' && (
-            <Select
-              label="Allocate to Purchase (Optional)"
-              placeholder="On Account / Advance"
-              value={form.purchaseId}
-              onChange={(e) => setForm({ ...form, purchaseId: e.target.value })}
-              options={purchases
-                .filter((p) => p.vendorId === form.partyId)
-                .map((p) => ({ value: p.id, label: `${p.voucherNumber} (${formatINR(p.finalAmountPaise)})` }))}
-            />
-          )}
-          <div className="max-w-xs">
-            <MoneyInput label="Payment Amount" required valuePaise={form.amountPaise} onChangePaise={(p) => setForm({ ...form, amountPaise: p })} />
+          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Nature of expense" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <MoneyInput label="Base Amount (Excl. GST)" required valuePaise={form.amountPaise} onChangePaise={(p) => setForm({ ...form, amountPaise: p })} />
+            <label className="flex items-center gap-2 text-xs text-main pb-2">
+              <input
+                type="checkbox"
+                checked={form.gstApplicable}
+                onChange={(e) => setForm({ ...form, gstApplicable: e.target.checked })}
+              />
+              GST Applicable (Input Credit)
+            </label>
+            {form.gstApplicable && (
+              <Select
+                label="GST Rate (%)"
+                options={GST_RATES.filter((r) => r > 0).map((r) => ({ value: String(r), label: `${r}%` }))}
+                value={String(form.gstRate)}
+                onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}
+              />
+            )}
           </div>
           <PaymentDetailsForm value={form.payment} onChange={(v) => setForm({ ...form, payment: v })} />
           <label className="flex items-center gap-2 text-xs text-muted">
@@ -426,48 +405,120 @@ export default function PaymentsPage() {
           </label>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Payment</Button>
+            <Button type="submit" loading={saving}>Save Expense</Button>
           </div>
         </form>
       </Modal>
 
+      {/* Expense Categories Manager Modal */}
       <Modal
-        open={Boolean(activeDetail)}
+        open={catOpen}
         onClose={() => {
-          setDetailTarget(null);
-          setAllocPurchaseId('');
-          setAllocAmountPaise(0);
+          setCatOpen(false);
+          setEditingCatId(null);
+          setCatForm({ name: '', code: '', description: '' });
         }}
-        title={`Payment ${activeDetail?.voucherNumber || ''} — Settlements & Attachments`}
-        size="lg"
+        title="Manage Expense Categories"
+        size="md"
       >
-        {activeDetail && (
+        <div className="space-y-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!catForm.name.trim()) return;
+              if (editingCatId) {
+                await salesFinanceService.updateExpenseCategory(editingCatId, {
+                  name: catForm.name.trim(),
+                  description: catForm.description.trim() || undefined,
+                });
+                dispatch(pushToast({ type: 'success', title: 'Category Updated', message: catForm.name.trim() }));
+              } else {
+                await dispatch(createExpenseCategoryThunk(catForm)).unwrap();
+              }
+              dispatch(fetchExpenseCategoriesThunk({ isActive: 'true' }));
+              const refreshed = await salesFinanceService.fetchExpenseCategories({}).catch(() => []);
+              setAllCategories(refreshed);
+              setEditingCatId(null);
+              setCatForm({ name: '', code: '', description: '' });
+            }}
+            className="space-y-3 border-b border-border pb-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Category Name" required value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} />
+              <Input
+                label="Code (Optional)"
+                disabled={Boolean(editingCatId)}
+                value={catForm.code}
+                onChange={(e) => setCatForm({ ...catForm, code: e.target.value.toUpperCase() })}
+                placeholder="e.g. DIESEL"
+              />
+            </div>
+            <Input label="Description" value={catForm.description} onChange={(e) => setCatForm({ ...catForm, description: e.target.value })} />
+            <div className="flex justify-end gap-2">
+              {editingCatId && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setEditingCatId(null);
+                    setCatForm({ name: '', code: '', description: '' });
+                  }}
+                >
+                  Cancel Edit
+                </Button>
+              )}
+              <Button type="submit" size="xs">{editingCatId ? 'Update Category' : 'Create Category'}</Button>
+            </div>
+          </form>
+
+          <div className="max-h-60 overflow-y-auto space-y-1.5 text-xs">
+            {(allCategories.length ? allCategories : categories).map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2 rounded border border-border px-2.5 py-1.5">
+                <div>
+                  <span className="font-semibold">{c.name}</span>
+                  {c.code && <span className="ml-1.5 text-muted">({c.code})</span>}
+                  {c.isActive === false && <span className="ml-2 text-danger">[Inactive]</span>}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingCatId(c.id);
+                      setCatForm({ name: c.name || '', code: c.code || '', description: c.description || '' });
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={async () => {
+                      await salesFinanceService.updateExpenseCategory(c.id, { isActive: c.isActive === false });
+                      dispatch(fetchExpenseCategoriesThunk({ isActive: 'true' }));
+                      const refreshed = await salesFinanceService.fetchExpenseCategories({}).catch(() => []);
+                      setAllCategories(refreshed);
+                      dispatch(pushToast({ type: 'info', title: c.isActive === false ? 'Category Activated' : 'Category Deactivated', message: c.name }));
+                    }}
+                  >
+                    {c.isActive === false ? 'Activate' : 'Deactivate'}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={Boolean(detailTarget)} onClose={() => setDetailTarget(null)} title={`Expense ${detailTarget?.voucherNumber || ''} — Bills & Proofs`} size="lg">
+        {detailTarget && (
           <div className="space-y-4 text-xs">
             <div className="flex items-center justify-between">
               <div>
-                <p><strong>Party:</strong> {activeDetail.partyName || activeDetail.party?.name}</p>
-                <p className="text-muted">Allocated: {formatINR(activeDetail.allocatedPaise)} • Unallocated: {formatINR(activeDetail.unallocatedPaise)}</p>
+                <p><strong>Payee:</strong> {detailTarget.payeeName} • <strong>Category:</strong> {detailTarget.category}</p>
+                <p className="text-muted">{detailTarget.description}</p>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon={LuDownload}
-                  onClick={async () => {
-                    try {
-                      const { blob, filename } = await insightService.downloadPaymentPdf(
-                        activeDetail.id,
-                        `${activeDetail.voucherNumber || 'payment'}.pdf`
-                      );
-                      triggerBlobDownload(blob, filename);
-                    } catch (err) {
-                      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to download voucher PDF.' }));
-                    }
-                  }}
-                >
-                  Voucher PDF
-                </Button>
-                {canAny(['payments.attachments.upload', 'payments.create']) && (
+              {canAny(['expenses.attachments.upload', 'expenses.create']) && (
                 <>
                   <input
                     ref={fileInputRef}
@@ -478,141 +529,43 @@ export default function PaymentsPage() {
                       const file = e.target.files?.[0];
                       e.target.value = '';
                       if (!file) return;
-                      await salesFinanceService.uploadPaymentAttachment(activeDetail.id, file);
-                      dispatch(fetchPaymentByIdThunk(activeDetail.id));
+                      await salesFinanceService.uploadExpenseAttachment(detailTarget.id, file);
+                      await refreshDetail(detailTarget.id);
                       dispatch(pushToast({ type: 'success', title: 'Uploaded', message: file.name }));
                     }}
                   />
                   <Button size="xs" variant="outline" icon={LuUpload} onClick={() => fileInputRef.current?.click()}>
-                    Upload Proof
+                    Upload Bill
                   </Button>
                 </>
               )}
-              </div>
             </div>
-
-            {activeDetail.payeeType === 'VENDOR' && (
-              <div className="rounded-lg border border-border p-3 space-y-2">
-                <p className="font-bold text-main">Purchase Allocations</p>
-                {(activeDetail.allocations || []).length > 0 ? (
-                  <div className="space-y-1.5">
-                    {activeDetail.allocations.map((alloc) => (
-                      <div key={alloc.id} className="flex items-center justify-between gap-2 rounded bg-surface-alt px-2.5 py-1.5">
-                        <div>
-                          <span className="font-semibold">{alloc.targetNumber || alloc.purchaseNumber || alloc.targetId}</span>
-                          <span className="ml-2 text-muted">{formatINR(Math.round(Number(alloc.amount || 0) * 100))}</span>
-                          {alloc.status && <span className="ml-2 text-[11px] text-muted">({alloc.status})</span>}
-                        </div>
-                        {canAny(['payments.allocate', 'payments.edit']) &&
-                          activeDetail.rawStatus === 'APPROVED' &&
-                          alloc.status !== 'REVERSED' && (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              className="text-danger"
-                              disabled={allocSaving}
-                              onClick={async () => {
-                                const reason = window.prompt('Reason for deallocation (min 3 characters):');
-                                if (!reason || reason.trim().length < 3) return;
-                                setAllocSaving(true);
-                                try {
-                                  await salesFinanceService.deallocatePayment(activeDetail.id, {
-                                    settlementId: alloc.id,
-                                    reason: reason.trim(),
-                                  });
-                                  await dispatch(fetchPaymentByIdThunk(activeDetail.id));
-                                  loadList();
-                                  dispatch(pushToast({ type: 'info', title: 'Allocation Reversed', message: alloc.targetNumber || '' }));
-                                } catch (err) {
-                                  dispatch(pushToast({ type: 'error', title: 'Deallocation Failed', message: err?.message || 'Unable to deallocate.' }));
-                                } finally {
-                                  setAllocSaving(false);
-                                }
-                              }}
-                            >
-                              Deallocate
-                            </Button>
-                          )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-muted">No purchase allocations linked yet.</p>
-                )}
-
-                {activeDetail.rawStatus === 'APPROVED' &&
-                  (activeDetail.unallocatedPaise || 0) > 0 &&
-                  canAny(['payments.allocate', 'payments.create']) && (
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!allocPurchaseId || allocAmountPaise <= 0) return;
-                        setAllocSaving(true);
-                        try {
-                          await dispatch(
-                            allocatePaymentThunk({
-                              id: activeDetail.id,
-                              allocations: [
-                                {
-                                  purchaseId: allocPurchaseId,
-                                  amount: (allocAmountPaise / 100).toFixed(2),
-                                },
-                              ],
-                            })
-                          ).unwrap();
-                          setAllocPurchaseId('');
-                          setAllocAmountPaise(0);
-                          await dispatch(fetchPaymentByIdThunk(activeDetail.id));
-                          loadList();
-                        } finally {
-                          setAllocSaving(false);
-                        }
-                      }}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-border items-end"
-                    >
-                      <Select
-                        label="Allocate to Purchase"
-                        placeholder="Select purchase"
-                        value={allocPurchaseId}
-                        onChange={(e) => setAllocPurchaseId(e.target.value)}
-                        options={purchases
-                          .filter((p) => p.vendorId === activeDetail.partyId)
-                          .map((p) => ({ value: p.id, label: `${p.voucherNumber} (${formatINR(p.finalAmountPaise)})` }))}
-                      />
-                      <MoneyInput
-                        label="Allocate Amount"
-                        valuePaise={allocAmountPaise}
-                        onChangePaise={setAllocAmountPaise}
-                      />
-                      <Button type="submit" size="xs" loading={allocSaving} disabled={!allocPurchaseId || allocAmountPaise <= 0}>
-                        Allocate
-                      </Button>
-                    </form>
-                  )}
-              </div>
-            )}
-
             <AttachmentViewer
-              attachments={activeDetail.attachments || []}
-              emptyText="No payment proof uploaded yet."
-              customGetUrl={(att) => salesFinanceService.getPaymentAttachmentUrl(activeDetail.id, att.id)}
+              attachments={detailTarget.attachments || []}
+              emptyText="No bill attachments uploaded yet."
+              customGetUrl={(att) => salesFinanceService.getExpenseAttachmentUrl(detailTarget.id, att.id)}
               onDelete={async (att) => {
-                await salesFinanceService.deletePaymentAttachment(activeDetail.id, att.id);
-                dispatch(fetchPaymentByIdThunk(activeDetail.id));
+                await salesFinanceService.deleteExpenseAttachment(detailTarget.id, att.id);
+                await refreshDetail(detailTarget.id);
               }}
             />
           </div>
         )}
       </Modal>
 
-      <Modal open={Boolean(printVoucher)} onClose={() => setPrintVoucher(null)} title="Payment Voucher Print View" size="lg">
+      <Modal open={Boolean(printVoucher)} onClose={() => setPrintVoucher(null)} title="Expense Voucher Print View" size="lg">
         {printVoucher && (
-          <PrintLayout documentTitle={printVoucher.paymentType} voucherNumber={printVoucher.voucherNumber}>
+          <PrintLayout documentTitle="Operational Expense Voucher" voucherNumber={printVoucher.voucherNumber}>
             <div className="text-xs space-y-2">
-              <p><strong>Paid To:</strong> {printVoucher.partyName}</p>
+              <p><strong>Payee:</strong> {printVoucher.payeeName}</p>
+              <p><strong>Category:</strong> {printVoucher.category}</p>
               <p><strong>Date:</strong> {formatDate(printVoucher.date)}</p>
-              <p><strong>Mode:</strong> {printVoucher.mode} {printVoucher.utr ? `(UTR: ${printVoucher.utr})` : ''}</p>
-              <p className="text-base font-bold pt-2 tabular-nums-slashed">Amount Paid: {formatINR(printVoucher.amountPaise)}</p>
+              <p><strong>Description:</strong> {printVoucher.description}</p>
+              <p>
+                <strong>Mode:</strong> {printVoucher.mode}{' '}
+                {printVoucher.utr ? `(UTR: ${printVoucher.utr})` : printVoucher.rrn ? `(RRN: ${printVoucher.rrn})` : ''}
+              </p>
+              <p className="text-base font-bold pt-2 tabular-nums-slashed">Total Paid: {formatINR(printVoucher.amountPaise)}</p>
               {printVoucher.remarks && <p className="text-muted">Remarks: {printVoucher.remarks}</p>}
             </div>
           </PrintLayout>
@@ -624,21 +577,13 @@ export default function PaymentsPage() {
         onClose={() => setActionDialog(null)}
         onConfirm={async (reason) => {
           const { mode, row } = actionDialog;
-          if (mode === 'reject') await dispatch(rejectPaymentThunk({ id: row.id, comment: reason })).unwrap();
-          else await dispatch(cancelPaymentThunk({ id: row.id, reason })).unwrap();
+          if (mode === 'reject') await dispatch(rejectExpenseThunk({ id: row.id, comment: reason })).unwrap();
+          else await dispatch(cancelExpenseThunk({ id: row.id, reason })).unwrap();
           setActionDialog(null);
         }}
-        title={
-          actionDialog?.mode === 'reject'
-            ? `Reject ${actionDialog?.row?.voucherNumber || ''}`
-            : `Cancel ${actionDialog?.row?.voucherNumber || ''}`
-        }
-        message={
-          actionDialog?.mode === 'reject'
-            ? 'Enter rejection comments (min 3 characters).'
-            : 'Cancel this payment voucher and reverse ledger entries?'
-        }
-        confirmLabel={actionDialog?.mode === 'reject' ? 'Reject' : 'Cancel Payment'}
+        title={actionDialog?.mode === 'reject' ? `Reject ${actionDialog?.row?.voucherNumber}` : `Cancel ${actionDialog?.row?.voucherNumber}`}
+        message="Provide reason (min 3 characters)."
+        confirmLabel="Confirm"
         confirmVariant="danger"
         requireReason
       />

@@ -160,11 +160,70 @@ export default function DataTable({
 
   if (sortedData.length === 0) {
     return (
-      <div className="rounded-lg border border-border bg-surface p-8 text-center">
-        <LuInbox className="h-9 w-9 text-muted mx-auto mb-2" />
-        <h3 className="text-sm font-bold text-main">{emptyTitle}</h3>
-        <p className="text-xs text-muted mt-1">{emptyDescription}</p>
-        {emptyAction && <div className="mt-4 flex justify-center">{emptyAction}</div>}
+      <div className="rounded-xl border border-border bg-surface p-10 text-center shadow-xs">
+        <div className="flex justify-center mb-0.5">
+          <svg
+            viewBox="0 0 220 116"
+            className="w-48 h-24 shrink-0"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            {/* Soft background cloud */}
+            <path
+              d="M42 104C28 96 24 72 38 56C48 44 64 44 74 32C88 16 122 14 140 30C152 40 168 38 180 50C196 66 194 94 176 104H42Z"
+              fill="#EFE7DA"
+              fillOpacity="0.65"
+            />
+            {/* Subtle leaves */}
+            <path d="M56 104C44 92 40 76 48 64C58 72 62 88 56 104Z" fill="#E3D7C3" />
+            <path d="M164 104C176 92 180 76 172 64C162 72 158 88 164 104Z" fill="#E3D7C3" />
+            {/* Ground line */}
+            <line x1="22" y1="104" x2="198" y2="104" stroke="#CBD5E1" strokeWidth="1.8" strokeLinecap="round" />
+
+            {/* Folder / File Box Back */}
+            <path
+              d="M72 32C72 29.7909 73.7909 28 76 28H102L108 35H142C144.209 35 146 36.7909 146 39V98H72V32Z"
+              fill="#3B6FD8"
+            />
+            {/* Papers inside */}
+            <rect x="80" y="36" width="58" height="48" rx="3" fill="#FFFFFF" stroke="#93C5FD" strokeWidth="1.5" />
+            <rect x="86" y="42" width="56" height="44" rx="3" fill="#F8FAFC" stroke="#60A5FA" strokeWidth="1.5" />
+            <line x1="94" y1="52" x2="128" y2="52" stroke="#CBD5E1" strokeWidth="2.5" strokeLinecap="round" />
+            <line x1="94" y1="60" x2="120" y2="60" stroke="#CBD5E1" strokeWidth="2.5" strokeLinecap="round" />
+
+            {/* Folder Front */}
+            <path
+              d="M74 52C74 49.7909 75.7909 48 78 48H146C148.209 48 150 49.7909 150 52V100C150 102.209 148.209 104 146 104H78C75.7909 104 74 102.209 74 100V52Z"
+              fill="#E8F1FD"
+              stroke="#3B6FD8"
+              strokeWidth="2.2"
+            />
+            {/* Drawer handle */}
+            <path d="M104 76C104 79 107 81 112 81C117 81 120 79 120 76" stroke="#60A5FA" strokeWidth="2.4" strokeLinecap="round" />
+
+            {/* Animated Magnifying Glass */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="-5,-3; 4,3; -2,5; -5,-3"
+                dur="3.2s"
+                repeatCount="indefinite"
+              />
+              <circle cx="134" cy="74" r="16" fill="#FFFFFF" fillOpacity="0.88" stroke="#1E3A5F" strokeWidth="3.2" />
+              <line x1="145" y1="86" x2="158" y2="99" stroke="#1E3A5F" strokeWidth="4.5" strokeLinecap="round" />
+            </g>
+
+            {/* Yellow/Amber Sparkles */}
+            <line x1="154" y1="22" x2="156" y2="14" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="162" y1="26" x2="169" y2="20" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="165" y1="34" x2="173" y2="33" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+        </div>
+        <h3 className="text-lg font-extrabold text-main tracking-tight capitalize">{emptyTitle}</h3>
+        <p className="text-xs text-muted mt-1.5 max-w-md mx-auto leading-relaxed">{emptyDescription}</p>
+        {emptyAction && <div className="mt-5 flex justify-center">{emptyAction}</div>}
       </div>
     );
   }

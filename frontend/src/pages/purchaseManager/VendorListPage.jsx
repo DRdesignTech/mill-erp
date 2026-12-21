@@ -1,13 +1,11 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuTags } from 'react-icons/lu';
+import { LuPlus, LuUpload, LuEye, LuPencil, LuPower, LuPowerOff, LuRefreshCw, LuClipboardList } from 'react-icons/lu';
 import {
   vendorsSelectors,
   fetchPartiesThunk,
   fetchVendorTypesThunk,
-  createVendorTypeThunk,
-  updateVendorTypeThunk,
   togglePartyActiveThunk,
 } from '@/store/slices/mastersSlice';
 import { selectVendorBalances } from '@/store/selectors/erpSelectors';
@@ -21,10 +19,9 @@ import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
 import DataTable from '@/components/shared/DataTable';
 import Select from '@/components/ui/Select';
-import Input from '@/components/ui/Input';
-import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+import Modal from '@/components/ui/Modal';
 
 export default function VendorListPage() {
   const dispatch = useDispatch();
@@ -34,11 +31,9 @@ export default function VendorListPage() {
   const vendorTypes = useSelector((state) => state.masters.vendorTypes) || [];
   const balances = useSelector(selectVendorBalances);
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({ type: 'ALL', status: 'ALL', sortBy: 'name', sortDir: 'asc', pageSize: 12 });
-
-  const [vtModalOpen, setVtModalOpen] = useState(false);
-  const [vtEditing, setVtEditing] = useState(null);
-  const [vtName, setVtName] = useState('');
-  const [vtSaving, setVtSaving] = useState(false);
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
@@ -60,10 +55,15 @@ export default function VendorListPage() {
   }, [vendors, balances, filters]);
 
   const handleToggleStatus = async (r) => {
-    const activate = r.status !== 'Active';
+    if (r.status === 'Active') {
+      setDeactivateReason('');
+      setDeactivateTarget(r);
+      return;
+    }
     try {
-      await dispatch(togglePartyActiveThunk({ id: r.id, activate })).unwrap();
-      dispatch(pushToast({ type: 'success', message: `${r.name} ${activate ? 'activated' : 'deactivated'}.` }));
+      await dispatch(togglePartyActiveThunk({ id: r.id, activate: true })).unwrap();
+      try { localStorage.removeItem(`vendor_deactivate_reason_${r.id}`); } catch {}
+      dispatch(pushToast({ type: 'success', message: `${r.name} activated.` }));
     } catch (err) {
       dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
     }
@@ -134,21 +134,31 @@ export default function VendorListPage() {
               <Button
                 size="xs"
                 variant="ghost"
-                className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+                className={`!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5 ${r.status !== 'Active' ? '!cursor-not-allowed opacity-50' : ''}`}
                 icon={LuPencil}
                 aria-label="Edit vendor"
-                title="Edit"
-                onClick={() => navigate(`/vendors/${r.id}/edit`)}
+                title={r.status !== 'Active' ? 'Activate vendor to edit' : 'Edit'}
+                onClick={() => {
+                  if (r.status !== 'Active') return;
+                  navigate(`/vendors/${r.id}/edit`);
+                }}
               />
               <Button
                 size="xs"
                 variant="ghost"
                 className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-                icon={r.status === 'Active' ? LuPowerOff : LuPower}
+                icon={r.status === 'Active' ? LuPowerOff : undefined}
                 aria-label={r.status === 'Active' ? 'Deactivate vendor' : 'Activate vendor'}
                 title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
                 onClick={() => handleToggleStatus(r)}
-              />
+              >
+                {r.status !== 'Active' && (
+                  <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#388E3C] opacity-60" />
+                    <LuPower className="relative h-3.5 w-3.5 text-[#2E7D32]" />
+                  </span>
+                )}
+              </Button>
             </>
           )}
         </div>
@@ -163,11 +173,17 @@ export default function VendorListPage() {
         subtitle={`${vendors.length} registered grain suppliers, arhatiyas, and farmers`}
         actions={
           <div className="flex flex-wrap gap-2">
-            {can('vendors.edit') && (
-              <Button variant="outline" size="sm" icon={LuTags} onClick={() => { setVtEditing(null); setVtName(''); setVtModalOpen(true); }}>
-                Vendor Types
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              icon={LuRefreshCw}
+              onClick={() => {
+                dispatch(fetchPartiesThunk({ type: 'VENDOR' }));
+                dispatch(fetchVendorTypesThunk());
+              }}
+            >
+              Refresh
+            </Button>
             {can('vendors.import') && (
               <Button variant="outline" size="sm" icon={LuUpload} onClick={() => navigate('/vendors/import')}>
                 Import Excel
@@ -218,87 +234,59 @@ export default function VendorListPage() {
         exportFileName="mill-erp-vendors"
       />
 
-      <Modal open={vtModalOpen} onClose={() => setVtModalOpen(false)} title="Manage Vendor Types" size="md">
-        <div className="space-y-4">
-          <div className="divide-y divide-border/60 text-xs max-h-60 overflow-y-auto">
-            {vendorTypes.map((vt) => (
-              <div key={vt.id} className="flex items-center justify-between py-2 gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-main">{vt.name}</span>
-                  <Badge status={vt.isActive === false ? 'Inactive' : 'Active'} />
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    icon={LuPencil}
-                    onClick={() => {
-                      setVtEditing(vt);
-                      setVtName(vt.name);
-                    }}
-                  >
-                    Rename
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    icon={vt.isActive === false ? LuPower : LuPowerOff}
-                    onClick={async () => {
-                      try {
-                        await dispatch(updateVendorTypeThunk({ id: vt.id, isActive: vt.isActive === false })).unwrap();
-                        dispatch(pushToast({ type: 'success', message: `${vt.name} updated.` }));
-                      } catch (err) {
-                        dispatch(pushToast({ type: 'error', message: err?.message || 'Update failed.' }));
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-
+      <Modal
+        open={!!deactivateTarget}
+        onClose={() => !deactivating && setDeactivateTarget(null)}
+        title="Deactivate Vendor"
+        size="sm"
+      >
+        {deactivateTarget && (
           <form
-            className="flex items-end gap-2 border-t border-border pt-3"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!vtName.trim()) return;
-              setVtSaving(true);
+              if (!deactivateReason.trim()) return;
+              setDeactivating(true);
               try {
-                if (vtEditing) {
-                  await dispatch(updateVendorTypeThunk({ id: vtEditing.id, name: vtName.trim() })).unwrap();
-                  dispatch(pushToast({ type: 'success', message: 'Vendor type renamed.' }));
-                } else {
-                  await dispatch(createVendorTypeThunk({ name: vtName.trim() })).unwrap();
-                  dispatch(pushToast({ type: 'success', message: 'Vendor type created.' }));
-                }
-                setVtEditing(null);
-                setVtName('');
+                await dispatch(togglePartyActiveThunk({ id: deactivateTarget.id, activate: false })).unwrap();
+                try { localStorage.setItem(`vendor_deactivate_reason_${deactivateTarget.id}`, deactivateReason.trim()); } catch {}
+                dispatch(pushToast({ type: 'success', message: `${deactivateTarget.name} deactivated.` }));
+                setDeactivateTarget(null);
+                setDeactivateReason('');
               } catch (err) {
-                dispatch(pushToast({ type: 'error', message: err?.message || 'Save failed.' }));
+                dispatch(pushToast({ type: 'error', message: err?.message || 'Status update failed.' }));
               } finally {
-                setVtSaving(false);
+                setDeactivating(false);
               }
             }}
+            className="space-y-3 text-xs"
           >
-            <div className="flex-1">
-              <Input
-                label={vtEditing ? `Rename "${vtEditing.name}"` : 'New Vendor Type'}
+            <p className="text-main">
+              Deactivating <strong>{deactivateTarget.name}</strong> ({deactivateTarget.code}) will prevent new purchases, pickups, and payments with this vendor.
+            </p>
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 font-medium text-main">
+                <LuClipboardList className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
+                Reason for deactivation <span className="text-red-600">*</span>
+              </label>
+              <textarea
                 required
-                value={vtName}
-                onChange={(e) => setVtName(e.target.value)}
-                placeholder="e.g. Mandi Commission Agent"
+                rows={3}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Enter reason (e.g., Business closed, quality issues, duplicate vendor)..."
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-main placeholder:text-muted focus:border-truffle focus:outline-none"
               />
             </div>
-            {vtEditing && (
-              <Button type="button" variant="outline" onClick={() => { setVtEditing(null); setVtName(''); }}>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setDeactivateTarget(null)} disabled={deactivating}>
                 Cancel
               </Button>
-            )}
-            <Button type="submit" loading={vtSaving}>
-              {vtEditing ? 'Update' : 'Add'}
-            </Button>
+              <Button type="submit" variant="danger" loading={deactivating} disabled={!deactivateReason.trim()}>
+                Confirm Deactivate
+              </Button>
+            </div>
           </form>
-        </div>
+        )}
       </Modal>
     </div>
   );

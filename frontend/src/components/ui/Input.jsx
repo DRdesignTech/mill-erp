@@ -1,4 +1,5 @@
-import { forwardRef } from 'react';
+import { forwardRef, useContext } from 'react';
+import { getFieldIcon, getFieldPlaceholder, ModalFormContext } from './modalFieldPresentation';
 
 const Input = forwardRef(function Input(
   {
@@ -11,16 +12,27 @@ const Input = forwardRef(function Input(
     containerClassName = '',
     prefix,
     suffix,
+    placeholder: placeholderProp,
     ...props
   },
   ref
 ) {
   const inputId = id || props.name;
+  const inModalForm = useContext(ModalFormContext);
+  const FieldIcon = inModalForm ? getFieldIcon(label) : null;
+  const placeholder = placeholderProp ?? (
+    inModalForm && !props.disabled ? getFieldPlaceholder(label, props.type || 'text') : undefined
+  );
   return (
     <div className={`flex flex-col gap-1 ${containerClassName}`}>
       {label && (
         <label htmlFor={inputId} className="text-xs font-medium text-main flex items-center gap-1">
-          <span>{label}</span>
+          {FieldIcon ? (
+            <>
+              <FieldIcon className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
+              <span>{label}</span>
+            </>
+          ) : label}
           {required && <span className="text-danger" aria-hidden="true">*</span>}
         </label>
       )}
@@ -34,6 +46,7 @@ const Input = forwardRef(function Input(
           ref={ref}
           id={inputId}
           aria-invalid={Boolean(error)}
+          placeholder={placeholder}
           className={`w-full h-9 rounded-lg border bg-surface px-3 text-sm text-main placeholder:text-muted/70 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:bg-oatmeal/30 disabled:cursor-not-allowed ${
             prefix ? 'pl-8' : ''
           } ${suffix ? 'pr-9' : ''} ${error ? 'border-danger focus:ring-danger/40 focus:border-danger' : 'border-border'} ${className}`}

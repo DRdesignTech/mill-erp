@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useSearchParams } from 'react-router';
-import { LuRefreshCw } from 'react-icons/lu';
+import { LuRefreshCw, LuShieldAlert, LuCircleAlert } from 'react-icons/lu';
 import {
   fetchAccountsThunk,
   fetchFinancialYearsThunk,
@@ -416,11 +416,28 @@ export default function LedgersPage() {
         </div>
       </Card>
 
-      {reportError && (
-        <div className="mb-4 rounded-xl border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
-          {reportError}
-        </div>
-      )}
+      {reportError && (() => {
+        const permMatch = String(reportError).match(/Missing required permission:\s*([a-zA-Z0-9_.]+)/i);
+        if (permMatch) {
+          return (
+            <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-400/60 bg-amber-50/90 p-3.5 text-xs text-amber-950">
+              <LuShieldAlert className="h-5 w-5 shrink-0 text-amber-700 mt-0.5" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-950">Access Restricted — Permission Required</p>
+                <p className="text-amber-900">
+                  Your current role does not have permission (<code className="rounded bg-amber-200/70 px-1 py-0.5 font-mono text-[11px]">{permMatch[1]}</code>) to view ledger statements. Please contact your <strong>Mill Owner / Administrator</strong> to enable <em>View Trial Balance, P&amp;L &amp; Balance Sheet</em> in Roles &amp; Permissions.
+                </p>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+            <LuCircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{reportError}</span>
+          </div>
+        );
+      })()}
 
       {isLiveTab ? (
         <>

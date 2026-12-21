@@ -56,7 +56,7 @@ const STATUS_CONFIG = {
 
   // Neutral / Draft / Returned
   Draft: { variant: 'neutral', icon: LuFileText },
-  Inactive: { variant: 'neutral', icon: LuBan },
+  Inactive: { variant: 'danger', icon: LuBan },
   Unmatched: { variant: 'neutral', icon: LuInfo },
   Returned: { variant: 'warning', icon: LuRotateCcw },
   Manual: { variant: 'neutral', icon: LuFileText },
