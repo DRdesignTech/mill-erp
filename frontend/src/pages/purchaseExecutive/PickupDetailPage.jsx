@@ -46,6 +46,14 @@ import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import Modal from '@/components/ui/Modal';
 
+function getUnitToKgFactor(line) {
+  const unit = String(line?.unit || 'KG').toUpperCase();
+  if (unit === 'QUINTAL') return 100;
+  if (unit === 'TON') return 1000;
+  if (unit === 'BAG') return Number(line?.bagWeightKg || line?.product?.bagWeightKg || 50);
+  return 1;
+}
+
 export default function PickupDetailPage() {
   const { id } = useParams();
   const isNew = !id;
@@ -195,9 +203,14 @@ export default function PickupDetailPage() {
     return vehiclesLookup.filter((v) => v.partyId === form.transporterId);
   }, [vehiclesLookup, form.transporterId]);
 
+  const activeReceiptSummary = useMemo(
+    () => (isNew && receiptSummary?.purchaseId === form.purchaseId ? receiptSummary : null),
+    [isNew, receiptSummary, form.purchaseId]
+  );
+
   const orderedWeightKg = useMemo(() => {
-    if (isNew && receiptSummary?.purchaseId === form.purchaseId) {
-      return (receiptSummary.lines || []).reduce((sum, l) => {
+    if (activeReceiptSummary) {
+      return (activeReceiptSummary.lines || []).reduce((sum, l) => {
         const q = Number(
           Object.prototype.hasOwnProperty.call(lineQtyMap, l.purchaseLineId)
             ? lineQtyMap[l.purchaseLineId]
@@ -209,7 +222,7 @@ export default function PickupDetailPage() {
       }, 0);
     }
     return Number(existing?.orderedWeightKg || 0);
-  }, [isNew, receiptSummary, form.purchaseId, lineQtyMap, existing]);
+  }, [activeReceiptSummary, lineQtyMap, existing]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -239,7 +252,7 @@ export default function PickupDetailPage() {
       };
 
       if (isNew) {
-        const lines = (receiptSummary?.lines || [])
+        const lines = (activeReceiptSummary?.lines || [])
           .map((l) => ({
             purchaseLineId: l.purchaseLineId,
             orderedQuantity: Number(getLineOrderedQty(l.purchaseLineId, l.remainingToPickQuantity)) || 0,
@@ -355,8 +368,8 @@ export default function PickupDetailPage() {
   };
 
   const handleAttachmentUpload = async (files) => {
-    const first = files?.[0]?.file || files?.[0];
-    if (!first || !existing?.id) return;
+    const first = files?.[0]?.rawFile || files?.[0]?.file || files?.[0];
+    if (!first || !existing?.id || !(first instanceof File || first instanceof Blob)) return;
     try {
       await dispatch(uploadPickupAttachmentThunk({ pickupId: existing.id, file: first })).unwrap();
     } catch (err) {
@@ -432,7 +445,11 @@ export default function PickupDetailPage() {
                 label="Linked Approved Purchase"
                 required
                 value={form.purchaseId}
-                onChange={(e) => setForm({ ...form, purchaseId: e.target.value })}
+                onChange={(e) => {
+                  setLineQtyMap({});
+                  setError('');
+                  setForm({ ...form, purchaseId: e.target.value });
+                }}
                 options={approvedPurchases.map((p) => ({
                   value: p.id,
                   label: `${p.voucherNumber} — ${p.vendorName || p.vendor?.name || ''}`,
@@ -509,7 +526,13 @@ export default function PickupDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {(receiptSummary?.lines || []).map((l) => (
+                  {!activeReceiptSummary ? (
+                    <tr>
+                      <td colSpan={4} className="p-4 text-center text-muted">
+                        {form.purchaseId ? 'Loading purchase lines...' : 'Select an approved purchase above.'}
+                      </td>
+                    </tr>
+                  ) : (activeReceiptSummary.lines || []).map((l) => (
                     <tr key={l.purchaseLineId}>
                       <td className="p-2 font-medium">{l.product?.name}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{l.orderedQuantity} {l.unit}</td>
@@ -548,11 +571,46 @@ export default function PickupDetailPage() {
                   {(existing?.lines || []).map((l) => {
                     const act = deliverForm.lineActuals?.[l.id] || {};
                     const editableActual = rawStatus === 'IN_TRANSIT' && can('pickups.receive');
+                    const unitFactor = getUnitToKgFactor(l);
+                    const orderedKg = Number(l.orderedWeightKg || 0);
+                    const displayActualKg = act.actualWeightKg !== undefined && act.actualWeightKg !== ''
+                      ? Number(act.actualWeightKg)
+                      : (act.actualQuantity !== undefined && act.actualQuantity !== '' ? Number(act.actualQuantity) * unitFactor : null);
+                    const liveVarianceKg = editableActual && displayActualKg !== null && Number.isFinite(displayActualKg)
+                      ? displayActualKg - orderedKg
+                      : l.varianceKg;
+
+                    const updateLineActual = (lineId, patch) => {
+                      setDeliverForm((prev) => {
+                        const nextLineActuals = {
+                          ...prev.lineActuals,
+                          [lineId]: { ...(prev.lineActuals?.[lineId] || {}), ...patch },
+                        };
+                        const totalActualKg = (existing?.lines || []).reduce((sum, row) => {
+                          const entry = nextLineActuals[row.id] || {};
+                          if (entry.actualWeightKg !== undefined && entry.actualWeightKg !== '') {
+                            return sum + (Number(entry.actualWeightKg) || 0);
+                          }
+                          if (entry.actualQuantity !== undefined && entry.actualQuantity !== '') {
+                            return sum + (Number(entry.actualQuantity) || 0) * getUnitToKgFactor(row);
+                          }
+                          return sum;
+                        }, 0);
+                        const tareNum = Number(prev.tareWeightKg || 0);
+                        const nextGross = totalActualKg > 0 ? (totalActualKg + (Number.isFinite(tareNum) ? tareNum : 0)).toFixed(3) : prev.grossWeightKg;
+                        return {
+                          ...prev,
+                          lineActuals: nextLineActuals,
+                          grossWeightKg: nextGross,
+                        };
+                      });
+                    };
+
                     return (
                       <tr key={l.id}>
                         <td className="p-2 font-medium">{l.productName}</td>
                         <td className="p-2 text-right tabular-nums-slashed">{l.orderedQuantity} {l.unit}</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{Number(l.orderedWeightKg).toFixed(3)}</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{orderedKg.toFixed(3)}</td>
                         <td className="p-2 text-right">
                           {editableActual ? (
                             <input
@@ -560,24 +618,41 @@ export default function PickupDetailPage() {
                               step="0.001"
                               min="0"
                               value={act.actualQuantity ?? ''}
-                              onChange={(e) =>
-                                setDeliverForm((prev) => ({
-                                  ...prev,
-                                  lineActuals: {
-                                    ...prev.lineActuals,
-                                    [l.id]: { ...(prev.lineActuals?.[l.id] || {}), actualQuantity: e.target.value },
-                                  },
-                                }))
-                              }
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const kg = raw === '' ? '' : (Number(raw) * unitFactor).toFixed(3);
+                                updateLineActual(l.id, { actualQuantity: raw, actualWeightKg: kg });
+                              }}
                               className="h-7 w-24 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
                             />
                           ) : (
                             <span>{l.actualQuantity !== null ? `${l.actualQuantity} ${l.unit}` : '—'}</span>
                           )}
                         </td>
-                        <td className="p-2 text-right tabular-nums-slashed">{l.actualWeightKg !== null ? Number(l.actualWeightKg).toFixed(3) : '—'}</td>
-                        <td className={`p-2 text-right tabular-nums-slashed font-medium ${(l.varianceKg || 0) < 0 ? 'text-danger' : 'text-success'}`}>
-                          {l.varianceKg !== null ? `${l.varianceKg > 0 ? '+' : ''}${Number(l.varianceKg).toFixed(3)}` : '—'}
+                        <td className="p-2 text-right tabular-nums-slashed">
+                          {editableActual ? (
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={
+                                act.actualWeightKg !== undefined
+                                  ? act.actualWeightKg
+                                  : (act.actualQuantity !== undefined && act.actualQuantity !== '' ? (Number(act.actualQuantity) * unitFactor).toFixed(3) : '')
+                              }
+                              onChange={(e) => {
+                                const rawKg = e.target.value;
+                                const qty = rawKg === '' ? '' : (Number(rawKg) / unitFactor).toFixed(3);
+                                updateLineActual(l.id, { actualWeightKg: rawKg, actualQuantity: qty });
+                              }}
+                              className="h-7 w-28 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
+                            />
+                          ) : (
+                            <span>{l.actualWeightKg !== null ? Number(l.actualWeightKg).toFixed(3) : '—'}</span>
+                          )}
+                        </td>
+                        <td className={`p-2 text-right tabular-nums-slashed font-medium ${(liveVarianceKg || 0) < 0 ? 'text-danger' : 'text-success'}`}>
+                          {liveVarianceKg !== null && liveVarianceKg !== undefined ? `${liveVarianceKg > 0 ? '+' : ''}${Number(liveVarianceKg).toFixed(3)}` : '—'}
                         </td>
                         <td className="p-2">
                           {editableActual ? (
@@ -608,44 +683,61 @@ export default function PickupDetailPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
-            <Input label="Ordered Total (KG)" disabled value={orderedWeightKg.toFixed(3)} className="tabular-nums-slashed" />
-            {!isNew && (
-              <>
-                <Input
-                  label="Delivery Date"
-                  type="date"
-                  disabled={rawStatus !== 'IN_TRANSIT'}
-                  value={deliverForm.deliveryDate}
-                  onChange={(e) => setDeliverForm({ ...deliverForm, deliveryDate: e.target.value })}
-                />
-                <Input
-                  label="Weighbridge Slip #"
-                  disabled={rawStatus !== 'IN_TRANSIT'}
-                  value={deliverForm.weighbridgeSlipNumber}
-                  onChange={(e) => setDeliverForm({ ...deliverForm, weighbridgeSlipNumber: e.target.value })}
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    label="Gross (KG)"
-                    type="number"
-                    step="0.001"
-                    disabled={rawStatus !== 'IN_TRANSIT'}
-                    value={deliverForm.grossWeightKg}
-                    onChange={(e) => setDeliverForm({ ...deliverForm, grossWeightKg: e.target.value })}
-                  />
-                  <Input
-                    label="Tare (KG)"
-                    type="number"
-                    step="0.001"
-                    disabled={rawStatus !== 'IN_TRANSIT'}
-                    value={deliverForm.tareWeightKg}
-                    onChange={(e) => setDeliverForm({ ...deliverForm, tareWeightKg: e.target.value })}
-                  />
-                </div>
-              </>
-            )}
-          </div>
+          {(() => {
+            const liveActualTotalKg = (existing?.lines || []).reduce((sum, row) => {
+              const entry = deliverForm.lineActuals?.[row.id] || {};
+              if (rawStatus === 'IN_TRANSIT' && can('pickups.receive')) {
+                if (entry.actualWeightKg !== undefined && entry.actualWeightKg !== '') {
+                  return sum + (Number(entry.actualWeightKg) || 0);
+                }
+                if (entry.actualQuantity !== undefined && entry.actualQuantity !== '') {
+                  return sum + (Number(entry.actualQuantity) || 0) * getUnitToKgFactor(row);
+                }
+                return sum;
+              }
+              return sum + (row.actualWeightKg !== null && row.actualWeightKg !== undefined ? Number(row.actualWeightKg) : 0);
+            }, 0);
+            const hasActual = rawStatus === 'DELIVERED' || liveActualTotalKg > 0;
+            const totalVarianceKg = hasActual ? liveActualTotalKg - orderedWeightKg : null;
+            const totalVariancePct = hasActual && orderedWeightKg > 0
+              ? ((liveActualTotalKg - orderedWeightKg) / orderedWeightKg) * 100
+              : null;
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
+                <Input label="Ordered Total (KG)" disabled value={orderedWeightKg.toFixed(3)} className="tabular-nums-slashed" />
+                {!isNew && (
+                  <>
+                    <Input
+                      label="Delivery Date"
+                      type="date"
+                      disabled={rawStatus !== 'IN_TRANSIT'}
+                      value={deliverForm.deliveryDate}
+                      onChange={(e) => setDeliverForm({ ...deliverForm, deliveryDate: e.target.value })}
+                    />
+                    <Input
+                      label="Actual Received (KG)"
+                      disabled
+                      value={hasActual ? liveActualTotalKg.toFixed(3) : '—'}
+                      className="tabular-nums-slashed font-semibold"
+                    />
+                    <Input
+                      label="Variance (KG)"
+                      disabled
+                      value={totalVarianceKg !== null ? `${totalVarianceKg > 0 ? '+' : ''}${totalVarianceKg.toFixed(3)}` : '—'}
+                      className={`tabular-nums-slashed font-semibold ${totalVarianceKg !== null && totalVarianceKg < 0 ? 'text-danger' : totalVarianceKg !== null && totalVarianceKg > 0 ? 'text-success' : ''}`}
+                    />
+                    <Input
+                      label="Variance (%)"
+                      disabled
+                      value={totalVariancePct !== null ? `${totalVariancePct > 0 ? '+' : ''}${totalVariancePct.toFixed(2)}%` : '—'}
+                      className={`tabular-nums-slashed font-semibold ${totalVariancePct !== null && totalVariancePct < 0 ? 'text-danger' : totalVariancePct !== null && totalVariancePct > 0 ? 'text-success' : ''}`}
+                    />
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {!isNew && (
             <div className="space-y-3">
@@ -654,6 +746,7 @@ export default function PickupDetailPage() {
                   label="Upload Weighbridge Slip / Delivery Challan (PDF, JPG, PNG)"
                   multiple={false}
                   allowCamera
+                  uploadToServer={false}
                   files={[]}
                   onChange={handleAttachmentUpload}
                 />

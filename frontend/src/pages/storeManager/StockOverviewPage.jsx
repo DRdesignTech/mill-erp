@@ -69,6 +69,7 @@ export default function StockOverviewPage() {
   const products = useSelector(productsSelectors.selectAll);
 
   const [tab, setTab] = useState('overview'); // 'overview' | 'byWarehouse' | 'alerts' | 'thresholds'
+  const [selectedWarehouse, setSelectedWarehouse] = useState(null);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -359,6 +360,11 @@ export default function StockOverviewPage() {
           alwaysShowPagination
           itemLabel="balances"
           scrollClassName="overflow-x-auto"
+          onRowClick={(r) => {
+            if (r.warehouse) {
+              setSelectedWarehouse(r.warehouse);
+            }
+          }}
           exportFileName="mill-erp-stock-by-warehouse"
         />
       )}
@@ -462,6 +468,79 @@ export default function StockOverviewPage() {
           />
         </div>
       )}
+
+      <Modal
+        open={Boolean(selectedWarehouse)}
+        onClose={() => setSelectedWarehouse(null)}
+        title={selectedWarehouse ? `${selectedWarehouse.name} (${selectedWarehouse.code})` : 'Warehouse Stock'}
+        size="lg"
+      >
+        {selectedWarehouse && (() => {
+          const whItems = byWarehouse.filter((r) => r.warehouseId === selectedWarehouse.id);
+          const whTotalKg = whItems.reduce((sum, r) => sum + Number(r.quantityKg || 0), 0);
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-muted">
+                  Godown Code: <strong>{selectedWarehouse.code}</strong> • Products: <strong>{whItems.length}</strong>
+                </span>
+                <span className="text-sm font-bold text-accent tabular-nums-slashed">
+                  {whTotalKg.toFixed(3)} KG ({(whTotalKg / 100).toFixed(3)} Qtl)
+                </span>
+              </div>
+              <div className="overflow-x-auto rounded border border-border">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-alt border-b border-border">
+                    <tr>
+                      <th className="p-2 text-left">Code</th>
+                      <th className="p-2 text-left">Product Variety</th>
+                      <th className="p-2 text-left">Category</th>
+                      <th className="p-2 text-right">Balance (KG)</th>
+                      <th className="p-2 text-right">Quintals</th>
+                      <th className="p-2 text-right">Min (KG)</th>
+                      <th className="p-2 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {whItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-4 text-center text-muted">No stock recorded in this godown.</td>
+                      </tr>
+                    ) : whItems.map((item) => (
+                      <tr key={item.productId} className="hover:bg-surface-alt/50">
+                        <td className="p-2 tabular-nums-slashed font-medium">{item.product?.code || '—'}</td>
+                        <td className="p-2 font-semibold">{item.product?.name || '—'}</td>
+                        <td className="p-2 text-muted">{item.product?.category?.name || '—'}</td>
+                        <td className="p-2 text-right tabular-nums-slashed font-semibold">{item.quantityKg} KG</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{item.quintals} Qtl</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{item.minStockKg} KG</td>
+                        <td className="p-2 text-center">
+                          <Badge status={item.isLowStock ? 'Low Stock' : 'Active'} className={COMPACT_BADGE}>
+                            {item.isLowStock ? 'Low' : 'OK'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  {whItems.length > 0 && (
+                    <tfoot className="bg-surface-alt border-t border-border font-bold">
+                      <tr>
+                        <td colSpan={3} className="p-2 text-left">Total Stock in Godown</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{whTotalKg.toFixed(3)} KG</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{(whTotalKg / 100).toFixed(3)} Qtl</td>
+                        <td colSpan={2} />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+              <div className="flex justify-end">
+                <Button size="sm" variant="outline" onClick={() => setSelectedWarehouse(null)}>Close</Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
 
       <Modal open={Boolean(productDetail)} onClose={() => dispatch(clearProductDetail())} title={productDetail?.product?.name || 'Product Stock Detail'} size="lg">
         {productDetail && (

@@ -12,13 +12,13 @@ const { getStorageDriver } = require('../../lib/storage/storageFactory');
 const fileService = require('../file.service');
 const { logActivity } = require('../activity.service');
 const { emitDomainEvent, DOMAIN_EVENT_TYPES } = require('../domainEvent.service');
-const { enqueueJob, triggerInlineWorker } = require('../jobs/jobQueueService');
+const { enqueueJob, registerJobHandler, triggerInlineWorker } = require('../jobs/jobQueueService');
 const { createPurchaseInTx, submitPurchaseInTx } = require('../purchases/purchaseService');
 const { inspectUploadedSpreadsheet, isXlsSupported, convertXlsBufferToXlsx } = require('./spreadsheetSafety');
 const { readXlsxWorkbookStreaming, readCsvSpreadsheet } = require('./spreadsheetReader');
 const { detectHeaderAndMapping } = require('./headerMapper');
 const { sanitizeFormulaCellText } = require('./valueNormalizer');
-const { loadMatcherContext, normalizeEntityName } = require('./importMatcher');
+const { loadMatcherContext, normalizeEntityName, ensureProductForImportRow } = require('./importMatcher');
 const {
   getImportSettings,
   loadHistoricalProductRates,
@@ -27,7 +27,8 @@ const {
 } = require('./importValidator');
 const { IMPORT_JOB_TYPE, syncBatchStatus } = require('./purchaseImportWorker');
 
-const APPROVE_TX_OPTS = { maxWait: 10000, timeout: 30000 };
+const APPROVE_TX_OPTS = { maxWait: 15000, timeout: 60000 };
+const BULK_APPROVE_JOB_TYPE = 'PURCHASE_IMPORT_BULK_APPROVE';
 
 /**
  * Escapes leading spreadsheet formula characters on exported CSV/Excel cells.
@@ -752,16 +753,14 @@ async function getGroupById(id, { actorUserId, canViewAll = true } = {}) {
 /**
  * Recomputes a file's summary counts and review/completed status from its current rows & groups.
  */
-async function recomputeFileRollup(tx, fileId) {
-  const [file, groups, rows] = await Promise.all([
-    tx.purchaseImportFile.findUnique({ where: { id: fileId } }),
-    tx.purchaseImportGroup.findMany({ where: { fileId }, select: { id: true, status: true } }),
-    tx.purchaseImportRow.findMany({
-      where: { fileId, groupId: { not: null } },
-      select: { id: true, status: true, issues: true, groupId: true },
-    }),
-  ]);
+async function recomputeFileRollup(tx, fileId, { forceStatusFromProcessing = false } = {}) {
+  const file = await tx.purchaseImportFile.findUnique({ where: { id: fileId } });
   if (!file) return null;
+  const groups = await tx.purchaseImportGroup.findMany({ where: { fileId }, select: { id: true, status: true } });
+  const rows = await tx.purchaseImportRow.findMany({
+    where: { fileId, groupId: { not: null } },
+    select: { id: true, status: true, issues: true, groupId: true },
+  });
 
   const groupStatusById = new Map(groups.map((g) => [g.id, g.status]));
   let totalRows = 0;
@@ -785,7 +784,10 @@ async function recomputeFileRollup(tx, fileId) {
   }
 
   let nextStatus = file.status;
-  if (!['CANCELLED', 'FAILED', 'QUEUED', 'PROCESSING', 'NEEDS_MAPPING'].includes(file.status)) {
+  const lockedStatuses = forceStatusFromProcessing
+    ? ['CANCELLED', 'FAILED', 'QUEUED', 'NEEDS_MAPPING']
+    : ['CANCELLED', 'FAILED', 'QUEUED', 'PROCESSING', 'NEEDS_MAPPING'];
+  if (!lockedStatuses.includes(file.status)) {
     const anyPendingReview = groups.some((g) => ['VALID', 'WARNING', 'ERROR', 'DRAFT_STAGED'].includes(g.status));
     const anyImported = groups.some((g) => g.status === 'IMPORTED');
     if (groups.length > 0 && !anyPendingReview) {
@@ -817,11 +819,11 @@ async function recomputeFileRollup(tx, fileId) {
 /**
  * Revalidates one group cleanly inside tx after row edits or manual triggers.
  */
-async function revalidateGroupInTx(tx, groupId) {
+async function revalidateGroupInTx(tx, groupId, { actorUserId = null, ip = null, requestId = null } = {}) {
   const group = await tx.purchaseImportGroup.findUnique({
     where: { id: groupId },
     include: {
-      file: { select: { id: true, vendorId: true, templateId: true } },
+      file: { select: { id: true, vendorId: true, templateId: true, uploadedById: true } },
       rows: { orderBy: { rowNumber: 'asc' } },
     },
   });
@@ -841,7 +843,19 @@ async function revalidateGroupInTx(tx, groupId) {
 
   const updatedRows = [];
   for (const r of group.rows) {
-    const valRes = await validateStagedRowData(tx, r.mappedData || {}, {
+    const rowMapped = { ...(r.mappedData || {}) };
+    const autoProd = await ensureProductForImportRow(tx, rowMapped, {
+      matcherCtx,
+      actorUserId: actorUserId || group.file.uploadedById || null,
+      fileId: group.fileId,
+      ip,
+      requestId,
+    });
+    if (autoProd.created && autoProd.product) {
+      rowMapped.productId = autoProd.product.id;
+    }
+
+    const valRes = await validateStagedRowData(tx, rowMapped, {
       matcherCtx,
       settings,
       fileVendorId: group.file.vendorId,
@@ -1277,7 +1291,20 @@ async function revalidateGroup(groupId, { actorUserId, canViewAll = true }) {
 
 async function approveGroup(
   groupId,
-  { acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, canViewAll = true, ip = null, requestId = null }
+  {
+    acknowledgeWarnings = false,
+    useCalculated = false,
+    confirmDuplicate = false,
+    actorUserId,
+    canViewAll = true,
+    ip = null,
+    requestId = null,
+    preloadedSettings = null,
+    preloadedMatcherCtx = null,
+    preloadedRateMedianMap = null,
+    preloadedFyDateCache = null,
+    skipRollup = false,
+  }
 ) {
   return prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw`
@@ -1310,18 +1337,19 @@ async function approveGroup(
       throw new AppError('INVALID_STATE_TRANSITION', `Cannot approve group in status ${group.status}`);
     }
 
-    const settings = await getImportSettings(tx);
+    const settings = preloadedSettings || await getImportSettings(tx);
     if (settings.import.requireDifferentApprover && group.file.uploadedById === actorUserId) {
       throw new AppError('FORBIDDEN', 'Import settings require a different approver than the uploader');
     }
 
-    // Re-validate fresh inside this approval transaction before posting
-    const matcherCtx = await loadMatcherContext(tx);
-    const rateMedianMap = await loadHistoricalProductRates(
+    // Re-validate fresh inside this approval transaction before posting (reusing preloaded caches in bulk mode).
+    // Never run Promise.all against a single Prisma tx client; pg executes one query at a time per connection.
+    const matcherCtx = preloadedMatcherCtx || await loadMatcherContext(tx);
+    const rateMedianMap = preloadedRateMedianMap || await loadHistoricalProductRates(
       tx,
       group.rows.map((r) => r.mappedData?.productId).filter(Boolean)
     );
-    const fyDateCache = new Map();
+    const fyDateCache = preloadedFyDateCache || new Map();
     const revalidatedRows = [];
     for (const r of group.rows) {
       const valRes = await validateStagedRowData(tx, r.mappedData || {}, {
@@ -1331,10 +1359,16 @@ async function approveGroup(
         fyDateCache,
         rateMedianMap,
       });
-      await tx.purchaseImportRow.update({
-        where: { id: r.id },
-        data: { mappedData: valRes.mapped, status: valRes.rowStatus, issues: valRes.issues },
-      });
+      const unchanged =
+        r.status === valRes.rowStatus &&
+        JSON.stringify(r.issues || []) === JSON.stringify(valRes.issues || []) &&
+        JSON.stringify(r.mappedData || {}) === JSON.stringify(valRes.mapped || {});
+      if (!unchanged) {
+        await tx.purchaseImportRow.update({
+          where: { id: r.id },
+          data: { mappedData: valRes.mapped, status: valRes.rowStatus, issues: valRes.issues },
+        });
+      }
       revalidatedRows.push({ ...r, mappedData: valRes.mapped, status: valRes.rowStatus, issues: valRes.issues });
     }
 
@@ -1391,6 +1425,10 @@ async function approveGroup(
       direction: c.direction,
     }));
 
+    // Attribute the real Purchase voucher to the Excel uploader (maker) so the reviewer (PM/OW)
+    // can legitimately perform Level 1 approval without tripping maker-checker.
+    const creatorUserId = group.file?.uploadedById || actorUserId;
+
     // Create M3 Purchase inside THIS same transaction
     const createdPurchase = await createPurchaseInTx(
       tx,
@@ -1406,7 +1444,7 @@ async function approveGroup(
         lines: linesInput,
         charges: chargesInput,
       },
-      { actorUserId, ip, requestId }
+      { actorUserId: creatorUserId, ip, requestId }
     );
 
     // Link group to the created Purchase BEFORE submit so fetchFullPurchase includes the import source attachment
@@ -1434,7 +1472,7 @@ async function approveGroup(
         tx,
         createdPurchase.id,
         { confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings) },
-        { actorUserId, canViewAll: true, ip, requestId }
+        { actorUserId: creatorUserId, canViewAll: true, ip, requestId }
       );
     } else if (group.file.attachmentId) {
       const origAtt = await tx.attachment.findUnique({ where: { id: group.file.attachmentId } });
@@ -1443,7 +1481,9 @@ async function approveGroup(
       }
     }
 
-    await recomputeFileRollup(tx, group.fileId);
+    if (!skipRollup) {
+      await recomputeFileRollup(tx, group.fileId);
+    }
 
     await logActivity(tx, {
       userId: actorUserId,
@@ -1481,23 +1521,61 @@ async function approveGroup(
   }, APPROVE_TX_OPTS);
 }
 
-async function bulkApproveFile(
+async function executeBulkApproveFile(
   fileId,
   { includeWarnings = false, acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, canViewAll = true, ip = null, requestId = null }
 ) {
-  const file = await assertFileAccess(fileId, { actorUserId, canViewAll });
+  const [file, settings] = await Promise.all([
+    assertFileAccess(fileId, { actorUserId, canViewAll }),
+    getImportSettings(prisma),
+  ]);
+
   const groups = await prisma.purchaseImportGroup.findMany({
     where: {
       fileId: file.id,
       status: { in: includeWarnings ? ['VALID', 'WARNING'] : ['VALID'] },
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, status: true },
+    select: { id: true, status: true, rows: { select: { mappedData: true } } },
   });
 
   const imported = [];
   const skipped = [];
   const failed = [];
+
+  if (settings.import.requireDifferentApprover && file.uploadedById === actorUserId) {
+    for (const g of groups) {
+      failed.push({
+        groupId: g.id,
+        code: 'FORBIDDEN',
+        message: 'Import settings require a different approver than the uploader',
+      });
+    }
+    await recomputeFileRollup(prisma, file.id, { forceStatusFromProcessing: true });
+    const updatedFile = await getFileById(file.id, { actorUserId, canViewAll });
+    return {
+      file: updatedFile,
+      summary: {
+        attemptedCount: groups.length,
+        importedCount: 0,
+        skippedCount: 0,
+        failedCount: failed.length,
+      },
+      imported,
+      skipped,
+      failed,
+    };
+  }
+
+  // Preload shared lookup data ONCE instead of repeating per group
+  const allProductIds = groups.flatMap((g) =>
+    (g.rows || []).map((r) => r.mappedData?.productId).filter(Boolean)
+  );
+  const [matcherCtx, rateMedianMap] = await Promise.all([
+    loadMatcherContext(prisma),
+    loadHistoricalProductRates(prisma, allProductIds),
+  ]);
+  const fyDateCache = new Map();
 
   for (const g of groups) {
     try {
@@ -1509,6 +1587,11 @@ async function bulkApproveFile(
         canViewAll,
         ip,
         requestId,
+        preloadedSettings: settings,
+        preloadedMatcherCtx: matcherCtx,
+        preloadedRateMedianMap: rateMedianMap,
+        preloadedFyDateCache: fyDateCache,
+        skipRollup: true,
       });
       imported.push(res);
     } catch (err) {
@@ -1519,6 +1602,8 @@ async function bulkApproveFile(
       }
     }
   }
+
+  await recomputeFileRollup(prisma, file.id, { forceStatusFromProcessing: true });
 
   const updatedFile = await getFileById(file.id, { actorUserId, canViewAll });
   return {
@@ -1532,6 +1617,154 @@ async function bulkApproveFile(
     imported,
     skipped,
     failed,
+  };
+}
+
+registerJobHandler(
+  BULK_APPROVE_JOB_TYPE,
+  async (job) => {
+    const payload = job.payload || {};
+    try {
+      return await executeBulkApproveFile(payload.fileId, {
+        includeWarnings: Boolean(payload.includeWarnings),
+        acknowledgeWarnings: Boolean(payload.acknowledgeWarnings),
+        useCalculated: Boolean(payload.useCalculated),
+        confirmDuplicate: Boolean(payload.confirmDuplicate),
+        actorUserId: payload.actorUserId,
+        canViewAll: Boolean(payload.canViewAll),
+        ip: payload.ip || null,
+        requestId: payload.requestId || null,
+      });
+    } finally {
+      await recomputeFileRollup(prisma, payload.fileId, { forceStatusFromProcessing: true }).catch(() => {});
+    }
+  },
+  async (job) => {
+    if (job?.payload?.fileId) {
+      await recomputeFileRollup(prisma, job.payload.fileId, { forceStatusFromProcessing: true }).catch(() => {});
+    }
+  }
+);
+
+async function bulkApproveFile(
+  fileId,
+  {
+    includeWarnings = false,
+    acknowledgeWarnings = false,
+    useCalculated = false,
+    confirmDuplicate = false,
+    sync = false,
+    actorUserId,
+    canViewAll = true,
+    ip = null,
+    requestId = null,
+  }
+) {
+  if (sync) {
+    return executeBulkApproveFile(fileId, {
+      includeWarnings,
+      acknowledgeWarnings,
+      useCalculated,
+      confirmDuplicate,
+      actorUserId,
+      canViewAll,
+      ip,
+      requestId,
+    });
+  }
+
+  const eligibleStatuses = includeWarnings ? ['VALID', 'WARNING'] : ['VALID'];
+  const [file, settings, groups] = await Promise.all([
+    assertFileAccess(fileId, { actorUserId, canViewAll }),
+    getImportSettings(prisma),
+    prisma.purchaseImportGroup.findMany({
+      where: { fileId, status: { in: eligibleStatuses } },
+      select: { id: true },
+    }),
+  ]);
+
+  // Fail fast immediately when maker-checker blocks this user
+  if (settings.import.requireDifferentApprover && file.uploadedById === actorUserId) {
+    return {
+      file,
+      summary: {
+        attemptedCount: groups.length,
+        importedCount: 0,
+        skippedCount: 0,
+        failedCount: groups.length,
+      },
+      imported: [],
+      skipped: [],
+      failed: groups.map((g) => ({
+        groupId: g.id,
+        code: 'FORBIDDEN',
+        message: 'Import settings require a different approver than the uploader',
+      })),
+    };
+  }
+
+  if (groups.length === 0) {
+    return {
+      file,
+      summary: { attemptedCount: 0, importedCount: 0, skippedCount: 0, failedCount: 0 },
+      imported: [],
+      skipped: [],
+      failed: [],
+    };
+  }
+
+  // Single-group bulk approval runs inline so the browser finishes in 1 request with zero polling.
+  if (groups.length === 1) {
+    return executeBulkApproveFile(fileId, {
+      includeWarnings,
+      acknowledgeWarnings,
+      useCalculated,
+      confirmDuplicate,
+      actorUserId,
+      canViewAll,
+      ip,
+      requestId,
+    });
+  }
+
+  // Enqueue bulk approval so HTTP responds immediately (< 300ms) while worker creates purchases safely
+  await prisma.$transaction(async (tx) => {
+    await tx.purchaseImportFile.update({
+      where: { id: file.id },
+      data: { status: 'PROCESSING', updatedAt: new Date() },
+    });
+    await enqueueJob(tx, {
+      type: BULK_APPROVE_JOB_TYPE,
+      payload: {
+        fileId: file.id,
+        includeWarnings: Boolean(includeWarnings),
+        acknowledgeWarnings: Boolean(acknowledgeWarnings || includeWarnings),
+        useCalculated: Boolean(useCalculated),
+        confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings || includeWarnings),
+        actorUserId,
+        canViewAll: Boolean(canViewAll),
+        ip,
+        requestId,
+      },
+      maxAttempts: 1,
+    });
+  });
+
+  triggerInlineWorker();
+
+  return {
+    file: { ...file, status: 'PROCESSING' },
+    jobQueued: true,
+    summary: {
+      attemptedCount: groups.length,
+      importedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      queued: true,
+    },
+    imported: [],
+    skipped: [],
+    failed: [],
   };
 }
 

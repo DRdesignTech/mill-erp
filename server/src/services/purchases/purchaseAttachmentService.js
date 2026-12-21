@@ -116,14 +116,28 @@ async function getPurchaseAttachmentSignedUrl(purchaseId, attId, { actorUserId, 
   }
   assertScopeForPurchase(purchase, { canViewAll, actorUserId });
 
-  const att = await prisma.attachment.findFirst({
+  let att = await prisma.attachment.findFirst({
     where: { id: attId, ownerType: 'PURCHASE', ownerId: purchaseId, deletedAt: null },
   });
+
+  // Also allow downloading the source Excel/CSV attachment linked via M4 purchase import
+  if (!att) {
+    const linkedGroup = await prisma.purchaseImportGroup.findFirst({
+      where: { purchaseId },
+      include: { file: { select: { attachmentId: true } } },
+    });
+    if (linkedGroup?.file?.attachmentId === attId) {
+      att = await prisma.attachment.findFirst({
+        where: { id: attId, deletedAt: null },
+      });
+    }
+  }
+
   if (!att) {
     throw new AppError('NOT_FOUND', 'Attachment not found on this purchase');
   }
 
-  return fileService.getSignedDownloadUrl(attId);
+  return fileService.getSignedDownloadUrl(att.id);
 }
 
 module.exports = {

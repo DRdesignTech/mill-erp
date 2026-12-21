@@ -14,7 +14,7 @@ import Button from '@/components/ui/Button';
 import Skeleton from '@/components/ui/Skeleton';
 import Pagination from '@/components/ui/Pagination';
 import { EASE_OUT } from '@/utils/motionConfig';
-import { exportToCsv } from '@/utils/exportUtils';
+import { exportToExcel } from '@/utils/exportUtils';
 
 export default function DataTable({
   columns = [],
@@ -244,7 +244,7 @@ export default function DataTable({
               variant="outline"
               size="xs"
               icon={LuDownload}
-              onClick={() => exportToCsv(`${exportFileName}-excel.csv`, exportCols, sortedData, true)}
+              onClick={() => exportToExcel(`${exportFileName}.xlsx`, exportCols, sortedData)}
             >
               Excel
             </Button>

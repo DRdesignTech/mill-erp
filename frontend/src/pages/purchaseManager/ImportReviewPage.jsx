@@ -21,6 +21,7 @@ import {
   fetchPartiesThunk,
   fetchProductsThunk,
 } from '@/store/slices/mastersSlice';
+import { fetchApprovalPoliciesThunk } from '@/store/thunks/approvalThunks';
 import {
   fetchImportFileByIdThunk,
   fetchImportFileGroupsThunk,
@@ -62,6 +63,46 @@ export default function ImportReviewPage() {
   const actionLoading = useSelector((state) => state.purchaseImports.actionLoading);
   const vendors = useSelector(vendorsSelectors.selectAll);
   const products = useSelector(productsSelectors.selectAll);
+  const currentUser = useSelector((state) => state.auth.currentUser);
+  const approvalPolicies = useSelector((state) => state.approvals.policies);
+
+  const isSelfUploader = Boolean(
+    currentUser?.id && file?.uploadedById && currentUser.id === file.uploadedById
+  );
+
+  const purchasePolicies = useMemo(
+    () =>
+      (approvalPolicies || [])
+        .filter((p) => p.entityType === 'PURCHASE' && p.isActive !== false)
+        .sort((a, b) => Number(a.priority || 0) - Number(b.priority || 0)),
+    [approvalPolicies]
+  );
+
+  const resolvePurchaseTier = (amountVal) => {
+    const amt = Number(amountVal || 0);
+    if (!Number.isFinite(amt)) return null;
+    const match = purchasePolicies.find((p) => {
+      const min = Number(p.minAmount || 0);
+      const max = p.maxAmount === null || p.maxAmount === undefined || p.maxAmount === '' ? Infinity : Number(p.maxAmount);
+      return amt >= min && amt <= max;
+    });
+    if (!match) return null;
+    const roleLabels = {
+      OW: 'Owner / Super Admin',
+      AC: 'Accountant',
+      PM: 'Purchase Manager',
+      PE: 'Purchase Executive',
+      SM: 'Store Manager',
+      SE: 'Sales Executive',
+    };
+    const steps = (match.levels || [])
+      .map((l) => l.approverRole?.name || roleLabels[l.approverRole?.code || l.approverRoleCode] || l.approverRoleCode)
+      .filter(Boolean);
+    return {
+      name: match.name,
+      chainText: match.autoApprove || steps.length === 0 ? 'Auto-Approved' : steps.join(' → '),
+    };
+  };
 
   const [statusTab, setStatusTab] = useState('ALL');
   const [editRowModal, setEditRowModal] = useState(null); // row object
@@ -70,6 +111,8 @@ export default function ImportReviewPage() {
   const [matchForm, setMatchForm] = useState({ vendorId: '', productId: '', remember: true });
   const [rejectGroupTarget, setRejectGroupTarget] = useState(null);
   const [approveOptionsDialog, setApproveOptionsDialog] = useState(null); // { mode: 'group'|'bulk', groupId, payload, message }
+  const [bulkVendorId, setBulkVendorId] = useState('');
+  const [bulkVendorBusy, setBulkVendorBusy] = useState(false);
   const pollRef = useRef(null);
 
   const loadAll = () => {
@@ -81,14 +124,38 @@ export default function ImportReviewPage() {
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR', isActive: 'true', pageSize: 100 }));
     dispatch(fetchProductsThunk({ isActive: 'true', pageSize: 100 }));
+    dispatch(fetchApprovalPoliciesThunk({ entityType: 'PURCHASE' }));
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, id]);
 
+  const prevRawStatusRef = useRef(null);
   useEffect(() => {
     if (!file) return undefined;
+    const prev = prevRawStatusRef.current;
+    prevRawStatusRef.current = file.rawStatus;
+
+    // Fetch groups once when a background job finishes transitioning out of active processing
+    if (
+      ['UPLOADED', 'QUEUED', 'PROCESSING'].includes(prev) &&
+      !['UPLOADED', 'QUEUED', 'PROCESSING'].includes(file.rawStatus)
+    ) {
+      dispatch(fetchImportFileGroupsThunk({ id, params: { pageSize: 100 } }));
+      return undefined;
+    }
+
     if (['UPLOADED', 'QUEUED', 'PROCESSING'].includes(file.rawStatus)) {
-      pollRef.current = setInterval(loadAll, 2000);
+      let attempts = 0;
+      const maxAttempts = 20; // Cap polling at ~60s so browser never loops infinitely if a job stalls
+      pollRef.current = setInterval(() => {
+        attempts += 1;
+        if (attempts > maxAttempts) {
+          clearInterval(pollRef.current);
+          return;
+        }
+        // Poll only the file status endpoint (1 request instead of 2); groups refresh once when finished
+        dispatch(fetchImportFileByIdThunk(id));
+      }, 3000);
       return () => clearInterval(pollRef.current);
     }
     return undefined;
@@ -108,12 +175,57 @@ export default function ImportReviewPage() {
     return map;
   }, [groups]);
 
+  const unmatchedVendorRows = useMemo(() => {
+    const out = [];
+    groups.forEach((g) => {
+      if (g.rawStatus === 'IMPORTED' || g.rawStatus === 'REJECTED') return;
+      (g.rows || []).forEach((r) => {
+        if (!r.mappedData?.vendorId) {
+          out.push(r);
+        }
+      });
+    });
+    return out;
+  }, [groups]);
+
+  const handleApplyVendorToAll = async () => {
+    const targetVendorId = bulkVendorId || file?.vendorId || '';
+    if (!targetVendorId || unmatchedVendorRows.length === 0) return;
+    setBulkVendorBusy(true);
+    try {
+      for (const r of unmatchedVendorRows) {
+        await dispatch(
+          matchImportRowEntityThunk({
+            rowId: r.id,
+            payload: { vendorId: targetVendorId, remember: false },
+          })
+        ).unwrap();
+      }
+      dispatch(
+        pushToast({
+          type: 'success',
+          message: `Applied vendor to ${unmatchedVendorRows.length} row(s) and revalidated.`,
+        })
+      );
+      loadAll();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to apply vendor.' }));
+    } finally {
+      setBulkVendorBusy(false);
+    }
+  };
+
+  const fileFallbackVendor = useMemo(
+    () => file?.vendor || vendors.find((v) => v.id === file?.vendorId) || null,
+    [file?.vendor, file?.vendorId, vendors]
+  );
+
   const openEditRow = (row) => {
     const m = row.mappedData || {};
     setEditRowModal(row);
     setEditForm({
       version: row.version,
-      vendorName: m.vendorName || '',
+      vendorName: m.vendorName || m.vendorNameRaw || fileFallbackVendor?.name || '',
       billNumber: m.billNumber || '',
       purchaseDate: m.purchaseDate || '',
       productName: m.productName || '',
@@ -150,7 +262,7 @@ export default function ImportReviewPage() {
     const m = row.mappedData || {};
     setMatchModal(row);
     setMatchForm({
-      vendorId: m.vendorId || '',
+      vendorId: m.vendorId || file?.vendorId || '',
       productId: m.productId || '',
       remember: true,
     });
@@ -262,6 +374,8 @@ export default function ImportReviewPage() {
                 size="sm"
                 icon={LuCircleCheck}
                 loading={actionLoading}
+                disabled={isSelfUploader}
+                title={isSelfUploader ? 'A different approver than the uploader is required' : undefined}
                 onClick={() =>
                   setApproveOptionsDialog({
                     mode: 'bulk',
@@ -270,7 +384,7 @@ export default function ImportReviewPage() {
                   })
                 }
               >
-                Approve All Ready
+                {isSelfUploader ? 'Awaiting Other Approver' : 'Approve All Ready'}
               </Button>
             )}
           </div>
@@ -285,6 +399,50 @@ export default function ImportReviewPage() {
           <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Errors</span><span className="text-base font-bold text-danger tabular-nums-slashed">{file.errorRows ?? 0}</span></div>
           <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Duplicates</span><span className="text-base font-bold tabular-nums-slashed">{file.duplicateRows ?? 0}</span></div>
           <div className="rounded-lg border border-border bg-surface p-2.5"><span className="text-muted block">Imported</span><span className="text-base font-bold text-accent tabular-nums-slashed">{file.importedRows ?? 0}</span></div>
+        </div>
+      )}
+
+      {isSelfUploader && counts.VALID + counts.WARNING > 0 && (
+        <div className="mb-4 rounded-xl border border-blue/30 bg-blue/10 px-4 py-3 text-xs text-main space-y-1">
+          <p className="font-bold">
+            Different Approver Required (Maker-Checker Rule)
+          </p>
+          <p className="text-muted">
+            You uploaded this file ({file?.uploadedBy?.name || currentUser?.name}). Import settings require a{' '}
+            <strong className="text-main">different user with approval permission</strong> (such as the Owner or another Purchase Manager) to approve these staged purchases. Once created, each purchase follows its approval tier shown below.
+          </p>
+        </div>
+      )}
+
+      {unmatchedVendorRows.length > 0 && canAny(['imports.edit', 'imports.purchases.review']) && (
+        <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3.5 flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-bold text-main">
+              {unmatchedVendorRows.length} row(s) are missing a Vendor Name
+            </p>
+            <p className="text-[11px] text-muted">
+              If your Excel sheet has no Vendor column, choose the vendor here and apply it to all unmatched rows in one click.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2 shrink-0">
+            <div className="w-64">
+              <Select
+                size="sm"
+                placeholder="Select Vendor..."
+                value={bulkVendorId || file?.vendorId || ''}
+                onChange={(e) => setBulkVendorId(e.target.value)}
+                options={vendors.map((v) => ({ value: v.id, label: `${v.name} (${v.code})` }))}
+              />
+            </div>
+            <Button
+              size="sm"
+              loading={bulkVendorBusy}
+              disabled={!(bulkVendorId || file?.vendorId)}
+              onClick={handleApplyVendorToAll}
+            >
+              Apply Vendor to All Rows
+            </Button>
+          </div>
         </div>
       )}
 
@@ -304,11 +462,13 @@ export default function ImportReviewPage() {
       />
 
       <div className="space-y-4">
-        {filteredGroups.map((g) => (
+        {filteredGroups.map((g) => {
+          const tier = resolvePurchaseTier(g.netPayable);
+          return (
           <Card
             key={g.id}
-            title={`${g.vendor?.name || g.vendorNameRaw || 'Unmatched Vendor'} — ${g.billNumber || g.groupKey}`}
-            subtitle={`Sheet: ${g.sheetName} • Date: ${g.purchaseDate || '—'} • Net Payable: ${formatINR(toPaise(g.netPayable))}`}
+            title={`${g.vendor?.name || g.vendorNameRaw || fileFallbackVendor?.name || 'Unmatched Vendor'} — ${g.billNumber || g.groupKey}`}
+            subtitle={`Sheet: ${g.sheetName} • Date: ${g.purchaseDate || '—'} • Net Payable: ${formatINR(toPaise(g.netPayable))}${tier ? ` • ${tier.name}` : ''}`}
             action={
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge status={g.status} />
@@ -367,13 +527,26 @@ export default function ImportReviewPage() {
                 )}
                 {(g.rawStatus === 'VALID' || g.rawStatus === 'WARNING') &&
                   canAny(['imports.approve', 'imports.purchases.approve']) && (
-                    <Button size="xs" icon={LuCheck} onClick={() => handleApproveGroup(g.id)}>
-                      Approve Purchase
+                    <Button
+                      size="xs"
+                      icon={LuCheck}
+                      disabled={isSelfUploader}
+                      title={isSelfUploader ? 'Another approver (different from uploader) must approve this purchase' : undefined}
+                      onClick={() => handleApproveGroup(g.id)}
+                    >
+                      {isSelfUploader ? 'Needs Other Approver' : 'Approve Purchase'}
                     </Button>
                   )}
               </div>
             }
           >
+            {tier && (
+              <div className="mb-3 rounded-lg border border-border bg-surface-alt/55 px-3 py-2 text-[11px] flex flex-wrap items-center gap-2">
+                <span className="font-bold text-main">Approval Tier:</span>
+                <span className="text-muted">{tier.name}</span>
+                <span className="text-accent font-semibold">• Who approves: {tier.chainText}</span>
+              </div>
+            )}
             {g.issues?.length > 0 && (
               <div className="mb-3 space-y-1">
                 {g.issues.map((iss, idx) => (
@@ -438,7 +611,8 @@ export default function ImportReviewPage() {
               </table>
             </div>
           </Card>
-        ))}
+          );
+        })}
 
         {!filteredGroups.length && (
           <Card>

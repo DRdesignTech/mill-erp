@@ -39,7 +39,7 @@ import { vendorsSelectors, customersSelectors } from '@/store/slices/mastersSlic
 import { bankService } from '@/services/bankService';
 import { rupeesStringToPaise } from '@/services/accountingService';
 import { formatINR, formatDate } from '@/utils/formatters';
-import { exportToCsv } from '@/utils/exportUtils';
+import { exportToExcel } from '@/utils/exportUtils';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import StatCard from '@/components/shared/StatCard';
@@ -162,8 +162,8 @@ export default function BankReconcilePage() {
   }
 
   const exportReport = () => {
-    exportToCsv(
-      `reconciliation-${statement.id}.csv`,
+    exportToExcel(
+      `reconciliation-${statement.id}.xlsx`,
       [
         { key: 'txnDate', label: 'Date' },
         { key: 'description', label: 'Bank Description' },

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTrash2, LuArrowRight, LuRefreshCw } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTrash2, LuArrowRight, LuRefreshCw, LuCheck } from 'react-icons/lu';
 import { fetchRolesAndPermissionsThunk } from '@/store/slices/adminSlice';
 import {
   fetchApprovalPoliciesThunk,
@@ -10,7 +10,7 @@ import {
 import { insightService } from '@/services/insightService';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
-import Card from '@/components/ui/Card';
+import Tabs from '@/components/ui/Tabs';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
@@ -18,7 +18,70 @@ import Modal from '@/components/ui/Modal';
 import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
-const ENTITY_TYPES = ['PURCHASE', 'PURCHASE_RETURN', 'STOCK_ADJUSTMENT', 'RECEIPT', 'PAYMENT', 'SALES_INVOICE', 'EXPENSE'];
+const DOCUMENT_TYPE_LABELS = {
+  PURCHASE: 'Purchase Bill',
+  PURCHASE_RETURN: 'Purchase Return',
+  STOCK_ADJUSTMENT: 'Stock Adjustment',
+  SALES_INVOICE: 'Sales Invoice',
+  SALES_RETURN: 'Sales Return',
+  CREDIT_NOTE: 'Credit Note',
+  RECEIPT: 'Customer Receipt',
+  PAYMENT: 'Vendor Payment',
+  EXPENSE: 'Business Expense',
+};
+
+const DOCUMENT_TYPE_BADGE_CLASS = {
+  PURCHASE: 'bg-blue/10 text-blue border-blue/25',
+  PURCHASE_RETURN: 'bg-warning/15 text-warning border-warning/30',
+  STOCK_ADJUSTMENT: 'bg-truffle/10 text-truffle border-truffle/25',
+  SALES_INVOICE: 'bg-success/10 text-success border-success/25',
+  SALES_RETURN: 'bg-danger/10 text-danger border-danger/25',
+  CREDIT_NOTE: 'bg-danger/10 text-danger border-danger/25',
+  RECEIPT: 'bg-success/10 text-success border-success/25',
+  PAYMENT: 'bg-blue/10 text-blue border-blue/25',
+  EXPENSE: 'bg-warning/15 text-warning border-warning/30',
+};
+
+const ROLE_FRIENDLY_LABELS = {
+  OW: 'Owner / Super Admin',
+  AC: 'Accountant',
+  PM: 'Purchase Manager',
+  PE: 'Purchase Executive',
+  SM: 'Store Manager',
+  SE: 'Sales Executive',
+};
+
+const ENTITY_TYPES = Object.keys(DOCUMENT_TYPE_LABELS);
+
+function getDocumentLabel(type) {
+  return DOCUMENT_TYPE_LABELS[type] || String(type || 'Document').replace(/_/g, ' ');
+}
+
+function getRoleLabel(code, fallbackName) {
+  return fallbackName || ROLE_FRIENDLY_LABELS[code] || code || 'Approver';
+}
+
+function formatRupees(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return `₹${value}`;
+  return `₹${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+function formatAmountRange(minAmount, maxAmount) {
+  const min = Number(minAmount || 0);
+  if (maxAmount === null || maxAmount === undefined || maxAmount === '') {
+    return min > 0 ? `Above ${formatRupees(min)}` : 'Any amount';
+  }
+  return `${formatRupees(min)} to ${formatRupees(maxAmount)}`;
+}
+
+function formatOrderNote(priority) {
+  const p = Number(priority);
+  if (!Number.isFinite(p)) return '';
+  if (p <= 10) return 'Checked first';
+  if (p <= 20) return 'Checked second';
+  return `Order #${p}`;
+}
 
 export default function ApprovalSettingsPage() {
   const dispatch = useDispatch();
@@ -27,6 +90,7 @@ export default function ApprovalSettingsPage() {
   const saving = useSelector((state) => state.approvals.saving);
   const roles = useSelector((state) => state.admin.roles);
 
+  const [selectedType, setSelectedType] = useState('PURCHASE');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -55,12 +119,40 @@ export default function ApprovalSettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
 
+  const tabItems = useMemo(() => {
+    const counts = {};
+    for (const p of policies) {
+      counts[p.entityType] = (counts[p.entityType] || 0) + 1;
+    }
+    const items = ENTITY_TYPES
+      .filter((t) => (counts[t] || 0) > 0)
+      .map((t) => ({
+        key: t,
+        label: getDocumentLabel(t),
+        count: counts[t] || 0,
+      }));
+    return [
+      { key: 'ALL', label: 'All Rules', count: policies.length },
+      ...items,
+    ];
+  }, [policies]);
+
+  const activeTab = tabItems.some((t) => t.key === selectedType) ? selectedType : 'ALL';
+
+  const visiblePolicies = useMemo(() => {
+    const list = activeTab === 'ALL' ? policies : policies.filter((p) => p.entityType === activeTab);
+    return [...list].sort((a, b) => {
+      if (a.entityType !== b.entityType) return ENTITY_TYPES.indexOf(a.entityType) - ENTITY_TYPES.indexOf(b.entityType);
+      return Number(a.priority || 0) - Number(b.priority || 0);
+    });
+  }, [policies, activeTab]);
+
   const roleOptions = roles.length
-    ? roles.map((r) => ({ value: r.code, label: `${r.code} — ${r.name}` }))
+    ? roles.map((r) => ({ value: r.code, label: getRoleLabel(r.code, r.name) }))
     : [
-        { value: 'PM', label: 'PM — Purchase Manager' },
-        { value: 'OW', label: 'OW — Owner' },
-        { value: 'AC', label: 'AC — Accountant' },
+        { value: 'PM', label: 'Purchase Manager' },
+        { value: 'AC', label: 'Accountant' },
+        { value: 'OW', label: 'Owner / Super Admin' },
       ];
 
   const openModal = (policy = null) => {
@@ -73,16 +165,18 @@ export default function ApprovalSettingsPage() {
         maxAmount: policy.maxAmount !== null && policy.maxAmount !== undefined ? String(policy.maxAmount) : '',
         priority: policy.priority ?? 100,
         isActive: policy.isActive !== false,
-        levels: (policy.levels || []).map((l, idx) => ({
-          levelNo: l.levelNo || idx + 1,
-          approverRoleCode: l.approverRole?.code || l.approverRoleCode || 'OW',
-          requireDistinctApprover: l.requireDistinctApprover !== false,
-        })),
+        levels: (policy.levels || []).length
+          ? policy.levels.map((l, idx) => ({
+              levelNo: l.levelNo || idx + 1,
+              approverRoleCode: l.approverRole?.code || l.approverRoleCode || 'OW',
+              requireDistinctApprover: l.requireDistinctApprover !== false,
+            }))
+          : [{ levelNo: 1, approverRoleCode: 'OW', requireDistinctApprover: true }],
       });
     } else {
       setEditing(null);
       setForm({
-        entityType: 'PURCHASE',
+        entityType: activeTab !== 'ALL' ? activeTab : 'PURCHASE',
         name: '',
         minAmount: '0',
         maxAmount: '',
@@ -138,7 +232,7 @@ export default function ApprovalSettingsPage() {
       ).unwrap();
       setModalOpen(false);
     } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save approval policy.' }));
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Could not save the approval rule.' }));
     }
   };
 
@@ -153,107 +247,172 @@ export default function ApprovalSettingsPage() {
         })
       ).unwrap();
     } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to update status.' }));
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Could not update the rule status.' }));
     }
   };
 
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
-        title="Approval Workflow Policies"
-        subtitle="Configure multi-level approval chains and amount slabs per voucher type"
+        title="Approval Rules"
+        subtitle="Pick a document type below to see or edit who approves it for each amount range."
         actions={
           <div className="flex gap-2">
             <Button size="sm" variant="outline" icon={LuRefreshCw} loading={loading} onClick={loadData}>Refresh</Button>
-            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>New Policy</Button>
+            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
+              {activeTab !== 'ALL' ? `Add ${getDocumentLabel(activeTab)} Rule` : 'Add Approval Rule'}
+            </Button>
           </div>
         }
       />
 
       {policyGaps.length > 0 && (
-        <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs space-y-1">
-          <p className="font-bold text-main">Policy Coverage Warnings ({policyGaps.length})</p>
+        <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs space-y-1">
+          <p className="font-bold text-main">Heads Up — Some amounts do not have an approval rule ({policyGaps.length})</p>
           {policyGaps.slice(0, 6).map((g, idx) => (
             <p key={idx} className="text-muted">• {g.message}</p>
           ))}
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {policies.map((policy) => (
-          <Card
-            key={policy.id}
-            title={policy.name}
-            subtitle={`${policy.entityType} • Slab: ₹${policy.minAmount} – ${policy.maxAmount ? `₹${policy.maxAmount}` : 'Unlimited'} • Priority ${policy.priority}`}
-            action={
-              <div className="flex items-center gap-1.5">
-                <Badge status={policy.isActive ? 'Active' : 'Inactive'} />
-                <Button size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(policy)}>Edit</Button>
-                <Button size="xs" variant="ghost" icon={LuTrash2} onClick={() => setDeleteTarget(policy)} aria-label="Delete policy" />
-              </div>
-            }
-          >
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {(policy.levels || []).map((lvl, idx) => (
-                  <div key={lvl.id || idx} className="flex items-center gap-1.5">
-                    <div className="rounded-lg border border-border bg-surface-alt px-2.5 py-1.5 text-xs">
-                      <span className="font-bold text-accent">
-                        L{lvl.levelNo}: {lvl.approverRole?.code || lvl.approverRoleCode}
-                      </span>
-                      <span className="text-muted block text-[11px]">
-                        {lvl.approverRole?.name || ''}
-                        {lvl.requireDistinctApprover ? ' (Distinct)' : ''}
-                      </span>
+      <Tabs tabs={tabItems} activeTab={activeTab} onChange={setSelectedType} />
+
+      <div className="space-y-2.5">
+        {visiblePolicies.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-border bg-surface px-4 py-10 text-center text-xs text-muted">
+            No approval rules found for this document type yet.
+          </div>
+        ) : (
+          visiblePolicies.map((policy) => {
+            const levels = policy.levels || [];
+            const isAutoApprove = Boolean(policy.autoApprove) || levels.length === 0;
+            const badgeClass = DOCUMENT_TYPE_BADGE_CLASS[policy.entityType] || 'bg-surface-alt text-main border-border';
+
+            return (
+              <div
+                key={policy.id}
+                className="rounded-xl border border-border bg-surface p-4 shadow-xs transition-colors hover:border-accent/40 flex flex-col gap-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeTab === 'ALL' && (
+                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeClass}`}>
+                          {getDocumentLabel(policy.entityType)}
+                        </span>
+                      )}
+                      <h3 className="text-sm font-bold text-main">{policy.name}</h3>
+                      <Badge status={policy.isActive ? 'Active' : 'Inactive'} />
                     </div>
-                    {idx < (policy.levels || []).length - 1 && <LuArrowRight className="h-3.5 w-3.5 text-muted" />}
+                    <p className="text-xs text-muted">
+                      Applies when amount is{' '}
+                      <strong className="text-main tabular-nums-slashed">
+                        {formatAmountRange(policy.minAmount, policy.maxAmount)}
+                      </strong>
+                      {formatOrderNote(policy.priority) ? ` • ${formatOrderNote(policy.priority)}` : ''}
+                    </p>
                   </div>
-                ))}
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button size="xs" variant="outline" onClick={() => handleToggleActive(policy)}>
+                      {policy.isActive ? 'Turn Off' : 'Turn On'}
+                    </Button>
+                    <Button size="xs" variant="ghost" icon={LuPencil} onClick={() => openModal(policy)}>Edit</Button>
+                    <Button size="xs" variant="ghost" icon={LuTrash2} onClick={() => setDeleteTarget(policy)} aria-label="Delete rule" />
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-surface-alt/60 border border-border/70 px-3 py-2.5 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted mr-1">
+                    Flow:
+                  </span>
+                  {isAutoApprove ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-xs font-semibold text-success">
+                      <LuCheck className="h-3.5 w-3.5" />
+                      Approved automatically (no manual check)
+                    </span>
+                  ) : (
+                    levels.map((lvl, idx) => {
+                      const roleCode = lvl.approverRole?.code || lvl.approverRoleCode;
+                      return (
+                        <div key={lvl.id || idx} className="inline-flex items-center gap-2">
+                          <div
+                            className="inline-flex items-center gap-2 rounded-full border border-border bg-surface pl-1.5 pr-3 py-1 text-xs"
+                            title={lvl.requireDistinctApprover ? 'Cannot approve their own entry' : 'Any user with this role can approve'}
+                          >
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent/15 text-[11px] font-bold text-accent">
+                              {lvl.levelNo}
+                            </span>
+                            <span className="font-semibold text-main">
+                              {getRoleLabel(roleCode, lvl.approverRole?.name)}
+                            </span>
+                          </div>
+                          {idx < levels.length - 1 && <LuArrowRight className="h-3.5 w-3.5 text-muted shrink-0" />}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-              <div className="flex justify-end">
-                <Button size="xs" variant="outline" onClick={() => handleToggleActive(policy)}>
-                  {policy.isActive ? 'Disable Policy' : 'Enable Policy'}
-                </Button>
-              </div>
-            </div>
-          </Card>
-        ))}
+            );
+          })
+        )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit ${editing.name}` : 'New Approval Policy'} size="lg">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit Rule: ${editing.name}` : 'Add New Approval Rule'} size="lg">
         <form onSubmit={handleSave} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
-              label="Voucher / Entity Type"
+              label="Document Type"
               required
               disabled={Boolean(editing)}
               value={form.entityType}
               onChange={(e) => setForm({ ...form, entityType: e.target.value })}
-              options={ENTITY_TYPES.map((t) => ({ value: t, label: t }))}
+              options={ENTITY_TYPES.map((t) => ({ value: t, label: getDocumentLabel(t) }))}
             />
             <Input
-              label="Policy Name"
+              label="Rule Name"
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. High-Value Mandi Purchases (> ₹1L)"
+              placeholder="e.g. Large Purchase Bills (above ₹1,00,000)"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Input label="Min Amount (₹)" type="number" step="0.01" required value={form.minAmount} onChange={(e) => setForm({ ...form, minAmount: e.target.value })} />
-            <Input label="Max Amount (₹, optional)" type="number" step="0.01" value={form.maxAmount} onChange={(e) => setForm({ ...form, maxAmount: e.target.value })} />
-            <Input label="Priority (lower wins)" type="number" min="1" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} />
+            <Input
+              label="From Amount (₹)"
+              type="number"
+              step="0.01"
+              required
+              value={form.minAmount}
+              onChange={(e) => setForm({ ...form, minAmount: e.target.value })}
+            />
+            <Input
+              label="Up To Amount (₹, optional)"
+              type="number"
+              step="0.01"
+              value={form.maxAmount}
+              onChange={(e) => setForm({ ...form, maxAmount: e.target.value })}
+              placeholder="Leave blank for no limit"
+            />
+            <Input
+              label="Check Order (smaller number first)"
+              type="number"
+              min="1"
+              value={form.priority}
+              onChange={(e) => setForm({ ...form, priority: e.target.value })}
+            />
           </div>
 
           <div className="space-y-2 rounded-lg border border-border p-3 bg-surface-alt/40">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-main">Approval Levels</p>
-              <Button type="button" size="xs" variant="outline" icon={LuPlus} onClick={addLevel}>Add Level</Button>
+              <p className="text-xs font-bold text-main">Approval Steps (in order)</p>
+              <Button type="button" size="xs" variant="outline" icon={LuPlus} onClick={addLevel}>Add Step</Button>
             </div>
             {form.levels.map((lvl, idx) => (
               <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                <span className="sm:col-span-2 text-xs font-bold text-accent">Level {idx + 1}</span>
+                <span className="sm:col-span-2 text-xs font-bold text-accent">Step {idx + 1}</span>
                 <div className="sm:col-span-5">
                   <Select
                     size="sm"
@@ -277,7 +436,7 @@ export default function ApprovalSettingsPage() {
                     }}
                     className="h-4 w-4 accent-truffle"
                   />
-                  <span>Must differ from creator</span>
+                  <span>Must be a different person than who entered it</span>
                 </label>
                 <div className="sm:col-span-1 text-right">
                   {form.levels.length > 1 && (
@@ -295,12 +454,12 @@ export default function ApprovalSettingsPage() {
               onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
               className="h-4 w-4 accent-truffle"
             />
-            <span>Policy Active</span>
+            <span>Rule is active (apply to new entries)</span>
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Policy</Button>
+            <Button type="submit" loading={saving}>Save Rule</Button>
           </div>
         </form>
       </Modal>
@@ -313,9 +472,9 @@ export default function ApprovalSettingsPage() {
           await dispatch(deleteApprovalPolicyThunk(deleteTarget.id)).unwrap();
           setDeleteTarget(null);
         }}
-        title="Delete Approval Policy"
-        message={`Delete "${deleteTarget?.name || ''}"? Existing in-flight approvals will continue, while future submissions will use remaining policies.`}
-        confirmLabel="Delete"
+        title="Delete Approval Rule"
+        message={`Remove "${deleteTarget?.name || ''}"? Entries that are already waiting for approval will finish normally. New entries will follow your remaining rules.`}
+        confirmLabel="Delete Rule"
         confirmVariant="danger"
       />
     </div>
