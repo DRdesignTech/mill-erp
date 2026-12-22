@@ -5,6 +5,7 @@ import Modal from '@/components/ui/Modal';
 import { formatBytes } from '@/utils/formatters';
 import { openDocumentInNewTab } from '@/utils/documentViewer';
 import { fileService } from '@/services/fileService';
+import { resolveApiHostUrl } from '@/services/apiClient';
 import { parseSpreadsheetPreview } from '@/utils/spreadsheetPreview';
 
 function isSpreadsheetFile(name = '', mime = '') {
@@ -37,7 +38,13 @@ export default function AttachmentViewer({
       setBusyAction({ id: item.id, action });
       try {
         const res = await customGetUrl(item);
-        return typeof res === 'string' ? res : res?.url || res?.absoluteUrl || null;
+        const raw = typeof res === 'string'
+          ? res
+          : action === 'download'
+            ? res?.downloadUrl || res?.url || res?.absoluteUrl || res?.previewUrl || null
+            : res?.previewUrl || res?.url || res?.absoluteUrl || res?.downloadUrl || null;
+        if (!raw) return null;
+        return raw.startsWith('/') ? resolveApiHostUrl(raw) : raw;
       } finally {
         setBusyAction(null);
       }
@@ -150,7 +157,7 @@ export default function AttachmentViewer({
 
     const isPdf = name.toLowerCase().endsWith('.pdf') || mime.toLowerCase().includes('pdf');
     if (isPdf) {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      setPreviewState({ attachment: att, name, url, isPdf: true, preview: null, error: null, loading: false });
       return;
     }
 
@@ -250,19 +257,27 @@ export default function AttachmentViewer({
       <Modal
         open={Boolean(previewState)}
         onClose={() => setPreviewState(null)}
-        title={previewState?.name || 'Spreadsheet Preview'}
+        title={previewState?.name || 'Document Preview'}
         size="xl"
       >
         {previewState && (
           <div className="space-y-3">
             {previewState.loading && (
-              <p className="text-xs text-muted py-6 text-center">Loading spreadsheet data...</p>
+              <p className="text-xs text-muted py-6 text-center">Loading document...</p>
             )}
 
             {previewState.error && (
               <div className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-xs text-danger">
                 {previewState.error}
               </div>
+            )}
+
+            {previewState.isPdf && previewState.url && (
+              <iframe
+                src={previewState.url}
+                title={previewState.name}
+                className="w-full h-[70vh] rounded-lg border border-border bg-white"
+              />
             )}
 
             {previewState.preview && (
@@ -334,6 +349,15 @@ export default function AttachmentViewer({
             )}
 
             <div className="flex justify-end gap-2 pt-1">
+              {previewState.isPdf && previewState.url && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.open(previewState.url, '_blank', 'noopener,noreferrer')}
+                >
+                  Open in New Tab
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setPreviewState(null)}>
                 Close
               </Button>

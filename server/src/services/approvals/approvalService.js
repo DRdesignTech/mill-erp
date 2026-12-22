@@ -102,6 +102,11 @@ async function isOwnerOverrideEnabled(tx) {
   return true;
 }
 
+async function isSuperAdminOnlyMode(tx) {
+  const row = await tx.appSetting.findUnique({ where: { key: 'operations' } });
+  return Boolean(row?.value?.superAdminOnlyMode);
+}
+
 /**
  * Generic submit entry point inside caller transaction.
  */
@@ -126,7 +131,126 @@ async function submitForApproval(
     throw new AppError('INVALID_STATE_TRANSITION', `${entityType} already has a pending approval request`);
   }
 
-  const policy = await findMatchingPolicy(tx, entityType, amount);
+  const superAdminOnly = await isSuperAdminOnlyMode(tx);
+  let requesterIsOwner = false;
+  if (superAdminOnly && requestedById) {
+    const requester = await tx.user.findUnique({
+      where: { id: requestedById },
+      select: { role: { select: { code: true } } },
+    });
+    requesterIsOwner = requester?.role?.code === 'OW';
+  }
+
+  let policy = null;
+  if (!requesterIsOwner) {
+    try {
+      policy = await findMatchingPolicy(tx, entityType, amount);
+    } catch (err) {
+      if (err.code !== 'NO_APPROVAL_POLICY') throw err;
+    }
+  }
+
+  // No active approval policy matches this amount OR Super Admin Only mode (self-approved by OW) -> auto-approve directly
+  if (!policy) {
+    const autoComment = requesterIsOwner
+      ? 'Auto-approved (Super Admin Only mode)'
+      : 'Auto-approved (no active approval rule configured)';
+    const handler = getApprovalHandler(entityType);
+    let callbackResult = null;
+    if (typeof handler.onApproved === 'function') {
+      callbackResult = await handler.onApproved(
+        tx,
+        {
+          entityId,
+          request: null,
+          actorUserId: requestedById,
+          comment: autoComment,
+          isOwnerOverride: requesterIsOwner,
+          isAutoApproved: true,
+        },
+        context
+      );
+    }
+
+    const hooks = postApprovalHooks.get(entityType) || [];
+    for (const hook of hooks) {
+      await hook(
+        tx,
+        {
+          entityId,
+          request: null,
+          actorUserId: requestedById,
+          comment: autoComment,
+          isOwnerOverride: requesterIsOwner,
+          isAutoApproved: true,
+          callbackResult,
+        },
+        context
+      );
+    }
+
+    await logActivity(tx, {
+      userId: requestedById,
+      action: 'APPROVAL_AUTO_APPROVED',
+      entityType: entityType.toLowerCase(),
+      entityId,
+      after: {
+        policyId: null,
+        policyName: null,
+        reason: requesterIsOwner ? 'SUPER_ADMIN_ONLY_MODE' : 'NO_APPROVAL_POLICY',
+        comment: autoComment,
+      },
+      ip: context.ip || null,
+      requestId: context.requestId || null,
+    });
+
+    if (eventPrefix) {
+      await emitDomainEvent(tx, {
+        type: `${eventPrefix}_SUBMITTED`,
+        entityType,
+        entityId,
+        payload: {
+          requestId: null,
+          voucherNumber: callbackResult?.voucherNumber || callbackResult?.receiptNumber || callbackResult?.invoiceNumber || voucherNumber,
+          amount: formatMoney(amount),
+          requestedById,
+          autoApproved: true,
+          ...extraEventPayload,
+        },
+      });
+      await emitDomainEvent(tx, {
+        type: `${eventPrefix}_APPROVED`,
+        entityType,
+        entityId,
+        payload: {
+          requestId: null,
+          voucherNumber: callbackResult?.voucherNumber || callbackResult?.receiptNumber || callbackResult?.invoiceNumber || voucherNumber,
+          amount: formatMoney(amount),
+          approvedById: null,
+          autoApproved: true,
+          ...extraEventPayload,
+        },
+      });
+    }
+
+    return {
+      id: null,
+      entityType,
+      entityId,
+      policyId: null,
+      policyName: null,
+      status: 'APPROVED',
+      amountAtSubmit: formatMoney(amount),
+      currentLevelNo: null,
+      requestedById,
+      completedAt: new Date(),
+      steps: [],
+      actions: [],
+      autoApproved: true,
+      callbackResult,
+    };
+  }
+
   const isAutoApprove = Boolean(policy.autoApprove) && (!policy.levels || policy.levels.length === 0);
   if (!isAutoApprove && (!policy.levels || policy.levels.length === 0)) {
     throw new AppError('NO_APPROVAL_POLICY', `Matched policy "${policy.name}" has no approval levels`);
@@ -390,10 +514,22 @@ async function actOnApproval(
     throw new AppError('APPROVAL_ALREADY_ACTED', 'Approval step is no longer pending');
   }
 
-  // 1. Maker-Checker rule (ALWAYS enforced server-side, even for Owner)
+  // 1. Check actor & Super Admin Only mode (when ON, OW may self-approve)
+  const superAdminOnly = await isSuperAdminOnlyMode(tx);
+  const actor = await tx.user.findUnique({
+    where: { id: actorUserId },
+    include: { role: { select: { id: true, code: true, name: true } } },
+  });
+  if (!actor || !actor.isActive) {
+    throw new AppError('UNAUTHENTICATED', 'Actor account is inactive or not found');
+  }
+  const canSelfApprove = superAdminOnly && actor.role.code === 'OW';
+
+  // Maker-Checker rule (bypassed only for OW when Super Admin Only mode is enabled)
   if (
-    actorUserId === request.requestedById ||
-    (entityCreatorId && actorUserId === entityCreatorId)
+    !canSelfApprove &&
+    (actorUserId === request.requestedById ||
+      (entityCreatorId && actorUserId === entityCreatorId))
   ) {
     throw new AppError(
       'MAKER_CHECKER_VIOLATION',
@@ -402,16 +538,8 @@ async function actOnApproval(
   }
 
   // 2. Role + permission + Owner override check
-  const actor = await tx.user.findUnique({
-    where: { id: actorUserId },
-    include: { role: { select: { id: true, code: true, name: true } } },
-  });
-  if (!actor || !actor.isActive) {
-    throw new AppError('UNAUTHENTICATED', 'Actor account is inactive or not found');
-  }
-
   const handler = getApprovalHandler(entityType);
-  if (handler.approvePermission) {
+  if (handler.approvePermission && !canSelfApprove) {
     const actorPerms = await getPermissionsForRole(actor.roleId);
     if (!actorPerms.has(handler.approvePermission)) {
       throw new AppError('FORBIDDEN', `Missing required permission: ${handler.approvePermission}`);

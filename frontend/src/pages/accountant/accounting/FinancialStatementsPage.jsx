@@ -159,8 +159,8 @@ export default function FinancialStatementsPage() {
     <div className="space-y-4">
       <div className="no-print">
         <PageHeader
-          title="Financial Statements, Stock Valuation & GST"
-          subtitle="Live M7 Trial Balance, Trading & P&L, Balance Sheet, Closing Stock Valuation, and GST Registers"
+          title="Financial Statements & Stock Valuation"
+          subtitle="Live Trial Balance, Trading & P&L, Balance Sheet, and Closing Stock Valuation"
           badge={
             tab === 'trial' ? (
               <Badge tone={isTrialBalanced ? 'success' : 'danger'}>
@@ -186,7 +186,8 @@ export default function FinancialStatementsPage() {
             { key: 'pnl', label: 'Profit & Loss' },
             { key: 'bs', label: 'Balance Sheet' },
             { key: 'valuation', label: 'Stock Valuation' },
-            { key: 'gst', label: 'GST Registers' },
+            // Hidden from UI (optional/unconfirmed in SOW) — backend kept intact
+            // { key: 'gst', label: 'GST Registers' },
           ]}
         />
       </div>

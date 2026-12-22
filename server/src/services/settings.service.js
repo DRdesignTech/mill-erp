@@ -74,6 +74,14 @@ async function updateSettings(payload, { actorUserId, actorRoleCode = null, ip =
     throw new AppError('FORBIDDEN', 'Only Owner (OW) may change allowNegativeStock setting');
   }
 
+  if (
+    payload.operations?.superAdminOnlyMode !== undefined
+    && actorRoleCode
+    && actorRoleCode !== 'OW'
+  ) {
+    throw new AppError('FORBIDDEN', 'Only Super Admin / Owner (OW) may change Super Admin Only Mode');
+  }
+
   await prisma.$transaction(async (tx) => {
     for (const key of keysToUpdate) {
       const existing = await tx.appSetting.findUnique({ where: { key } });

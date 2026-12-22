@@ -1,15 +1,15 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuCalendar, LuLock, LuLockOpen, LuPlus, LuRefreshCw, LuCheck } from 'react-icons/lu';
+import { LuCalendar, /* LuLock, LuLockOpen, */ LuPlus, LuRefreshCw /* , LuCheck */ } from 'react-icons/lu';
 import {
   fetchFinancialYearsThunk,
   createFinancialYearThunk,
   closeFinancialYearThunk,
   reopenFinancialYearThunk,
   fetchAccountingSettingsThunk,
-  updateLockDateThunk,
+  // updateLockDateThunk,
 } from '@/store/slices/accountingSlice';
-import { usePermission } from '@/hooks/usePermission';
+// import { usePermission } from '@/hooks/usePermission';
 import { pushToast } from '@/store/actions';
 import { formatDate } from '@/utils/formatters';
 import Card from '@/components/ui/Card';
@@ -21,13 +21,13 @@ import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 export default function AccountingPeriodsCard({ canManage = false }) {
   const dispatch = useDispatch();
-  const { can } = usePermission();
+  // const { can } = usePermission();
   const financialYears = useSelector((state) => state.accounting.financialYears) || [];
-  const accountingSettings = useSelector((state) => state.accounting.accountingSettings);
+  // const accountingSettings = useSelector((state) => state.accounting.accountingSettings);
 
   const [loading, setLoading] = useState(false);
-  const [lockDraft, setLockDraft] = useState(null);
-  const [savingLock, setSavingLock] = useState(false);
+  // const [lockDraft, setLockDraft] = useState(null);
+  // const [savingLock, setSavingLock] = useState(false);
 
   const [fyModalOpen, setFyModalOpen] = useState(false);
   const [fyForm, setFyForm] = useState({ label: '', startDate: '', endDate: '' });
@@ -54,6 +54,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
     dispatch(fetchAccountingSettingsThunk());
   }, [dispatch]);
 
+  /* Books Lock Date handler hidden from UI (backend kept intact)
   const currentLockDate = accountingSettings?.lockDate
     ? String(accountingSettings.lockDate).slice(0, 10)
     : '';
@@ -79,6 +80,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
       setSavingLock(false);
     }
   };
+  */
 
   const handleAutoCreateNextFy = async () => {
     setSavingFy(true);
@@ -178,8 +180,8 @@ export default function AccountingPeriodsCard({ canManage = false }) {
         </div>
       }
     >
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Lock Date Control */}
+      <div className="grid gap-4 lg:grid-cols-1">
+        {/* Books Lock Date control hidden from UI (backend kept intact)
         <div className="rounded-xl border border-border bg-surface-alt/40 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -245,6 +247,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
             )}
           </div>
         </div>
+        */}
 
         {/* Financial Years Table */}
         <div className="rounded-xl border border-border overflow-hidden">
@@ -275,6 +278,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
                         <Badge tone={fy.isClosed ? 'neutral' : 'success'}>
                           {fy.isClosed ? 'Closed' : 'Open'}
                         </Badge>
+                        {/* Close Year / Reopen buttons hidden from UI (backend kept intact)
                         {!fy.isClosed && can('year.close') && (
                           <Button
                             size="xs"
@@ -293,6 +297,7 @@ export default function AccountingPeriodsCard({ canManage = false }) {
                             Reopen
                           </Button>
                         )}
+                        */}
                       </div>
                     </td>
                   </tr>

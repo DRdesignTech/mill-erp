@@ -6,9 +6,31 @@ import { convertToKg, formatINR, toPaise } from '@/utils/formatters';
 import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
 
-export default function LineItems({ lines = [], onChange, showGst = false, isIntraState = true }) {
+export default function LineItems({
+  lines = [],
+  onChange,
+  showGst = false,
+  isIntraState = true,
+  stockByProductId = null,
+  filterToStocked = false,
+}) {
   const products = useSelector(productsSelectors.selectAll);
   const bagWeightKg = useSelector((state) => state.admin?.companySettings?.bagWeightKg || 50);
+
+  const availableProducts = stockByProductId && filterToStocked
+    ? products.filter((p) => Number(stockByProductId[p.id] || 0) > 0)
+    : products;
+
+  const formatProductOption = (p) => {
+    if (!stockByProductId) {
+      return { value: p.id, label: `${p.name} (${p.category})` };
+    }
+    const kg = Number(stockByProductId[p.id] || 0);
+    return {
+      value: p.id,
+      label: `${p.name} — ${kg.toFixed(3)} KG (${(kg / 100).toFixed(2)} Qtl)`,
+    };
+  };
 
   const recalcLine = (line) => {
     const qty = Number(line.quantity) || 0;
@@ -40,7 +62,7 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
   };
 
   const addLine = () => {
-    const first = products[0];
+    const first = availableProducts[0] || products[0];
     const base = {
       id: `line-${Date.now()}-${lines.length}`,
       productId: first?.id || '',
@@ -79,14 +101,25 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
             </tr>
           </thead>
           <tbody className="divide-y divide-border/60 bg-surface">
-            {lines.map((line, idx) => (
+            {lines.map((line, idx) => {
+              const lineStockKg = stockByProductId ? Number(stockByProductId[line.productId] || 0) : null;
+              const selectedObj = products.find((p) => p.id === line.productId);
+              const lineOptions = [...availableProducts];
+              if (
+                filterToStocked &&
+                selectedObj &&
+                !lineOptions.some((p) => p.id === selectedObj.id)
+              ) {
+                lineOptions.unshift(selectedObj);
+              }
+              return (
               <tr key={line.id || idx}>
                 <td className="p-2">
                   <Select
                     size="sm"
-                    placeholder="Select variety"
+                    placeholder={availableProducts.length === 0 && filterToStocked ? 'No stock in godown' : 'Select variety'}
                     value={line.productId}
-                    options={products.map((p) => ({ value: p.id, label: `${p.name} (${p.category})` }))}
+                    options={lineOptions.map(formatProductOption)}
                     onChange={(e) => {
                       const p = products.find((item) => item.id === e.target.value);
                       if (!p) return;
@@ -97,10 +130,18 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
                         hsn: p.hsn,
                         unit: p.defaultUnit,
                         ratePaise: p.defaultRatePerQuintalPaise,
+                        rateInput: p.defaultRatePerQuintalPaise ? String(Number(p.defaultRatePerQuintalPaise) / 100) : '',
                         gstRate: showGst ? p.gstRate : 0,
                       });
                     }}
                   />
+                  {stockByProductId && line.productId && lineStockKg !== null && (
+                    <p className={`mt-1 text-[10px] tabular-nums-slashed ${lineStockKg <= 0 ? 'text-danger font-medium' : 'text-muted'}`}>
+                      {lineStockKg <= 0
+                        ? 'No stock in selected godown'
+                        : `Available: ${lineStockKg.toFixed(3)} KG (${(lineStockKg / 100).toFixed(2)} Qtl)`}
+                    </p>
+                  )}
                 </td>
                 <td className="p-2">
                   <input
@@ -126,10 +167,14 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
                 <td className="p-2">
                   <input
                     type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={(Number(line.ratePaise || 0) / 100).toFixed(2)}
-                    onChange={(e) => updateLine(idx, { ratePaise: toPaise(e.target.value) })}
+                    step="any"
+                    min="0"
+                    placeholder="0"
+                    value={line.rateInput !== undefined ? line.rateInput : (Number(line.ratePaise || 0) > 0 ? String(Number(line.ratePaise) / 100) : '')}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      updateLine(idx, { rateInput: raw, ratePaise: toPaise(raw || 0) });
+                    }}
                     className="w-full h-8 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
                   />
                 </td>
@@ -137,10 +182,14 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
                   <td className="p-2">
                     <input
                       type="number"
-                      step="0.01"
+                      step="any"
                       min="0"
-                      value={(Number(line.discountPaise || 0) / 100).toFixed(2)}
-                      onChange={(e) => updateLine(idx, { discountPaise: toPaise(e.target.value) })}
+                      placeholder="0"
+                      value={line.discountInput !== undefined ? line.discountInput : (Number(line.discountPaise || 0) > 0 ? String(Number(line.discountPaise) / 100) : '')}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        updateLine(idx, { discountInput: raw, discountPaise: toPaise(raw || 0) });
+                      }}
                       className="w-full h-8 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
                     />
                   </td>
@@ -170,7 +219,8 @@ export default function LineItems({ lines = [], onChange, showGst = false, isInt
                   </button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -13,7 +13,7 @@ import {
   LuWarehouse,
   LuArrowLeftRight,
   LuSlidersHorizontal,
-  LuFactory,
+  // LuFactory,
   LuFileText,
   LuFileDiff,
   LuReceiptIndianRupee,
@@ -65,7 +65,8 @@ export const NAV_GROUPS = [
       { label: 'Warehouses / Godowns', to: '/inventory/warehouses', icon: LuWarehouse, perm: 'inventory.edit' },
       { label: 'Inward & Outward', to: '/inventory/movements', icon: LuArrowLeftRight, perm: 'inventory.edit' },
       { label: 'Transfers & Adjustments', to: '/inventory/transfers', icon: LuSlidersHorizontal, perm: 'inventory.edit' },
-      { label: 'Production (Optional)', to: '/production', icon: LuFactory, perm: 'production.view' },
+      // Hidden from UI (outside initial SOW scope) — backend kept intact
+      // { label: 'Production (Optional)', to: '/production', icon: LuFactory, perm: 'production.view' },
     ],
   },
   {

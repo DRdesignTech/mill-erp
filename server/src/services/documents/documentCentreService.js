@@ -141,7 +141,7 @@ async function loadParentMap(type, ids) {
     const rows = await prisma.pickup.findMany({
       where: { id: { in: uniqueIds } },
       select: {
-        id: true, pickupNumber: true, scheduledDate: true, createdById: true,
+        id: true, pickupNumber: true, pickupDate: true, createdById: true,
         vendorId: true, vendor: { select: { name: true } },
       },
     });
@@ -151,7 +151,7 @@ async function loadParentMap(type, ids) {
         partyId: r.vendorId,
         partyName: r.vendor?.name || null,
         amount: null,
-        documentDate: r.scheduledDate,
+        documentDate: r.pickupDate,
         ownerUserId: r.createdById,
       });
     }

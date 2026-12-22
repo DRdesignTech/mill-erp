@@ -13,6 +13,16 @@ function invalidateRolePermissionCache(roleId = null) {
   }
 }
 
+async function isSuperAdminOnlyMode() {
+  try {
+    const { getSettings } = require('../services/settings.service');
+    const settings = await getSettings();
+    return Boolean(settings?.operations?.superAdminOnlyMode);
+  } catch {
+    return false;
+  }
+}
+
 async function getPermissionsForRole(roleId) {
   const cached = rolePermissionCache.get(roleId);
   if (cached && Date.now() - cached.loadedAt < PERMISSION_CACHE_TTL_MS) {
@@ -40,6 +50,19 @@ function requirePermission(permissionKey) {
         req.userPermissions = await getPermissionsForRole(req.user.roleId);
       }
 
+      const superAdminOnly = await isSuperAdminOnlyMode();
+      if (superAdminOnly) {
+        if (req.user.roleCode === 'OW') {
+          return next();
+        }
+        return next(
+          new AppError(
+            'FORBIDDEN',
+            'Super Admin Only mode is enabled. All permissions and master handling are restricted to Super Admin / Owner.'
+          )
+        );
+      }
+
       if (!req.userPermissions.has(permissionKey)) {
         return next(new AppError('FORBIDDEN', `Missing required permission: ${permissionKey}`));
       }
@@ -60,6 +83,20 @@ function requireAnyPermission(permissionKeys) {
       if (!req.userPermissions) {
         req.userPermissions = await getPermissionsForRole(req.user.roleId);
       }
+
+      const superAdminOnly = await isSuperAdminOnlyMode();
+      if (superAdminOnly) {
+        if (req.user.roleCode === 'OW') {
+          return next();
+        }
+        return next(
+          new AppError(
+            'FORBIDDEN',
+            'Super Admin Only mode is enabled. All permissions and master handling are restricted to Super Admin / Owner.'
+          )
+        );
+      }
+
       const allowed = permissionKeys.some((k) => req.userPermissions.has(k));
       if (!allowed) {
         return next(new AppError('FORBIDDEN', `Missing required permission (one of: ${permissionKeys.join(', ')})`));
@@ -76,4 +113,5 @@ module.exports = {
   requireAnyPermission,
   getPermissionsForRole,
   invalidateRolePermissionCache,
+  isSuperAdminOnlyMode,
 };

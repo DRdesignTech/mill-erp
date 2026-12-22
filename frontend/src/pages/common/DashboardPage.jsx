@@ -111,7 +111,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="relative z-10 -mt-5">
-        {liveWidgets.length > 0 && (
+        {roleCode !== 'AC' && liveWidgets.length > 0 && (
           <div className="mb-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
             {liveWidgets.slice(0, 5).map((w) => (
               <div
@@ -128,7 +128,7 @@ export default function DashboardPage() {
           </div>
         )}
         {roleCode === 'OW' && <OwnerDashboardWidgets metrics={filteredMetrics} />}
-        {roleCode === 'AC' && <AccountantDashboardWidgets metrics={filteredMetrics} />}
+        {roleCode === 'AC' && <AccountantDashboardWidgets metrics={filteredMetrics} liveWidgets={liveWidgets} liveAnalytics={liveAnalytics} />}
         {roleCode === 'PM' && <PurchaseManagerDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'PE' && <PurchaseExecDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'SM' && <StoreManagerDashboardWidgets metrics={filteredMetrics} />}
