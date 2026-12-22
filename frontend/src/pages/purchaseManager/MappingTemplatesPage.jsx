@@ -65,6 +65,7 @@ export default function MappingTemplatesPage() {
 
   const [vAliasForm, setVAliasForm] = useState({ alias: '', vendorId: '' });
   const [pAliasForm, setPAliasForm] = useState({ alias: '', productId: '' });
+  const [savingAlias, setSavingAlias] = useState(null); // 'vendor' | 'product'
   const [synForm, setSynForm] = useState({ fieldKey: 'vendorName', synonym: '', language: 'EN' });
 
   const loadAll = () => {
@@ -203,17 +204,28 @@ export default function MappingTemplatesPage() {
         <div className="space-y-4">
           <Card title="Add Vendor Name Alias">
             <form
+              noValidate
               className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!vAliasForm.alias.trim() || !vAliasForm.vendorId) return;
-                await dispatch(createVendorAliasThunk({ alias: vAliasForm.alias.trim(), vendorId: vAliasForm.vendorId })).unwrap();
-                setVAliasForm({ alias: '', vendorId: '' });
+                if (!vAliasForm.alias.trim() || !vAliasForm.vendorId) {
+                  dispatch(pushToast({ type: 'error', message: 'Please enter Excel Spelling / Alias and select a Vendor.' }));
+                  return;
+                }
+                setSavingAlias('vendor');
+                try {
+                  await dispatch(createVendorAliasThunk({ alias: vAliasForm.alias.trim(), vendorId: vAliasForm.vendorId })).unwrap();
+                  setVAliasForm({ alias: '', vendorId: '' });
+                } catch (err) {
+                  dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to add vendor alias.' }));
+                } finally {
+                  setSavingAlias(null);
+                }
               }}
             >
               <Input label="Excel Spelling / Alias" required value={vAliasForm.alias} onChange={(e) => setVAliasForm({ ...vAliasForm, alias: e.target.value })} placeholder="e.g. Narmada Arhatiya Gnd" />
               <Select label="Maps To Vendor" required placeholder="Select vendor" value={vAliasForm.vendorId} onChange={(e) => setVAliasForm({ ...vAliasForm, vendorId: e.target.value })} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
-              <Button type="submit" icon={LuPlus}>Add Alias</Button>
+              <Button type="submit" icon={LuPlus} loading={savingAlias === 'vendor'}>Add Alias</Button>
             </form>
           </Card>
 
@@ -237,17 +249,37 @@ export default function MappingTemplatesPage() {
         <div className="space-y-4">
           <Card title="Add Product Variety Alias">
             <form
+              noValidate
               className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!pAliasForm.alias.trim() || !pAliasForm.productId) return;
-                await dispatch(createProductAliasThunk({ alias: pAliasForm.alias.trim(), productId: pAliasForm.productId })).unwrap();
-                setPAliasForm({ alias: '', productId: '' });
+                if (!pAliasForm.alias.trim() || !pAliasForm.productId) {
+                  dispatch(pushToast({ type: 'error', message: 'Please enter Excel Spelling / Alias and select a Variety.' }));
+                  return;
+                }
+                setSavingAlias('product');
+                try {
+                  await dispatch(createProductAliasThunk({ alias: pAliasForm.alias.trim(), productId: pAliasForm.productId })).unwrap();
+                  setPAliasForm({ alias: '', productId: '' });
+                } catch (err) {
+                  dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to add product alias.' }));
+                } finally {
+                  setSavingAlias(null);
+                }
               }}
             >
               <Input label="Excel Spelling / Alias" required value={pAliasForm.alias} onChange={(e) => setPAliasForm({ ...pAliasForm, alias: e.target.value })} placeholder="e.g. Chana Bold Mandi" />
-              <Select label="Maps To Variety" required placeholder="Select variety" value={pAliasForm.productId} onChange={(e) => setPAliasForm({ ...pAliasForm, productId: e.target.value })} options={products.map((p) => ({ value: p.id, label: `${p.name} (${p.category})` }))} />
-              <Button type="submit" icon={LuPlus}>Add Alias</Button>
+              <Select
+                label="Maps To Variety"
+                required
+                placeholder="Select variety"
+                value={pAliasForm.productId}
+                onChange={(e) => setPAliasForm({ ...pAliasForm, productId: e.target.value })}
+                options={products
+                  .filter((p) => !String(p.name || '').trim().startsWith('='))
+                  .map((p) => ({ value: p.id, label: `${p.name} (${p.category})` }))}
+              />
+              <Button type="submit" icon={LuPlus} loading={savingAlias === 'product'}>Add Alias</Button>
             </form>
           </Card>
 
@@ -271,18 +303,29 @@ export default function MappingTemplatesPage() {
         <div className="space-y-4">
           <Card title="Add Column Header Synonym">
             <form
+              noValidate
               className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!synForm.synonym.trim()) return;
-                await dispatch(createImportSynonymThunk(synForm)).unwrap();
-                setSynForm({ ...synForm, synonym: '' });
+                if (!synForm.synonym.trim()) {
+                  dispatch(pushToast({ type: 'error', message: 'Please enter a Spreadsheet Header Word.' }));
+                  return;
+                }
+                setSavingAlias('synonym');
+                try {
+                  await dispatch(createImportSynonymThunk(synForm)).unwrap();
+                  setSynForm({ ...synForm, synonym: '' });
+                } catch (err) {
+                  dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to add synonym.' }));
+                } finally {
+                  setSavingAlias(null);
+                }
               }}
             >
               <Select label="ERP Field" value={synForm.fieldKey} onChange={(e) => setSynForm({ ...synForm, fieldKey: e.target.value })} options={SYNONYM_FIELDS.map((f) => ({ value: f, label: f }))} />
               <Input label="Spreadsheet Header Word" required value={synForm.synonym} onChange={(e) => setSynForm({ ...synForm, synonym: e.target.value })} placeholder="e.g. toul / bhav / dalali" />
               <Select label="Language" value={synForm.language} onChange={(e) => setSynForm({ ...synForm, language: e.target.value })} options={[{ value: 'EN', label: 'English' }, { value: 'HINGLISH', label: 'Hinglish' }]} />
-              <Button type="submit" icon={LuPlus}>Add Synonym</Button>
+              <Button type="submit" icon={LuPlus} loading={savingAlias === 'synonym'}>Add Synonym</Button>
             </form>
           </Card>
 

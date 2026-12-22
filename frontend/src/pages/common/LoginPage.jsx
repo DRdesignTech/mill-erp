@@ -231,7 +231,7 @@ export default function LoginPage({ initialView = 'login' }) {
 
   const activeError = formErr || error;
   const inputCls =
-    "w-full pl-10 pr-4 py-2 rounded-[18px] bg-white/48 dark:bg-[#101A15]/55 border border-white/75 dark:border-white/20 text-[14px] leading-[20px] text-[#1A1C1B] dark:text-[#E3E2E0] placeholder:text-[#424844] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#C88A2B]/80 dark:focus:border-[#AECEBE] focus:ring-2 focus:ring-[#C88A2B]/20 dark:focus:ring-[#AECEBE]/20 transition-colors duration-150 ease-out";
+    "w-full pl-10 pr-4 py-2 rounded-[18px] bg-white/75 dark:bg-[#101A15]/70 border border-white/80 dark:border-white/25 text-[14px] leading-[20px] text-[#0F1B16] dark:text-white placeholder:text-[#3A4640] dark:placeholder:text-[#C1C8C3] focus:outline-none focus:border-[#C88A2B] dark:focus:border-[#AECEBE] focus:ring-2 focus:ring-[#C88A2B]/25 dark:focus:ring-[#AECEBE]/25 transition-colors duration-150 ease-out";
   const btnBaseCls =
     "w-full inline-flex items-center justify-center gap-2 px-6 py-2 rounded-[12px] font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] tracking-[0.1px] font-semibold transition-colors duration-150 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
   const primaryBtnCls = `${btnBaseCls} bg-[#07241A] dark:bg-[#AECEBE] text-white dark:text-[#1A362B] hover:bg-[#1E3A2F] dark:hover:bg-[#BDC9C2] focus-visible:outline-[#07241A] dark:focus-visible:outline-[#AECEBE]`;
@@ -347,10 +347,10 @@ export default function LoginPage({ initialView = 'login' }) {
           className="w-full max-w-xl min-h-[430px] mx-auto my-4 lg:my-auto flex flex-col justify-center gap-4 rounded-[28px] border border-white/55 p-7 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_32px_rgba(0,0,0,0.16),0_24px_64px_rgba(7,36,26,0.18)] sm:p-9 lg:p-10 dark:border-white/20 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_32px_rgba(0,0,0,0.18),0_24px_64px_rgba(0,0,0,0.3)]"
           style={{
             background: isDark
-              ? 'rgba(16,35,27,0.42)'
-              : 'rgba(255,255,255,0.32)',
-            backdropFilter: 'blur(24px) saturate(145%)',
-            WebkitBackdropFilter: 'blur(24px) saturate(145%)',
+              ? 'linear-gradient(135deg, rgba(16,35,27,0.62) 0%, rgba(12,24,19,0.52) 100%)'
+              : 'linear-gradient(135deg, rgba(255,255,255,0.64) 0%, rgba(255,255,255,0.48) 100%)',
+            backdropFilter: 'blur(28px) saturate(160%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(160%)',
           }}
         >
           <div className="flex items-center gap-3" aria-hidden="true">
@@ -362,10 +362,10 @@ export default function LoginPage({ initialView = 'login' }) {
           </div>
           {/* Heading */}
           <div className="flex flex-col items-center gap-1 text-center">
-            <h1 className="font-['Mulish',sans-serif] text-[28px] leading-[34px] tracking-[-0.25px] lg:text-[32px] lg:leading-[38px] lg:tracking-[-0.35px] font-bold text-[#09291E] dark:text-[#E3E2E0]">
+            <h1 className="font-['Mulish',sans-serif] text-[28px] leading-[34px] tracking-[-0.25px] lg:text-[32px] lg:leading-[38px] lg:tracking-[-0.35px] font-bold text-[#07241A] dark:text-white">
               {headingText}
             </h1>
-            <p className="font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] text-[#40594D] dark:text-[#C1C8C3] text-pretty">
+            <p className="font-['Instrument_Sans',sans-serif] text-[14px] leading-[20px] font-medium text-[#2F473C] dark:text-[#D5DDD8] text-pretty">
               {subtitleText}
             </p>
           </div>

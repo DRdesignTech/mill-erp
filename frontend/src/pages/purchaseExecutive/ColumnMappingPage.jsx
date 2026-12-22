@@ -18,6 +18,7 @@ import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
 import Badge from '@/components/ui/Badge';
+import ModalLoader from '@/components/ui/ModalLoader';
 import Drawer from '@/components/ui/Drawer';
 
 const FIELD_LABELS = {
@@ -306,7 +307,11 @@ export default function ColumnMappingPage() {
   };
 
   if (previewLoading && !preview) {
-    return <div className="p-8 text-center text-xs text-muted">Inspecting Excel sheets &amp; auto-detecting headers...</div>;
+    return (
+      <div className="min-h-[calc(100vh-140px)] w-full flex items-center justify-center">
+        <ModalLoader title="Inspecting Excel sheets..." subtitle="Auto-detecting headers and column mapping" />
+      </div>
+    );
   }
 
   const mappedCount = Object.values(mapping).filter((v) => v !== '' && v !== null && v !== undefined).length;

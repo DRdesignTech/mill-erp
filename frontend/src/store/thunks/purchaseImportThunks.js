@@ -1,6 +1,6 @@
 import { createAsyncThunk } from '@reduxjs/toolkit';
 import * as importService from '@/services/purchaseImportService';
-import { extractErrorInfo } from '@/services/apiClient';
+import { extractErrorInfo, triggerBlobDownload } from '@/services/apiClient';
 import { addActivityLog, pushToast } from '@/store/actions';
 
 function rejectError(rejectWithValue, err, fallback) {
@@ -26,7 +26,10 @@ export const downloadSampleImportTemplateThunk = createAsyncThunk(
   'purchaseImports/downloadSampleTemplate',
   async (_, { rejectWithValue }) => {
     try {
-      await importService.downloadSampleImportTemplate();
+      const res = await importService.downloadSampleImportTemplate();
+      if (res?.blob) {
+        triggerBlobDownload(res.blob, res.filename || 'purchase_import_sample.xlsx');
+      }
       return true;
     } catch (err) {
       return rejectError(rejectWithValue, err, 'Failed to download sample template');
@@ -306,7 +309,10 @@ export const downloadImportFileErrorReportThunk = createAsyncThunk(
   'purchaseImports/downloadErrorReport',
   async ({ id, filename }, { rejectWithValue }) => {
     try {
-      await importService.downloadImportFileErrorReport(id, filename);
+      const res = await importService.downloadImportFileErrorReport(id, filename);
+      if (res?.blob) {
+        triggerBlobDownload(res.blob, res.filename || filename || 'error_report.xlsx');
+      }
       return true;
     } catch (err) {
       return rejectError(rejectWithValue, err, 'Failed to download error report');

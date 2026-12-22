@@ -47,6 +47,7 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import Modal from '@/components/ui/Modal';
+import ModalLoader from '@/components/ui/ModalLoader';
 
 export default function StockOverviewPage() {
   const navigate = useNavigate();
@@ -613,10 +614,7 @@ export default function StockOverviewPage() {
           </div>
 
           {verifying ? (
-            <div className="flex items-center justify-center gap-2 py-8 text-muted">
-              <LuRefreshCw className="w-4 h-4 animate-spin text-accent" />
-              <span>Verifying ledger balances across godowns...</span>
-            </div>
+            <ModalLoader title="Verifying ledger balances..." subtitle="Reconciling godown stock against stock movements" />
           ) : verifyResult ? (
             <div className="space-y-3">
               <div

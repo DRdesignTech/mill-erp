@@ -168,11 +168,12 @@ export async function updateInventorySettings(payload) {
 }
 
 export async function listProductionBatches(params = {}) {
-  const { items, meta } = await apiRequest(
+  const res = await apiRequest(
     `${API_ENDPOINTS.PRODUCTION.BATCHES}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
-  return { items: items || [], meta: meta || { page: 1, pageSize: 25, total: 0 } };
+  const list = res?.items || res?.data || [];
+  return { items: Array.isArray(list) ? list : [], meta: res?.meta || { page: 1, pageSize: 25, total: 0 } };
 }
 
 export async function createProductionBatch(payload, idempotencyKey) {

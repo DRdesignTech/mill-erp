@@ -47,6 +47,7 @@ import Badge from '@/components/ui/Badge';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
+import ModalLoader from '@/components/ui/ModalLoader';
 import Tabs from '@/components/ui/Tabs';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
@@ -70,6 +71,7 @@ export default function ImportReviewPage() {
   const [matchForm, setMatchForm] = useState({ vendorId: '', productId: '', remember: true });
   const [rejectGroupTarget, setRejectGroupTarget] = useState(null);
   const [approveOptionsDialog, setApproveOptionsDialog] = useState(null); // { mode: 'group'|'bulk', groupId, payload, message }
+  const [reprocessing, setReprocessing] = useState(false);
   const pollRef = useRef(null);
 
   const loadAll = () => {
@@ -88,7 +90,15 @@ export default function ImportReviewPage() {
   useEffect(() => {
     if (!file) return undefined;
     if (['UPLOADED', 'QUEUED', 'PROCESSING'].includes(file.rawStatus)) {
-      pollRef.current = setInterval(loadAll, 2000);
+      let count = 0;
+      pollRef.current = setInterval(() => {
+        count += 1;
+        if (count > 15) {
+          clearInterval(pollRef.current);
+          return;
+        }
+        loadAll();
+      }, 4000);
       return () => clearInterval(pollRef.current);
     }
     return undefined;
@@ -206,6 +216,14 @@ export default function ImportReviewPage() {
     }
   };
 
+  if (!file || file.id !== id) {
+    return (
+      <div className="min-h-[calc(100vh-140px)] w-full flex items-center justify-center">
+        <ModalLoader title="Loading review staging..." subtitle="Fetching file summary and staged purchase groups" />
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -226,10 +244,17 @@ export default function ImportReviewPage() {
                   variant="outline"
                   size="sm"
                   icon={LuRefreshCw}
-                  loading={loading}
+                  loading={reprocessing}
                   onClick={async () => {
-                    await dispatch(reprocessImportFileThunk({ id })).unwrap();
-                    loadAll();
+                    setReprocessing(true);
+                    try {
+                      await dispatch(reprocessImportFileThunk({ id })).unwrap();
+                      loadAll();
+                    } catch (err) {
+                      dispatch(pushToast({ type: 'error', message: err?.message || 'Reprocess failed.' }));
+                    } finally {
+                      setReprocessing(false);
+                    }
                   }}
                 >
                   Reprocess
@@ -442,7 +467,11 @@ export default function ImportReviewPage() {
 
         {!filteredGroups.length && (
           <Card>
-            <p className="text-xs text-muted py-6 text-center">No staged purchase groups match this filter.</p>
+            {loading ? (
+              <ModalLoader title="Loading staged purchase groups..." subtitle="Fetching parsed rows and validation status" />
+            ) : (
+              <p className="text-xs text-muted py-6 text-center">No staged purchase groups match this filter.</p>
+            )}
           </Card>
         )}
       </div>

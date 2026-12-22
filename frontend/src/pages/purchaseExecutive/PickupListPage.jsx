@@ -61,6 +61,7 @@ export default function PickupListPage() {
 
   const [viewMode, setViewMode] = useState('board'); // 'board' | 'list' | 'history'
   const [historyDimension, setHistoryDimension] = useState('person');
+  const [openingNew, setOpeningNew] = useState(false);
   const { filters, setFilter, resetFilters } = useTableFilters({
     status: 'ALL',
     person: 'ALL',
@@ -273,7 +274,15 @@ export default function PickupListPage() {
               Refresh
             </Button>
             {can('pickups.create') && (
-              <Button size="sm" icon={LuPlus} onClick={() => navigate('/pickups/new')}>
+              <Button
+                size="sm"
+                icon={LuPlus}
+                loading={openingNew}
+                onClick={() => {
+                  setOpeningNew(true);
+                  navigate('/pickups/new');
+                }}
+              >
                 New Pickup
               </Button>
             )}
