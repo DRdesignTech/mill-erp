@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuTrash2, LuArrowRight, LuRefreshCw, LuCheck } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTrash2, LuArrowRight, LuRefreshCw, LuCheck, LuShieldCheck } from 'react-icons/lu';
 import { fetchRolesAndPermissionsThunk } from '@/store/slices/adminSlice';
 import {
   fetchApprovalPoliciesThunk,
@@ -279,8 +279,23 @@ export default function ApprovalSettingsPage() {
 
       <div className="space-y-2.5">
         {visiblePolicies.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border bg-surface px-4 py-10 text-center text-xs text-muted">
-            No approval rules found for this document type yet.
+          <div className="rounded-2xl border border-dashed border-border bg-surface px-6 py-12 flex flex-col items-center text-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-alt border border-border text-muted">
+              <LuShieldCheck className="h-6 w-6" />
+            </div>
+            <div className="space-y-1 max-w-md">
+              <h3 className="text-sm font-bold text-main">
+                {activeTab !== 'ALL'
+                  ? `No approval rules for ${getDocumentLabel(activeTab)}`
+                  : 'No approval rules configured yet'}
+              </h3>
+              <p className="text-xs text-muted leading-relaxed">
+                Add a rule to decide who approves each amount range — or create an auto-approve rule so entries post immediately without manual approval.
+              </p>
+            </div>
+            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
+              {activeTab !== 'ALL' ? `Create First ${getDocumentLabel(activeTab)} Rule` : 'Create First Rule'}
+            </Button>
           </div>
         ) : (
           visiblePolicies.map((policy) => {
@@ -469,12 +484,17 @@ export default function ApprovalSettingsPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={async () => {
           if (!deleteTarget) return;
-          await dispatch(deleteApprovalPolicyThunk(deleteTarget.id)).unwrap();
-          setDeleteTarget(null);
+          try {
+            await dispatch(deleteApprovalPolicyThunk(deleteTarget.id)).unwrap();
+          } catch (err) {
+            dispatch(pushToast({ type: 'error', message: err?.message || 'Could not delete rule.' }));
+          } finally {
+            setDeleteTarget(null);
+          }
         }}
         title="Delete Approval Rule"
-        message={`Remove "${deleteTarget?.name || ''}"? Entries that are already waiting for approval will finish normally. New entries will follow your remaining rules.`}
-        confirmLabel="Delete Rule"
+        message={`Permanently delete "${deleteTarget?.name || ''}" from the database? If this rule was used by past approvals, turn it off instead.`}
+        confirmLabel="Delete Permanently"
         confirmVariant="danger"
       />
     </div>

@@ -4,6 +4,7 @@ const importMetaService = require('../services/imports/importMetaService');
 function buildCtx(req) {
   return {
     actorUserId: req.user.id,
+    actorRoleCode: req.user.roleCode,
     canViewAll: Boolean(req.userPermissions && req.userPermissions.has('imports.purchases.view.all')),
     ip: req.ip,
     requestId: req.requestId,

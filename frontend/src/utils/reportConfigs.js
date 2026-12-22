@@ -1,4 +1,5 @@
 import { formatINR, formatDate } from '@/utils/formatters';
+import { renderTruncated } from '@/utils/tableColumns';
 
 export const REPORT_DEFINITIONS = [
   {
@@ -98,16 +99,18 @@ export const REPORT_DEFINITIONS = [
   {
     key: 'stock',
     title: 'Stock Report',
-    description: 'Available product-wise stock, reorder levels, and valuation',
+    description: 'Live product-wise available stock balances, quintals, and low-stock status',
     perm: 'reports.stock',
     filters: ['product'],
     columns: [
-      { key: 'sku', label: 'SKU' },
-      { key: 'name', label: 'Variety' },
-      { key: 'category', label: 'Category' },
-      { key: 'qtyKg', label: 'Stock (KG)', align: 'right', render: (r) => r.qtyKg.toFixed(3) },
-      { key: 'qtyQuintals', label: 'Quintals', align: 'right', render: (r) => r.qtyQuintals.toFixed(3) },
-      { key: 'stockValuePaise', label: 'Valuation', align: 'right', render: (r) => formatINR(r.stockValuePaise), exportValue: (r) => (r.stockValuePaise / 100).toFixed(2), sumKey: 'stockValuePaise' },
+      { key: 'sku', label: 'SKU', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap font-medium tabular-nums-slashed' },
+      { key: 'name', label: 'Product / Variety', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap font-semibold' },
+      { key: 'category', label: 'Category', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap text-muted' },
+      { key: 'godown', label: 'Godown', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap', render: (r) => renderTruncated(r.godown || '—', 'max-w-[160px]'), exportValue: (r) => r.godown || '—' },
+      { key: 'qtyKg', label: 'Stock (KG)', align: 'right', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap tabular-nums-slashed font-semibold', render: (r) => `${Number(r.qtyKg || 0).toFixed(3)} KG`, exportValue: (r) => Number(r.qtyKg || 0).toFixed(3) },
+      { key: 'qtyQuintals', label: 'Quintals', align: 'right', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap tabular-nums-slashed', render: (r) => `${Number(r.qtyQuintals || 0).toFixed(3)} Qtl`, exportValue: (r) => Number(r.qtyQuintals || 0).toFixed(3) },
+      { key: 'minStockKg', label: 'Min (KG)', align: 'right', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap tabular-nums-slashed text-muted', render: (r) => `${Number(r.minStockKg || 0).toFixed(3)} KG`, exportValue: (r) => Number(r.minStockKg || 0).toFixed(3) },
+      { key: 'status', label: 'Health', headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap' },
     ],
   },
   {

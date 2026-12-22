@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuSave, LuRefreshCw, LuCircleAlert } from 'react-icons/lu';
+import { LuSave, LuRefreshCw, LuCircleAlert, LuShieldCheck, LuShieldAlert } from 'react-icons/lu';
 import {
   fetchCompanySettingsThunk,
   saveCompanySettingsThunk,
@@ -13,6 +13,7 @@ import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import CompanyBankAccountsCard from '@/components/shared/CompanyBankAccountsCard';
 import AccountingPeriodsCard from '@/components/shared/AccountingPeriodsCard';
 import {
@@ -26,7 +27,7 @@ import Select from '@/components/ui/Select';
 
 export default function CompanySettingsPage() {
   const dispatch = useDispatch();
-  const { can } = usePermission();
+  const { can, isOwner } = usePermission();
   const settings = useSelector((state) => state.admin.companySettings);
   const settingsLoading = useSelector((state) => state.admin.settingsLoading);
   const settingsError = useSelector((state) => state.admin.settingsError);
@@ -46,6 +47,8 @@ export default function CompanySettingsPage() {
   const [inventoryDraft, setInventoryDraft] = useState(null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState([]);
+  const [superAdminConfirmOpen, setSuperAdminConfirmOpen] = useState(false);
+  const [superAdminSaving, setSuperAdminSaving] = useState(false);
 
   useEffect(() => {
     dispatch(fetchCompanySettingsThunk());
@@ -85,6 +88,42 @@ export default function CompanySettingsPage() {
 
   const updateInventoryField = (key, value) => {
     setInventoryDraft({ ...(inventoryConfig || {}), [key]: value });
+  };
+
+  const superAdminOnlyMode = Boolean(operations?.superAdminOnlyMode);
+
+  const handleToggleSuperAdminOnlyMode = async () => {
+    if (!operations) return;
+    const nextValue = !superAdminOnlyMode;
+    setSuperAdminSaving(true);
+    setError('');
+    try {
+      await dispatch(
+        saveCompanySettingsThunk({
+          operations: {
+            ...operations,
+            superAdminOnlyMode: nextValue,
+          },
+          versions: settings?.versions,
+        })
+      ).unwrap();
+      setOpsDraft(null);
+      setSuperAdminConfirmOpen(false);
+      dispatch(
+        pushToast({
+          type: 'success',
+          message: nextValue
+            ? 'Super Admin Only Mode enabled. All permissions and self-approval are now restricted to Super Admin.'
+            : 'Role-Based Access restored. Users can act according to their assigned roles again.',
+        })
+      );
+    } catch (apiErr) {
+      const msg = apiErr?.message || 'Failed to update Super Admin Only Mode.';
+      setError(msg);
+      dispatch(pushToast({ type: 'error', message: msg }));
+    } finally {
+      setSuperAdminSaving(false);
+    }
   };
 
   const handleSave = async (e) => {
@@ -213,6 +252,71 @@ export default function CompanySettingsPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {isOwner && (
+            <Card
+              className={`lg:col-span-2 border ${
+                superAdminOnlyMode
+                  ? 'border-warning/50 bg-warning-soft/40'
+                  : 'border-border bg-surface'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      superAdminOnlyMode
+                        ? 'bg-warning/20 text-warning'
+                        : 'bg-surface-alt text-muted'
+                    }`}
+                  >
+                    {superAdminOnlyMode ? (
+                      <LuShieldAlert className="h-5 w-5" />
+                    ) : (
+                      <LuShieldCheck className="h-5 w-5" />
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-main">
+                        Super Admin Only Mode
+                      </h3>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          superAdminOnlyMode
+                            ? 'bg-warning/20 text-warning border border-warning/40'
+                            : 'bg-surface-alt text-muted border border-border'
+                        }`}
+                      >
+                        {superAdminOnlyMode ? 'Active — Super Admin Only' : 'Normal Role-Based Mode'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted leading-relaxed">
+                      Move all permissions and master handling exclusively to{' '}
+                      <strong className="text-main">Super Admin / Owner</strong>. When enabled,
+                      other roles are blocked from protected actions and the Super Admin can upload,
+                      process, and <strong className="text-main">self-approve</strong> Excel
+                      purchase imports directly to <strong className="text-main">Approved</strong>{' '}
+                      status with no other user approval required.
+                    </p>
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <Button
+                    type="button"
+                    variant={superAdminOnlyMode ? 'outline' : 'primary'}
+                    icon={superAdminOnlyMode ? LuShieldCheck : LuShieldAlert}
+                    loading={superAdminSaving}
+                    onClick={() => setSuperAdminConfirmOpen(true)}
+                  >
+                    {superAdminOnlyMode
+                      ? 'Restore Role-Based Access'
+                      : 'Move All Access to Super Admin Only'}
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          )}
+
           <Card title="Company Identity & Tax Registration">
             <div className="space-y-3">
               <Input
@@ -574,6 +678,28 @@ export default function CompanySettingsPage() {
           </div>
         </Card>
       )}
+      <ConfirmDialog
+        open={superAdminConfirmOpen}
+        onClose={() => !superAdminSaving && setSuperAdminConfirmOpen(false)}
+        onConfirm={handleToggleSuperAdminOnlyMode}
+        loading={superAdminSaving}
+        title={
+          superAdminOnlyMode
+            ? 'Restore Role-Based Access?'
+            : 'Enable Super Admin Only Mode?'
+        }
+        message={
+          superAdminOnlyMode
+            ? 'This will restore normal role-based permissions for all users and re-enable standard maker-checker approval rules.'
+            : 'This will immediately restrict all protected permissions and master handling to Super Admin / Owner only. Super Admin will also be able to process and self-approve uploaded Excel purchase files directly to Approved status without needing another user’s approval. You can restore normal role-based access anytime.'
+        }
+        confirmLabel={
+          superAdminOnlyMode
+            ? 'Restore Role-Based Access'
+            : 'Enable Super Admin Only'
+        }
+        confirmVariant={superAdminOnlyMode ? 'primary' : 'warning'}
+      />
     </div>
   );
 }

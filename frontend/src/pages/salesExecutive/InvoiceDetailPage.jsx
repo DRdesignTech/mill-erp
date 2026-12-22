@@ -12,7 +12,7 @@ import {
   LuCircleCheck,
   LuCircleX,
   LuCornerDownLeft,
-  LuCopy,
+  // LuCopy,
   LuDownload,
   LuUpload,
   LuTrash2,
@@ -26,7 +26,7 @@ import {
   rejectSalesInvoiceThunk,
   returnSalesInvoiceThunk,
   cancelInvoiceThunk,
-  cloneSalesInvoiceThunk,
+  // cloneSalesInvoiceThunk,
 } from '@/store/thunks/salesFinanceThunks';
 import * as salesFinanceService from '@/services/salesFinanceService';
 import { triggerBlobDownload, resolveApiHostUrl } from '@/services/apiClient';
@@ -225,6 +225,7 @@ export default function InvoiceDetailPage() {
                   <Button size="sm" variant="danger" icon={LuCircleX} onClick={() => setDialog('reject')}>Reject</Button>
                 </>
               )}
+              {/* Clone button hidden from UI
               {canAny(['sales.invoice.create', 'sales.create']) && (
                 <Button
                   variant="outline"
@@ -244,6 +245,7 @@ export default function InvoiceDetailPage() {
                   Clone
                 </Button>
               )}
+              */}
               <Button variant="outline" size="sm" icon={LuDownload} loading={busy} onClick={() => handleDownloadPdf('A4')}>PDF (A4)</Button>
               {can('receipts.create') && rawStatus === 'APPROVED' && balancePaise > 0 && (
                 <Button

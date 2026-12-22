@@ -310,180 +310,176 @@ export default function PurchaseDetailPage() {
         }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 space-y-4">
-          <Card title="Purchased Grain & Pulses Lines">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-border bg-surface-alt">
-                    <th className="p-2 text-left">Variety</th>
-                    <th className="p-2 text-left">Category</th>
-                    <th className="p-2 text-right">Qty</th>
-                    <th className="p-2 text-right">Weight (KG)</th>
-                    <th className="p-2 text-right">Rate (₹)</th>
-                    <th className="p-2 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {(purchase.lines || []).map((l) => (
-                    <tr key={l.id}>
-                      <td className="p-2 font-medium">{l.product?.name || l.productName}</td>
-                      <td className="p-2 text-muted">{l.product?.category?.name || l.category || '—'}</td>
-                      <td className="p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
-                      <td className="p-2 text-right tabular-nums-slashed">{Number(l.weightKg).toFixed(3)} KG</td>
-                      <td className="p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
-                      <td className="p-2 text-right font-bold tabular-nums-slashed">{formatINR(l.amountPaise)}</td>
+      <div className="space-y-4">
+        {/* Full-width unified purchase lines & receipt progress table */}
+        <Card title="Purchased Grain & Pulses Lines & Receipt Progress">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-border bg-surface-alt">
+                  <th className="p-2.5 text-left">Variety</th>
+                  <th className="p-2.5 text-left">Category</th>
+                  <th className="p-2.5 text-right">Qty</th>
+                  <th className="p-2.5 text-right">Ordered (KG)</th>
+                  <th className="p-2.5 text-right">Delivered (KG)</th>
+                  <th className="p-2.5 text-right">Remaining (KG)</th>
+                  <th className="p-2.5 text-right">Rate (₹)</th>
+                  <th className="p-2.5 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {(purchase.lines || []).map((l) => {
+                  const rl = (receiptSummary?.lines || []).find((r) => r.purchaseLineId === l.id);
+                  const deliveredKg = rl ? Number(rl.deliveredActualWeightKg || 0).toFixed(3) : '—';
+                  const remainingKg = rl ? Number(rl.remainingToPickWeightKg || 0).toFixed(3) : '—';
+                  return (
+                    <tr key={l.id} className="hover:bg-surface-alt/40">
+                      <td className="p-2.5 font-medium">{l.product?.name || l.productName}</td>
+                      <td className="p-2.5 text-muted">{l.product?.category?.name || l.category || '—'}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{l.quantity} {l.unit}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{Number(l.weightKg).toFixed(3)} KG</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{deliveredKg === '—' ? '—' : `${deliveredKg} KG`}</td>
+                      <td className="p-2.5 text-right font-semibold tabular-nums-slashed whitespace-nowrap">{remainingKg === '—' ? '—' : `${remainingKg} KG`}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{formatINR(l.ratePaise)}</td>
+                      <td className="p-2.5 text-right font-bold tabular-nums-slashed whitespace-nowrap">{formatINR(l.amountPaise)}</td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-            <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2 border-t border-border pt-3 text-xs">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs">
+            <div className="flex flex-wrap gap-x-5 gap-y-1.5">
               <div><span className="text-muted">Loading:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.loadingPaise)}</span></div>
               <div><span className="text-muted">Transport:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.transportPaise)}</span></div>
               <div><span className="text-muted">Labour:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.labourPaise)}</span></div>
               <div><span className="text-muted">Commission:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.commissionPaise)}</span></div>
               <div><span className="text-muted">Other:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.otherExpensesPaise)}</span></div>
-              <div className="font-bold text-sm"><span className="text-muted">Net Payable:</span> <span className="tabular-nums-slashed text-accent">{formatINR(purchase.finalAmountPaise)}</span></div>
             </div>
-          </Card>
+            <div className="font-bold text-sm">
+              <span className="text-muted mr-1.5">Net Payable:</span>
+              <span className="tabular-nums-slashed text-accent">{formatINR(purchase.finalAmountPaise)}</span>
+            </div>
+          </div>
+        </Card>
 
-          <JournalEntryPreview
-            entries={journalLines}
-            title={purchase.journalEntry?.entryNumber ? `Posted Journal (${purchase.journalEntry.entryNumber})` : 'Accounting Journal Impact'}
-          />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+          <div className="lg:col-span-2 space-y-4">
+            <JournalEntryPreview
+              entries={journalLines}
+              title={purchase.journalEntry?.entryNumber ? `Posted Journal (${purchase.journalEntry.entryNumber})` : 'Accounting Journal Impact'}
+            />
 
-          <Card
-            title="Linked Material Pickups & Receipt Progress"
-            subtitle={`${pickups.length} pickup(s) linked to this purchase`}
-            action={
-              (purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && can('pickups.create') && (
-                <Button size="xs" icon={LuTruck} onClick={() => navigate(`/pickups/new?purchaseId=${purchase.id}`)}>
-                  Schedule Pickup
-                </Button>
-              )
-            }
-          >
-            {receiptSummary?.lines?.length > 0 && (
-              <div className="overflow-x-auto rounded border border-border mb-3">
-                <table className="w-full text-xs">
-                  <thead className="bg-surface-alt border-b border-border">
-                    <tr>
-                      <th className="p-2 text-left">Variety</th>
-                      <th className="p-2 text-right">Ordered (KG)</th>
-                      <th className="p-2 text-right">Delivered (KG)</th>
-                      <th className="p-2 text-right">Remaining (KG)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {receiptSummary.lines.map((rl) => (
-                      <tr key={rl.purchaseLineId}>
-                        <td className="p-2 font-medium">{rl.product?.name}</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{rl.orderedWeightKg}</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{rl.deliveredActualWeightKg}</td>
-                        <td className="p-2 text-right font-semibold tabular-nums-slashed">{rl.remainingToPickWeightKg}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {pickups.length === 0 ? (
-              <p className="text-xs text-muted">No pickups scheduled yet for this purchase.</p>
-            ) : (
-              <div className="space-y-2">
-                {pickups.map((pk) => (
-                  <div
-                    key={pk.id}
-                    onClick={() => navigate(`/pickups/${pk.id}`)}
-                    className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs hover:bg-surface-alt cursor-pointer"
-                  >
-                    <div>
-                      <span className="font-bold">{pk.pickupNumber}</span>
-                      <span className="text-muted ml-2">
-                        {pk.pickupPersonName || pk.pickupPerson} • {pk.vehicleNumber || 'No vehicle'}
-                      </span>
-                    </div>
-                    <Badge status={pk.status} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {(purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && (
-            <Card title="Vendor Payments Against Purchase" subtitle={`${purchasePayments.length} settlement(s)`}>
-              {purchasePayments.length === 0 ? (
-                <p className="text-xs text-muted">No vendor payments recorded against this purchase yet.</p>
+            <Card
+              title="Linked Material Pickups"
+              subtitle={`${pickups.length} pickup(s) linked to this purchase`}
+              action={
+                (purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && can('pickups.create') && (
+                  <Button size="xs" icon={LuTruck} onClick={() => navigate(`/pickups/new?purchaseId=${purchase.id}`)}>
+                    Schedule Pickup
+                  </Button>
+                )
+              }
+            >
+              {pickups.length === 0 ? (
+                <p className="text-xs text-muted">No pickups scheduled yet for this purchase.</p>
               ) : (
                 <div className="space-y-2">
-                  {purchasePayments.map((s) => (
-                    <div key={s.id} className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs">
+                  {pickups.map((pk) => (
+                    <div
+                      key={pk.id}
+                      onClick={() => navigate(`/pickups/${pk.id}`)}
+                      className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs hover:bg-surface-alt cursor-pointer"
+                    >
                       <div>
-                        <span className="font-bold">{s.payment?.paymentNumber || s.sourceNumber || 'Payment'}</span>
-                        <span className="text-muted ml-2">{formatDate(s.payment?.paymentDate || s.settledAt)} • {s.payment?.paymentMode || ''}</span>
+                        <span className="font-bold">{pk.pickupNumber}</span>
+                        <span className="text-muted ml-2">
+                          {pk.pickupPersonName || pk.pickupPerson} • {pk.vehicleNumber || 'No vehicle'}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold tabular-nums-slashed">{formatINR(toPaise(s.amount || s.allocatedAmount))}</span>
-                        <Badge status={s.payment?.status || 'Approved'} />
-                      </div>
+                      <Badge status={pk.status} />
                     </div>
                   ))}
                 </div>
               )}
             </Card>
-          )}
-        </div>
 
-        <div className="space-y-4">
-          <Card title="Approval & Audit Trail">
-            <ApprovalTimeline record={purchase} />
-          </Card>
+            {(purchase.status === 'Approved' || purchase.rawStatus === 'APPROVED') && (
+              <Card title="Vendor Payments Against Purchase" subtitle={`${purchasePayments.length} settlement(s)`}>
+                {purchasePayments.length === 0 ? (
+                  <p className="text-xs text-muted">No vendor payments recorded against this purchase yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {purchasePayments.map((s) => (
+                      <div key={s.id} className="flex items-center justify-between rounded-lg border border-border p-2.5 text-xs">
+                        <div>
+                          <span className="font-bold">{s.payment?.paymentNumber || s.sourceNumber || 'Payment'}</span>
+                          <span className="text-muted ml-2">{formatDate(s.payment?.paymentDate || s.settledAt)} • {s.payment?.paymentMode || ''}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold tabular-nums-slashed">{formatINR(toPaise(s.amount || s.allocatedAmount))}</span>
+                          <Badge status={s.payment?.status || 'Approved'} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )}
+          </div>
 
-          <Card
-            title="Purchase Attachments"
-            action={
-              canAny(['purchases.edit', 'purchases.update']) && (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    className="hidden"
-                    onChange={handleUploadBill}
-                  />
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    icon={LuUpload}
-                    loading={busy}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    Upload Bill
-                  </Button>
-                </>
-              )
-            }
-          >
-            <AttachmentViewer
-              attachments={attachmentsList}
-              emptyText="No vendor bill attached."
-              customGetUrl={(att) =>
-                dispatch(downloadPurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })).unwrap()
+          <div className="space-y-4">
+            <Card
+              title="Purchase Attachments"
+              className="text-xs"
+              action={
+                canAny(['purchases.edit', 'purchases.update']) && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      className="hidden"
+                      onChange={handleUploadBill}
+                    />
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      icon={LuUpload}
+                      loading={busy}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Upload Bill
+                    </Button>
+                  </>
+                )
               }
-              onDelete={
-                canAny(['purchases.edit', 'purchases.update'])
-                  ? async (att) => {
-                      await dispatch(
-                        deletePurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })
-                      ).unwrap();
-                    }
-                  : undefined
-              }
-            />
-          </Card>
+            >
+              <div className="[&_img]:max-h-28 [&_.grid]:grid-cols-1">
+                <AttachmentViewer
+                  attachments={attachmentsList}
+                  emptyText="No vendor bill attached."
+                  customGetUrl={(att) =>
+                    dispatch(downloadPurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })).unwrap()
+                  }
+                  onDelete={
+                    canAny(['purchases.edit', 'purchases.update'])
+                      ? async (att) => {
+                          await dispatch(
+                            deletePurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })
+                          ).unwrap();
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            </Card>
+
+            <Card title="Approval & Audit Trail">
+              <ApprovalTimeline record={purchase} />
+            </Card>
+          </div>
         </div>
       </div>
 

@@ -23,6 +23,7 @@ import {
 } from '@/store/slices/mastersSlice';
 import { fetchApprovalPoliciesThunk } from '@/store/thunks/approvalThunks';
 import {
+  fetchImportLimitsThunk,
   fetchImportFileByIdThunk,
   fetchImportFileGroupsThunk,
   fetchImportGroupByIdThunk,
@@ -55,10 +56,11 @@ export default function ImportReviewPage() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { canAny } = usePermission();
+  const { canAny, isOwner } = usePermission();
 
   const file = useSelector((state) => state.purchaseImports.selectedFile);
   const groups = useSelector((state) => state.purchaseImports.groups);
+  const importLimits = useSelector((state) => state.purchaseImports.limits);
   const loading = useSelector((state) => state.purchaseImports.loading);
   const actionLoading = useSelector((state) => state.purchaseImports.actionLoading);
   const vendors = useSelector(vendorsSelectors.selectAll);
@@ -66,8 +68,14 @@ export default function ImportReviewPage() {
   const currentUser = useSelector((state) => state.auth.currentUser);
   const approvalPolicies = useSelector((state) => state.approvals.policies);
 
+  const superAdminCanSelfApprove = Boolean(isOwner && importLimits?.superAdminOnlyMode);
+  const requireDifferentApprover = Boolean(importLimits?.requireDifferentApprover);
   const isSelfUploader = Boolean(
-    currentUser?.id && file?.uploadedById && currentUser.id === file.uploadedById
+    requireDifferentApprover &&
+      !superAdminCanSelfApprove &&
+      currentUser?.id &&
+      file?.uploadedById &&
+      currentUser.id === file.uploadedById
   );
 
   const purchasePolicies = useMemo(
@@ -122,6 +130,7 @@ export default function ImportReviewPage() {
   };
 
   useEffect(() => {
+    dispatch(fetchImportLimitsThunk());
     dispatch(fetchPartiesThunk({ type: 'VENDOR', isActive: 'true', pageSize: 100 }));
     dispatch(fetchProductsThunk({ isActive: 'true', pageSize: 100 }));
     dispatch(fetchApprovalPoliciesThunk({ entityType: 'PURCHASE' }));

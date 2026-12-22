@@ -8,5 +8,6 @@ export const storeManagerRouteConfigs = [
   { path: '/inventory/transfers', permissionsAny: ['inventory.edit', 'inventory.transfer'], Component: lazy(() => import('@/pages/storeManager/StockAdjustmentsPage')) },
   { path: '/inventory/adjustments', permissionsAny: ['inventory.edit', 'inventory.adjustment.create'], Component: lazy(() => import('@/pages/storeManager/StockAdjustmentsPage')) },
   { path: '/inventory/opening', permissionsAny: ['inventory.edit', 'inventory.openingstock.post'], Component: lazy(() => import('@/pages/storeManager/StockAdjustmentsPage')) },
-  { path: '/production', permission: 'production.view', Component: lazy(() => import('@/pages/storeManager/ProductionBatchesPage')) },
+  // Hidden from UI (outside initial SOW scope) — backend kept intact
+  // { path: '/production', permission: 'production.view', Component: lazy(() => import('@/pages/storeManager/ProductionBatchesPage')) },
 ];

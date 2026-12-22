@@ -31,6 +31,7 @@ const updateSettingsSchema = z.object({
       financialYearStartMonth: z.coerce.number().int().min(1).max(12).optional(),
       bagWeightKg: z.coerce.number().positive().max(200).optional(),
       makerCheckerEnabled: z.boolean().optional(),
+      superAdminOnlyMode: z.boolean().optional(),
     })
     .optional(),
   purchase: z

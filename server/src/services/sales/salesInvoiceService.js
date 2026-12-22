@@ -1058,14 +1058,8 @@ registerApprovalHandler('SALES_INVOICE', {
       },
     });
 
-    // Store immutable INVOICE_PDF attachment snapshot at approval
-    const pdfAtt = await storeImmutableInvoicePdfInTx(tx, { invoiceId: inv.id, actorUserId });
-    await tx.salesInvoice.update({
-      where: { id: inv.id },
-      data: { pdfAttachmentId: pdfAtt.id },
-    });
-
-    return { invoiceNumber, journalEntryId: journalEntry.id, pdfAttachmentId: pdfAtt.id, status: 'APPROVED' };
+    // Do not auto-attach a default INVOICE_PDF on approval; PDFs are generated on demand when downloaded/shared.
+    return { invoiceNumber, journalEntryId: journalEntry.id, pdfAttachmentId: null, status: 'APPROVED' };
   },
 
   onRejected: async (tx, { entityId }) => {

@@ -312,6 +312,42 @@ async function deactivatePolicy(id, { actorUserId, ip = null, requestId = null }
   });
 }
 
+async function deletePolicy(id, { actorUserId, ip = null, requestId = null }) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.approvalPolicy.findUnique({
+      where: { id },
+      include: POLICY_INCLUDE,
+    });
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'Approval policy not found');
+    }
+
+    const usedCount = await tx.approvalRequest.count({ where: { policyId: id } });
+    if (usedCount > 0) {
+      throw new AppError(
+        'CONFLICT',
+        `This rule has already been used by ${usedCount} past approval(s) and cannot be deleted from the database. Turn it off instead.`
+      );
+    }
+
+    await tx.approvalPolicyLevel.deleteMany({ where: { policyId: id } });
+    await tx.approvalPolicy.delete({ where: { id } });
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'APPROVAL_POLICY_DELETED',
+      entityType: 'approval_policy',
+      entityId: id,
+      before: serializePolicy(existing),
+      after: null,
+      ip,
+      requestId,
+    });
+
+    return { id, deleted: true };
+  });
+}
+
 async function findMatchingPolicy(tx, entityType, amount) {
   const amtStr = formatMoney(amount);
   const policies = await tx.approvalPolicy.findMany({
@@ -344,6 +380,7 @@ module.exports = {
   createPolicy,
   updatePolicy,
   deactivatePolicy,
+  deletePolicy,
   findMatchingPolicy,
   serializePolicy,
 };

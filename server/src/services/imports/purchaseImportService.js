@@ -96,6 +96,7 @@ async function getLimits() {
     calculationToleranceRupees: settings.import.calculationToleranceRupees,
     afterApprove: settings.import.afterApprove,
     requireDifferentApprover: Boolean(settings.import.requireDifferentApprover),
+    superAdminOnlyMode: Boolean(settings.operations?.superAdminOnlyMode),
     xlsSupported,
     supportedFormats: xlsSupported ? ['XLSX', 'XLS', 'CSV'] : ['XLSX', 'CSV'],
   };
@@ -1296,6 +1297,7 @@ async function approveGroup(
     useCalculated = false,
     confirmDuplicate = false,
     actorUserId,
+    actorRoleCode = null,
     canViewAll = true,
     ip = null,
     requestId = null,
@@ -1338,7 +1340,10 @@ async function approveGroup(
     }
 
     const settings = preloadedSettings || await getImportSettings(tx);
-    if (settings.import.requireDifferentApprover && group.file.uploadedById === actorUserId) {
+    const isSuperAdminSelfApprove = Boolean(
+      settings.operations?.superAdminOnlyMode && actorRoleCode === 'OW'
+    );
+    if (settings.import.requireDifferentApprover && !isSuperAdminSelfApprove && group.file.uploadedById === actorUserId) {
       throw new AppError('FORBIDDEN', 'Import settings require a different approver than the uploader');
     }
 
@@ -1467,12 +1472,12 @@ async function approveGroup(
     });
 
     let finalPurchase = createdPurchase;
-    if ((settings.import.afterApprove || 'SUBMIT') === 'SUBMIT') {
+    if ((settings.import.afterApprove || 'SUBMIT') === 'SUBMIT' || isSuperAdminSelfApprove) {
       finalPurchase = await submitPurchaseInTx(
         tx,
         createdPurchase.id,
         { confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings) },
-        { actorUserId: creatorUserId, canViewAll: true, ip, requestId }
+        { actorUserId: creatorUserId, actorRoleCode, canViewAll: true, ip, requestId }
       );
     } else if (group.file.attachmentId) {
       const origAtt = await tx.attachment.findUnique({ where: { id: group.file.attachmentId } });
@@ -1523,7 +1528,7 @@ async function approveGroup(
 
 async function executeBulkApproveFile(
   fileId,
-  { includeWarnings = false, acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, canViewAll = true, ip = null, requestId = null }
+  { includeWarnings = false, acknowledgeWarnings = false, useCalculated = false, confirmDuplicate = false, actorUserId, actorRoleCode = null, canViewAll = true, ip = null, requestId = null }
 ) {
   const [file, settings] = await Promise.all([
     assertFileAccess(fileId, { actorUserId, canViewAll }),
@@ -1543,7 +1548,10 @@ async function executeBulkApproveFile(
   const skipped = [];
   const failed = [];
 
-  if (settings.import.requireDifferentApprover && file.uploadedById === actorUserId) {
+  const isSuperAdminSelfApprove = Boolean(
+    settings.operations?.superAdminOnlyMode && actorRoleCode === 'OW'
+  );
+  if (settings.import.requireDifferentApprover && !isSuperAdminSelfApprove && file.uploadedById === actorUserId) {
     for (const g of groups) {
       failed.push({
         groupId: g.id,
@@ -1584,6 +1592,7 @@ async function executeBulkApproveFile(
         useCalculated: Boolean(useCalculated),
         confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings || includeWarnings),
         actorUserId,
+        actorRoleCode,
         canViewAll,
         ip,
         requestId,
@@ -1631,6 +1640,7 @@ registerJobHandler(
         useCalculated: Boolean(payload.useCalculated),
         confirmDuplicate: Boolean(payload.confirmDuplicate),
         actorUserId: payload.actorUserId,
+        actorRoleCode: payload.actorRoleCode || null,
         canViewAll: Boolean(payload.canViewAll),
         ip: payload.ip || null,
         requestId: payload.requestId || null,
@@ -1655,6 +1665,7 @@ async function bulkApproveFile(
     confirmDuplicate = false,
     sync = false,
     actorUserId,
+    actorRoleCode = null,
     canViewAll = true,
     ip = null,
     requestId = null,
@@ -1667,6 +1678,7 @@ async function bulkApproveFile(
       useCalculated,
       confirmDuplicate,
       actorUserId,
+      actorRoleCode,
       canViewAll,
       ip,
       requestId,
@@ -1683,8 +1695,11 @@ async function bulkApproveFile(
     }),
   ]);
 
+  const isSuperAdminSelfApprove = Boolean(
+    settings.operations?.superAdminOnlyMode && actorRoleCode === 'OW'
+  );
   // Fail fast immediately when maker-checker blocks this user
-  if (settings.import.requireDifferentApprover && file.uploadedById === actorUserId) {
+  if (settings.import.requireDifferentApprover && !isSuperAdminSelfApprove && file.uploadedById === actorUserId) {
     return {
       file,
       summary: {
@@ -1721,6 +1736,7 @@ async function bulkApproveFile(
       useCalculated,
       confirmDuplicate,
       actorUserId,
+      actorRoleCode,
       canViewAll,
       ip,
       requestId,
@@ -1742,6 +1758,7 @@ async function bulkApproveFile(
         useCalculated: Boolean(useCalculated),
         confirmDuplicate: Boolean(confirmDuplicate || acknowledgeWarnings || includeWarnings),
         actorUserId,
+        actorRoleCode,
         canViewAll: Boolean(canViewAll),
         ip,
         requestId,

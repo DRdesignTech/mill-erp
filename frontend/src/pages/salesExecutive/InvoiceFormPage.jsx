@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router';
 import { LuSave, LuArrowLeft, LuSend, LuTriangleAlert, LuCalculator } from 'react-icons/lu';
 import { customersSelectors, warehousesSelectors } from '@/store/slices/mastersSlice';
 import { fetchPartiesThunk, fetchProductsThunk, fetchWarehousesThunk } from '@/store/thunks/masterThunks';
+import { fetchStockByWarehouseThunk } from '@/store/thunks/inventoryThunks';
 import {
   fetchSalesInvoiceByIdThunk,
   saveSalesInvoiceThunk,
@@ -52,6 +53,7 @@ export default function InvoiceFormPage() {
   });
   const customersMap = useSelector(customersSelectors.selectEntities);
   const warehouses = useSelector(warehousesSelectors.selectAll);
+  const byWarehouse = useSelector((state) => state.inventory.byWarehouse || []);
 
   const [customerId, setCustomerId] = useState(() => (isEdit && existing ? existing.customerId || '' : ''));
   const [date, setDate] = useState(() => (isEdit && existing ? existing.invoiceDate || existing.date || todayCalendarIso() : todayCalendarIso()));
@@ -84,9 +86,21 @@ export default function InvoiceFormPage() {
 
   const warehouseId = warehouseOverride || warehouses.find((w) => w.isDefault)?.id || warehouses[0]?.id || '';
 
+  const stockByProductId = useMemo(() => {
+    const map = {};
+    if (!warehouseId) return map;
+    for (const row of byWarehouse) {
+      if (row.warehouseId === warehouseId) {
+        map[row.productId] = Number(row.quantityKg || 0);
+      }
+    }
+    return map;
+  }, [byWarehouse, warehouseId]);
+
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'CUSTOMER', pageSize: 100 }));
     dispatch(fetchWarehousesThunk());
+    dispatch(fetchStockByWarehouseThunk({ pageSize: 100 }));
     dispatch(fetchProductsThunk({ pageSize: 100 }))
       .unwrap()
       .then((res) => {
@@ -348,7 +362,14 @@ export default function InvoiceFormPage() {
 
       <Card title="Product Lines & GST">
         {errors.lines && <p className="text-xs text-danger mb-2">{errors.lines}</p>}
-        <LineItems lines={lines} onChange={(next) => { setLines(next); setServerTotals(null); setDirty(true); }} showGst isIntraState={isIntraState} />
+        <LineItems
+          lines={lines}
+          onChange={(next) => { setLines(next); setServerTotals(null); setDirty(true); }}
+          showGst
+          isIntraState={isIntraState}
+          stockByProductId={stockByProductId}
+          filterToStocked
+        />
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

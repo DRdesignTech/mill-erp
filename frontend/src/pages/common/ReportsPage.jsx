@@ -18,6 +18,8 @@ import { fetchProfitAndLossThunk } from '@/store/slices/accountingSlice';
 import { fetchPurchasesThunk } from '@/store/thunks/purchaseThunks';
 import { fetchPickupsThunk } from '@/store/thunks/pickupThunks';
 import { fetchProductionBatchesThunk } from '@/store/slices/inventorySlice';
+import { fetchStockOverviewThunk } from '@/store/thunks/inventoryThunks';
+import { fetchProductsThunk } from '@/store/thunks/masterThunks';
 import {
   vendorsSelectors,
   customersSelectors,
@@ -66,6 +68,7 @@ export default function ReportsPage() {
   const purchases = useSelector((state) => state.purchases.purchases);
   const pickups = useSelector((state) => state.pickups.pickups);
   const production = useSelector((state) => state.inventory.productionBatches);
+  const stockOverview = useSelector((state) => state.inventory.stockOverview || []);
   const invoices = useSelector((state) => state.salesFinance.invoices);
   const receipts = useSelector((state) => state.salesFinance.receipts);
   const payments = useSelector((state) => state.salesFinance.payments);
@@ -129,6 +132,10 @@ export default function ReportsPage() {
     if (activeConfig.key === 'purchase') dispatch(fetchPurchasesThunk({ pageSize: 100 }));
     if (activeConfig.key === 'pickup' || activeConfig.key === 'transportation') dispatch(fetchPickupsThunk({ pageSize: 100 }));
     if (activeConfig.key === 'production') dispatch(fetchProductionBatchesThunk({ pageSize: 100 }));
+    if (activeConfig.key === 'stock') {
+      dispatch(fetchStockOverviewThunk({ pageSize: 100 }));
+      dispatch(fetchProductsThunk({ pageSize: 100 }));
+    }
     if (activeConfig.key === 'sales') dispatch(fetchSalesInvoicesThunk({ pageSize: 100 }));
     if (activeConfig.key === 'receipt') dispatch(fetchReceiptsThunk({ pageSize: 100 }));
     if (activeConfig.key === 'payment') dispatch(fetchPaymentsThunk({ pageSize: 100 }));
@@ -205,7 +212,27 @@ export default function ReportsPage() {
       case 'transportation':
         return pickups.map((p) => ({ ...p, date: p.pickupDate }));
       case 'stock':
-        return stockData.productStocks.map((p) => ({ ...p, productId: p.id }));
+        return stockOverview.length > 0
+          ? stockOverview.map((p) => ({
+              id: p.productId,
+              productId: p.productId,
+              sku: p.productCode || '—',
+              name: p.productName || '—',
+              category: p.category?.name || '—',
+              godown: Array.isArray(p.warehouses) && p.warehouses.length > 0
+                ? p.warehouses.map((w) => w.warehouseName || w.warehouseCode).filter(Boolean).join(', ')
+                : '—',
+              qtyKg: Number(p.totalKg || 0),
+              qtyQuintals: Number(p.quintals || 0),
+              minStockKg: Number(p.minStockKg || 0),
+              status: p.isLowStock ? 'Low Stock' : 'Healthy',
+            }))
+          : stockData.productStocks.map((p) => ({
+              ...p,
+              productId: p.id,
+              minStockKg: Number(p.minStockKg || 0),
+              status: p.isLowStock ? 'Low Stock' : 'Healthy',
+            }));
       case 'production':
         return production;
       case 'payment':
@@ -279,7 +306,7 @@ export default function ReportsPage() {
       default:
         return [];
     }
-  }, [activeConfig, purchases, invoices, vendors, customers, vendorsMap, customersMap, vendorBal, customerBal, pickups, stockData, production, payments, receipts, expenses, bankStatements, fs, liveCustOutstanding, liveVendOutstanding, liveExpByCat, pnlLive, toDate]);
+  }, [activeConfig, purchases, invoices, vendors, customers, vendorsMap, customersMap, vendorBal, customerBal, pickups, stockData, stockOverview, production, payments, receipts, expenses, bankStatements, fs, liveCustOutstanding, liveVendOutstanding, liveExpByCat, pnlLive, toDate]);
 
   const filteredRows = useMemo(() => {
     if (!activeConfig) return [];

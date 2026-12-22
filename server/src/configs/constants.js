@@ -311,6 +311,7 @@ const DEFAULT_SETTINGS = {
     financialYearStartMonth: 4,
     bagWeightKg: 50,
     makerCheckerEnabled: true,
+    superAdminOnlyMode: false,
   },
   purchase: {
     commissionDirection: 'ADD',

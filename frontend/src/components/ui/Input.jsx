@@ -23,6 +23,15 @@ const Input = forwardRef(function Input(
   const placeholder = placeholderProp ?? (
     inModalForm && !props.disabled ? getFieldPlaceholder(label, props.type || 'text') : undefined
   );
+  const isNumberInput = props.type === 'number';
+  const rawValue = props.value;
+  const isZeroPrefill =
+    isNumberInput &&
+    !props.disabled &&
+    (rawValue === 0 || rawValue === '0' || rawValue === '0.0' || rawValue === '0.00' || rawValue === '0.000');
+  const finalValue = isZeroPrefill ? '' : rawValue;
+  const inputProps = rawValue !== undefined ? { ...props, value: finalValue } : props;
+
   return (
     <div className={`flex flex-col gap-1 ${containerClassName}`}>
       {label && (
@@ -50,7 +59,7 @@ const Input = forwardRef(function Input(
           className={`w-full h-9 rounded-lg border bg-surface px-3 text-sm text-main placeholder:text-muted/70 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:bg-oatmeal/30 disabled:cursor-not-allowed ${
             prefix ? 'pl-8' : ''
           } ${suffix ? 'pr-9' : ''} ${error ? 'border-danger focus:ring-danger/40 focus:border-danger' : 'border-border'} ${className}`}
-          {...props}
+          {...inputProps}
         />
         {suffix && (
           <span className="absolute right-2.5 flex items-center text-muted">

@@ -1,7 +1,7 @@
 const { prisma } = require('../lib/prisma');
 const { AppError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
-const { encryptSecret, decryptSecret } = require('../utils/encryption');
+const { encryptSecret, decryptSecret, maskAccountNumber } = require('../utils/encryption');
 const { toDecimal, formatMoney } = require('../utils/money');
 const { formatCalendarDate } = require('../utils/dates');
 const { logActivity } = require('./activity.service');
@@ -14,9 +14,15 @@ const {
 
 function serializeCompanyBank(bank) {
   const { accountNumberEnc, ...safe } = bank;
+  let accountNumber = maskAccountNumber(bank.accountLast4);
+  try {
+    accountNumber = decryptSecret(accountNumberEnc);
+  } catch {
+    // Fallback to masked account number if encrypted with a previous DATA_ENCRYPTION_KEY
+  }
   return {
     ...safe,
-    accountNumber: decryptSecret(accountNumberEnc),
+    accountNumber,
   };
 }
 

@@ -63,6 +63,15 @@ async function deactivatePolicy(req, res) {
   return sendSuccess(res, deactivated);
 }
 
+async function deletePolicy(req, res) {
+  const result = await approvalPolicyService.deletePolicy(req.params.id, {
+    actorUserId: req.user.id,
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, result);
+}
+
 async function getOverview(_req, res) {
   const data = await approvalInsightService.getOverview();
   return sendSuccess(res, data);
@@ -83,4 +92,5 @@ module.exports = {
   createPolicy,
   updatePolicy,
   deactivatePolicy,
+  deletePolicy,
 };

@@ -8,6 +8,7 @@ import {
   LuSend,
   LuCircleCheck,
   LuRotateCcw,
+  LuArrowRight,
 } from 'react-icons/lu';
 import {
   productsSelectors,
@@ -186,9 +187,50 @@ export default function StockAdjustmentsPage() {
   const adjustmentsList = documents.filter((d) => d.type === 'ADJUSTMENT');
   const openingList = documents.filter((d) => d.type === 'OPENING_STOCK');
 
+  const transfersTotalKg = transfersList.reduce((sum, d) => sum + Number(d.totalWeightKg || 0), 0);
+  const pendingAdjCount = adjustmentsList.filter((d) => d.status === 'PENDING_APPROVAL').length;
+  const openingTotalKg = openingList.reduce((sum, d) => sum + Number(d.totalWeightKg || 0), 0);
+  const fromWhObj = warehouses.find((w) => w.id === effTrf.fromWarehouseId);
+  const toWhObj = warehouses.find((w) => w.id === effTrf.toWarehouseId);
+
   return (
     <div>
       <PageHeader title="Transfers, Adjustments & Opening Stock" subtitle="Inter-godown shifting, approval-routed adjustments, and opening balances" />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-medium text-muted">Godown Transfers</p>
+            <p className="text-lg font-extrabold text-main tabular-nums-slashed mt-0.5">{transfersList.length}</p>
+            <p className="text-[11px] text-muted tabular-nums-slashed">{transfersTotalKg.toLocaleString('en-IN', { maximumFractionDigits: 1 })} KG moved</p>
+          </div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-info/10 text-info border border-info/20">
+            <LuArrowRightLeft className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-medium text-muted">Stock Adjustments</p>
+            <p className="text-lg font-extrabold text-main tabular-nums-slashed mt-0.5">{adjustmentsList.length}</p>
+            <p className={`text-[11px] ${pendingAdjCount > 0 ? 'text-warning font-semibold' : 'text-muted'}`}>
+              {pendingAdjCount} pending approval
+            </p>
+          </div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning/10 text-warning border border-warning/20">
+            <LuSlidersHorizontal className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-medium text-muted">Opening Entries</p>
+            <p className="text-lg font-extrabold text-main tabular-nums-slashed mt-0.5">{openingList.length}</p>
+            <p className="text-[11px] text-muted tabular-nums-slashed">{openingTotalKg.toLocaleString('en-IN', { maximumFractionDigits: 1 })} KG posted</p>
+          </div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success/10 text-success border border-success/20">
+            <LuPackage className="h-5 w-5" />
+          </span>
+        </div>
+      </div>
 
       <Tabs
         activeTab={tab}
@@ -202,19 +244,137 @@ export default function StockAdjustmentsPage() {
       />
 
       {tab === 'transfers' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-          <Card title="New Godown Transfer" className="min-w-0">
-            <form onSubmit={submitTransfer} className="space-y-3">
-              <Input label="Date" type="date" required value={effTrf.documentDate} onChange={(e) => setTrf({ ...effTrf, documentDate: e.target.value })} />
-              <Select label="Variety" required options={products.map((p) => ({ value: p.id, label: p.name }))} value={effTrf.productId} onChange={(e) => setTrf({ ...effTrf, productId: e.target.value })} />
-              <Select label="From Godown" required options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={effTrf.fromWarehouseId} onChange={(e) => setTrf({ ...effTrf, fromWarehouseId: e.target.value })} />
-              <Select label="To Godown" required options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={effTrf.toWarehouseId} onChange={(e) => setTrf({ ...effTrf, toWarehouseId: e.target.value })} />
-              <WeightInput quantity={effTrf.quantity} unit={effTrf.unit} onQuantityChange={(q) => setTrf({ ...effTrf, quantity: q })} onUnitChange={(u) => setTrf({ ...effTrf, unit: u })} required />
-              <Input label="Reason / Notes" value={effTrf.reason} onChange={(e) => setTrf({ ...effTrf, reason: e.target.value })} placeholder="Transfer reason..." />
-              <Button type="submit" className="w-full" loading={formAction === 'transfer'}>Post Transfer</Button>
+        <div className="space-y-4">
+          <Card
+            title="New Godown Transfer"
+            subtitle="Move stocked varieties between godowns"
+            className="min-w-0"
+            action={
+              fromWhObj && toWhObj ? (
+                <div
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    effTrf.fromWarehouseId === effTrf.toWarehouseId
+                      ? 'border-danger/40 bg-danger/10 text-danger'
+                      : 'border-border bg-surface-alt/60 text-main'
+                  }`}
+                >
+                  <span>{fromWhObj.code || fromWhObj.name}</span>
+                  <LuArrowRight className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span>{toWhObj.code || toWhObj.name}</span>
+                </div>
+              ) : null
+            }
+          >
+            <form onSubmit={submitTransfer} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                <div className="md:col-span-2">
+                  <Input
+                    label="Date"
+                    type="date"
+                    required
+                    value={effTrf.documentDate}
+                    onChange={(e) => setTrf({ ...effTrf, documentDate: e.target.value })}
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <Select
+                    label="From Godown"
+                    required
+                    options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
+                    value={effTrf.fromWarehouseId}
+                    onChange={(e) => {
+                      const nextWh = e.target.value;
+                      const firstStocked = products.find((p) =>
+                        byWarehouse.some((b) => b.warehouseId === nextWh && b.productId === p.id && Number(b.quantityKg || 0) > 0)
+                      );
+                      setTrf({ ...effTrf, fromWarehouseId: nextWh, productId: firstStocked?.id || '' });
+                    }}
+                  />
+                </div>
+                <div className="md:col-span-4">
+                  {(() => {
+                    const stockedProducts = products.filter((p) =>
+                      byWarehouse.some((b) => b.warehouseId === effTrf.fromWarehouseId && b.productId === p.id && Number(b.quantityKg || 0) > 0)
+                    );
+                    const selectedStockRow = byWarehouse.find(
+                      (b) => b.warehouseId === effTrf.fromWarehouseId && b.productId === effTrf.productId
+                    );
+                    const selectedQtyKg = selectedStockRow ? Number(selectedStockRow.quantityKg || 0) : 0;
+                    return (
+                      <Select
+                        label="Variety"
+                        required
+                        placeholder={stockedProducts.length === 0 ? 'No stock in selected godown' : 'Select variety'}
+                        options={stockedProducts.map((p) => {
+                          const row = byWarehouse.find((b) => b.warehouseId === effTrf.fromWarehouseId && b.productId === p.id);
+                          const qtyKg = row ? Number(row.quantityKg || 0) : 0;
+                          return {
+                            value: p.id,
+                            label: `${p.name} — ${qtyKg.toFixed(3)} KG (${(qtyKg / 100).toFixed(2)} Qtl)`,
+                          };
+                        })}
+                        value={stockedProducts.some((p) => p.id === effTrf.productId) ? effTrf.productId : ''}
+                        onChange={(e) => setTrf({ ...effTrf, productId: e.target.value })}
+                        helperText={
+                          stockedProducts.length === 0
+                            ? 'This godown currently has no available stock.'
+                            : effTrf.productId && selectedQtyKg > 0
+                            ? `Available: ${selectedQtyKg.toFixed(3)} KG (${(selectedQtyKg / 100).toFixed(2)} Qtl)`
+                            : undefined
+                        }
+                      />
+                    );
+                  })()}
+                </div>
+                <div className="md:col-span-3">
+                  <Select
+                    label="To Godown"
+                    required
+                    options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
+                    value={effTrf.toWarehouseId}
+                    onChange={(e) => setTrf({ ...effTrf, toWarehouseId: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                <div className="md:col-span-4">
+                  <WeightInput
+                    quantity={effTrf.quantity}
+                    unit={effTrf.unit}
+                    onQuantityChange={(q) => setTrf({ ...effTrf, quantity: q })}
+                    onUnitChange={(u) => setTrf({ ...effTrf, unit: u })}
+                    required
+                  />
+                </div>
+                <div className="md:col-span-8">
+                  <Input
+                    label="Reason / Notes"
+                    value={effTrf.reason}
+                    onChange={(e) => setTrf({ ...effTrf, reason: e.target.value })}
+                    placeholder="Transfer reason..."
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                <div className="text-xs text-muted">
+                  {fromWhObj && toWhObj && effTrf.fromWarehouseId === effTrf.toWarehouseId ? (
+                    <span className="font-medium text-danger">Please select two different godowns to transfer stock.</span>
+                  ) : fromWhObj && toWhObj ? (
+                    <span>
+                      Transferring from <strong className="text-main">{fromWhObj.name}</strong> to{' '}
+                      <strong className="text-main">{toWhObj.name}</strong>
+                    </span>
+                  ) : null}
+                </div>
+                <Button type="submit" className="min-w-[160px]" icon={LuArrowRightLeft} loading={formAction === 'transfer'}>
+                  Post Transfer
+                </Button>
+              </div>
             </form>
           </Card>
-          <div className="lg:col-span-2 min-w-0">
+          <div className="min-w-0">
             <DataTable
               data={transfersList}
               page={filters.page}
@@ -225,16 +385,28 @@ export default function StockAdjustmentsPage() {
               itemLabel="transfers"
               scrollClassName="overflow-x-auto"
               columns={[
-                alignCol({ key: 'documentNumber', label: 'Ref #', render: (r) => <span className="font-bold">{r.documentNumber}</span> }),
-                alignCol({ key: 'documentDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate) }),
-                alignCol({ key: 'fromWarehouse', label: 'From', render: (r) => r.fromWarehouse?.code || '—' }),
-                alignCol({ key: 'toWarehouse', label: 'To', render: (r) => r.toWarehouse?.code || '—' }),
-                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.totalWeightKg} KG` }),
-                alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
+                alignCol({ key: 'documentNumber', label: 'Ref #', cellClassName: 'whitespace-nowrap', render: (r) => <span className="font-bold tabular-nums-slashed">{r.documentNumber}</span> }),
+                alignCol({ key: 'documentDate', label: 'Date', cellClassName: 'whitespace-nowrap tabular-nums-slashed text-muted', render: (r) => formatDate(r.documentDate) }),
+                alignCol({
+                  key: 'route',
+                  label: 'Route',
+                  cellClassName: 'whitespace-nowrap',
+                  render: (r) => (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-alt/70 px-2 py-0.5 text-[11px] font-semibold text-main">
+                      <span>{r.fromWarehouse?.code || '—'}</span>
+                      <LuArrowRight className="h-3 w-3 text-accent" />
+                      <span>{r.toWarehouse?.code || '—'}</span>
+                    </span>
+                  ),
+                }),
+                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'whitespace-nowrap tabular-nums-slashed font-semibold', render: (r) => `${r.totalWeightKg} KG` }),
+                alignCol({ key: 'reason', label: 'Notes', render: (r) => renderTruncated(r.reason || '—', 'max-w-[140px] xl:max-w-[200px]') }),
+                alignCol({ key: 'status', label: 'Status', cellClassName: 'whitespace-nowrap', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
                 alignCol({
                   key: 'actions',
                   label: 'Action',
                   align: 'right',
+                  cellClassName: 'whitespace-nowrap',
                   render: (r) =>
                     r.status === 'POSTED' && can('inventory.document.reverse') ? (
                       <Button size="xs" variant="danger" icon={LuRotateCcw} onClick={() => setReverseDoc(r)}>Reverse</Button>

@@ -89,6 +89,7 @@ router.get('/pending-summary', requireAnyPermission(APPROVER_PERMS), approvalCon
 router.get('/policies', requirePermission('approvals.policy.manage'), validate({ query: policyListQuerySchema }), approvalController.listPolicies);
 router.post('/policies', idempotency, requirePermission('approvals.policy.manage'), validate({ body: createPolicySchema }), approvalController.createPolicy);
 router.patch('/policies/:id', requirePermission('approvals.policy.manage'), validate({ params: idParamSchema, body: updatePolicySchema }), approvalController.updatePolicy);
-router.delete('/policies/:id', requirePermission('approvals.policy.manage'), validate({ params: idParamSchema }), approvalController.deactivatePolicy);
+router.post('/policies/:id/deactivate', requirePermission('approvals.policy.manage'), validate({ params: idParamSchema }), approvalController.deactivatePolicy);
+router.delete('/policies/:id', requirePermission('approvals.policy.manage'), validate({ params: idParamSchema }), approvalController.deletePolicy);
 
 module.exports = router;
