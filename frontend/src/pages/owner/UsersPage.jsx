@@ -1,6 +1,18 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuBan, LuCircleCheck, LuKeyRound, LuRefreshCw, LuCircleAlert, LuEye, LuEyeOff } from 'react-icons/lu';
+import {
+  LuPlus,
+  LuPencil,
+  LuBan,
+  LuCircleCheck,
+  LuKeyRound,
+  LuRefreshCw,
+  LuCircleAlert,
+  LuEye,
+  LuEyeOff,
+  LuUsers,
+  LuShieldCheck,
+} from 'react-icons/lu';
 import {
   fetchUsersThunk,
   saveUserThunk,
@@ -12,16 +24,24 @@ import { pushToast } from '@/store/actions';
 import { ROLES } from '@/utils/constants';
 import { isValidMobile } from '@/utils/validators';
 import { formatDateTime } from '@/utils/formatters';
-import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
 import FilterBar from '@/components/shared/FilterBar';
-import DataTable from '@/components/shared/DataTable';
+import Tabs from '@/components/ui/Tabs';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+
+const ROLE_BADGE_CLASS = {
+  OW: 'bg-truffle/10 text-truffle border-truffle/25',
+  AC: 'bg-blue/10 text-blue border-blue/25',
+  PM: 'bg-warning/15 text-warning border-warning/30',
+  PE: 'bg-warning/10 text-warning border-warning/25',
+  SM: 'bg-success/10 text-success border-success/25',
+  SE: 'bg-blue/10 text-blue border-blue/25',
+};
 
 function getUserStatus(u) {
   if (typeof u?.isActive === 'boolean') {
@@ -30,18 +50,32 @@ function getUserStatus(u) {
   return u?.status || 'Inactive';
 }
 
+function getRoleName(roleCode, roleName) {
+  return roleName || ROLES.find((r) => r.code === roleCode)?.name || roleCode || 'Staff';
+}
+
+function getInitials(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export default function UsersPage() {
   const dispatch = useDispatch();
   const users = useSelector((state) => state.admin.users);
   const usersLoading = useSelector((state) => state.admin.usersLoading);
   const usersError = useSelector((state) => state.admin.usersError);
   const currentUser = useSelector((state) => state.auth.currentUser);
-  const { filters, setFilter, setSort, resetFilters } = useTableFilters({
+  const { filters, setFilter, resetFilters } = useTableFilters({
     role: 'ALL',
     status: 'ALL',
     sortBy: 'name',
     sortDir: 'asc',
-    pageSize: 12,
+    pageSize: 50,
   });
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -64,6 +98,10 @@ export default function UsersPage() {
   const [resetErr, setResetErr] = useState('');
   const [resetSaving, setResetSaving] = useState(false);
 
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [showResetPassword, setShowResetPassword] = useState(false);
+
   useEffect(() => {
     dispatch(fetchUsersThunk());
   }, [dispatch]);
@@ -74,9 +112,37 @@ export default function UsersPage() {
         ...u,
         status: getUserStatus(u),
         lastLogin: u.lastLoginAt || u.lastLogin || null,
+        displayRole: getRoleName(u.roleCode, u.roleName),
       })),
     [users],
   );
+
+  const summary = useMemo(() => {
+    const active = normalizedUsers.filter((u) => u.status === 'Active').length;
+    const inactive = normalizedUsers.length - active;
+    const activeRoles = new Set(normalizedUsers.map((u) => u.roleCode).filter(Boolean)).size;
+    return {
+      total: normalizedUsers.length,
+      active,
+      inactive,
+      activeRoles,
+    };
+  }, [normalizedUsers]);
+
+  const tabItems = useMemo(() => {
+    const counts = {};
+    for (const u of normalizedUsers) {
+      counts[u.roleCode] = (counts[u.roleCode] || 0) + 1;
+    }
+    return [
+      { key: 'ALL', label: 'All Roles', count: normalizedUsers.length },
+      ...ROLES.map((r) => ({
+        key: r.code,
+        label: r.name,
+        count: counts[r.code] || 0,
+      })),
+    ];
+  }, [normalizedUsers]);
 
   const filtered = useMemo(() => {
     const q = filters.q.toLowerCase();
@@ -87,13 +153,39 @@ export default function UsersPage() {
         q &&
         !u.name?.toLowerCase().includes(q) &&
         !u.email?.toLowerCase().includes(q) &&
-        !u.userCode?.toLowerCase().includes(q)
+        !u.userCode?.toLowerCase().includes(q) &&
+        !u.mobile?.toLowerCase().includes(q)
       ) {
         return false;
       }
       return true;
     });
   }, [normalizedUsers, filters]);
+
+  const groupedSections = useMemo(() => {
+    const order = ROLES.map((r) => r.code);
+    const map = new Map();
+    for (const u of filtered) {
+      const key = u.roleCode || 'OTHER';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(u);
+    }
+
+    const keys = [...map.keys()].sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      if (ia === -1 && ib === -1) return a.localeCompare(b);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+
+    return keys.map((roleCode) => ({
+      roleCode,
+      roleName: getRoleName(roleCode, map.get(roleCode)?.[0]?.roleName),
+      users: map.get(roleCode).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+    }));
+  }, [filtered]);
 
   const getFieldErr = (name) => fieldErrors.find((f) => f.field === name)?.message || '';
 
@@ -126,7 +218,7 @@ export default function UsersPage() {
         name: '',
         email: '',
         mobile: '',
-        roleCode: 'PE',
+        roleCode: filters.role !== 'ALL' ? filters.role : 'PE',
         designation: '',
         password: '',
       });
@@ -166,10 +258,6 @@ export default function UsersPage() {
       setSaving(false);
     }
   };
-
-  const [statusTarget, setStatusTarget] = useState(null);
-  const [statusSaving, setStatusSaving] = useState(false);
-  const [showResetPassword, setShowResetPassword] = useState(false);
 
   const toggleStatus = (user) => {
     setStatusTarget(user);
@@ -234,97 +322,15 @@ export default function UsersPage() {
     }
   };
 
-  const usrCol = (col) => alignCol(col, COMPACT_COL_OPTS);
-
-  const columns = [
-    usrCol({
-      key: 'name',
-      label: 'Name',
-      sortable: true,
-      render: (r) => (
-        <span className="font-bold text-main">
-          {renderTruncated(r.name, 'max-w-[115px] xl:max-w-[175px] 2xl:max-w-[210px]')}
-        </span>
-      ),
-    }),
-    usrCol({
-      key: 'email',
-      label: 'Email',
-      sortable: true,
-      render: (r) => renderTruncated(r.email, 'max-w-[130px] xl:max-w-[190px]'),
-    }),
-    usrCol({ key: 'mobile', label: 'Mobile', cellClassName: 'tabular-nums-slashed' }),
-    usrCol({
-      key: 'roleCode',
-      label: 'Role',
-      sortable: true,
-      exportValue: (r) => r.roleName || ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode,
-      render: (r) =>
-        renderTruncated(
-          r.roleName || ROLES.find((x) => x.code === r.roleCode)?.name || r.roleCode,
-          'max-w-[100px] xl:max-w-[145px]',
-        ),
-    }),
-    usrCol({
-      key: 'lastLogin',
-      label: 'Last Login',
-      cellClassName: 'tabular-nums-slashed',
-      render: (r) => formatDateTime(r.lastLogin),
-    }),
-    usrCol({
-      key: 'status',
-      label: 'Status',
-      render: (r) => <Badge status={r.status} className={COMPACT_BADGE} />,
-    }),
-    usrCol({
-      key: 'actions',
-      label: 'Actions',
-      align: 'right',
-      noExport: true,
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-0.5">
-          <Button
-            size="xs"
-            variant="ghost"
-            className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-            icon={LuPencil}
-            aria-label="Edit user"
-            title="Edit"
-            onClick={() => openModal(r)}
-          />
-          <Button
-            size="xs"
-            variant="ghost"
-            className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-            icon={LuKeyRound}
-            aria-label="Reset password"
-            title="Reset Password"
-            onClick={() => openResetModal(r)}
-          />
-          {r.id !== currentUser?.id && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              icon={r.status === 'Active' ? LuBan : LuCircleCheck}
-              aria-label={r.status === 'Active' ? 'Deactivate user' : 'Activate user'}
-              title={r.status === 'Active' ? 'Deactivate' : 'Activate'}
-              onClick={() => toggleStatus(r)}
-            />
-          )}
-        </div>
-      ),
-    }),
-  ];
-
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
-        title="User Management"
-        subtitle="Create, edit, and manage ERP employee access"
+        title="Team & User Management"
+        subtitle="Manage employee accounts organized by department and role."
         actions={
           <div className="flex items-center gap-2">
             <Button
+              size="sm"
               variant="outline"
               icon={LuRefreshCw}
               onClick={() => dispatch(fetchUsersThunk())}
@@ -332,7 +338,7 @@ export default function UsersPage() {
             >
               Refresh
             </Button>
-            <Button icon={LuPlus} onClick={() => openModal(null)}>
+            <Button size="sm" icon={LuPlus} onClick={() => openModal(null)}>
               Add User
             </Button>
           </div>
@@ -341,7 +347,7 @@ export default function UsersPage() {
 
       {usersError && (
         <div
-          className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          className="flex items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
           role="alert"
         >
           <div className="flex items-center gap-2">
@@ -354,46 +360,175 @@ export default function UsersPage() {
         </div>
       )}
 
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Total Staff</span>
+            <LuUsers className="h-4 w-4 text-accent" />
+          </div>
+          <p className="mt-1 text-xl font-bold text-main tabular-nums-slashed">{summary.total}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Active Accounts</span>
+            <LuCircleCheck className="h-4 w-4 text-success" />
+          </div>
+          <p className="mt-1 text-xl font-bold text-success tabular-nums-slashed">{summary.active}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Inactive Accounts</span>
+            <LuBan className="h-4 w-4 text-muted" />
+          </div>
+          <p className="mt-1 text-xl font-bold text-main tabular-nums-slashed">{summary.inactive}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Roles Covered</span>
+            <LuShieldCheck className="h-4 w-4 text-blue" />
+          </div>
+          <p className="mt-1 text-xl font-bold text-main tabular-nums-slashed">
+            {summary.activeRoles} / {ROLES.length}
+          </p>
+        </div>
+      </div>
+
+      {/* Role Filter Tabs */}
+      <Tabs tabs={tabItems} activeTab={filters.role} onChange={(val) => setFilter('role', val)} />
+
+      {/* Search & Status Filter */}
       <FilterBar
         searchValue={filters.q}
         onSearchChange={(v) => setFilter('q', v)}
-        searchPlaceholder="Search name, email, or user code..."
+        searchPlaceholder="Search name, email, mobile, or employee code..."
         onReset={resetFilters}
       >
-        <Select
-          value={filters.role}
-          onChange={(e) => setFilter('role', e.target.value)}
-          options={[{ value: 'ALL', label: 'All Roles' }, ...ROLES.map((r) => ({ value: r.code, label: r.name }))]}
-        />
         <Select
           value={filters.status}
           onChange={(e) => setFilter('status', e.target.value)}
           options={[
             { value: 'ALL', label: 'All Status' },
-            { value: 'Active', label: 'Active' },
-            { value: 'Inactive', label: 'Inactive' },
+            { value: 'Active', label: 'Active Only' },
+            { value: 'Inactive', label: 'Inactive Only' },
           ]}
         />
       </FilterBar>
 
-      <DataTable
-        columns={columns}
-        data={filtered}
-        loading={usersLoading}
-        sortBy={filters.sortBy}
-        sortDir={filters.sortDir}
-        onSort={setSort}
-        page={filters.page}
-        pageSize={filters.pageSize}
-        onPageChange={(p) => setFilter('page', p)}
-        onPageSizeChange={(size) => setFilter('pageSize', size)}
-        pageSizeOptions={[8, 12, 20, 50]}
-        alwaysShowPagination
-        itemLabel="users"
-        scrollClassName="overflow-x-auto"
-        exportFileName="mill-erp-users"
-      />
+      {/* Section-Wise Role Groups */}
+      {usersLoading && normalizedUsers.length === 0 ? (
+        <div className="rounded-xl border border-border bg-surface p-8 text-center text-xs text-muted">
+          Loading team members...
+        </div>
+      ) : groupedSections.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border bg-surface p-10 text-center text-xs text-muted">
+          No users match your current filter.
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {groupedSections.map((section) => {
+            const badgeClass = ROLE_BADGE_CLASS[section.roleCode] || 'bg-surface-alt text-main border-border';
 
+            return (
+              <section key={section.roleCode} className="rounded-xl border border-border bg-surface shadow-xs overflow-hidden">
+                <div className="flex items-center justify-between border-b border-border bg-surface-alt/50 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${badgeClass}`}>
+                      {section.roleName}
+                    </span>
+                    <span className="text-xs font-medium text-muted">
+                      {section.users.length} {section.users.length === 1 ? 'member' : 'members'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-border bg-surface text-[11px] font-bold uppercase tracking-wide text-muted">
+                        <th className="px-4 py-2.5">Employee</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Employee ID</th>
+                        <th className="px-4 py-2.5">Email</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Mobile</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Last Login</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Status</th>
+                        <th className="px-4 py-2.5 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-[13px]">
+                      {section.users.map((u) => (
+                        <tr key={u.id} className="hover:bg-surface-alt/35 transition-colors align-middle">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="h-8 w-8 shrink-0 rounded-full bg-accent/15 text-accent font-bold text-[11px] flex items-center justify-center">
+                                {getInitials(u.name)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-main truncate">{u.name}</div>
+                                <div className="text-[11px] text-muted truncate">{u.designation || section.roleName}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap text-xs font-medium text-muted tabular-nums-slashed">
+                            {u.userCode || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-main">
+                            <span className="block max-w-[210px] truncate" title={u.email}>{u.email}</span>
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap text-main tabular-nums-slashed">
+                            {u.mobile || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap text-xs text-muted tabular-nums-slashed">
+                            {u.lastLogin ? formatDateTime(u.lastLogin) : 'Never logged in'}
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <Badge status={u.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-0.5">
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                className="!h-7 !w-7 !p-0"
+                                icon={LuPencil}
+                                aria-label="Edit user"
+                                title="Edit"
+                                onClick={() => openModal(u)}
+                              />
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                className="!h-7 !w-7 !p-0"
+                                icon={LuKeyRound}
+                                aria-label="Reset password"
+                                title="Reset password"
+                                onClick={() => openResetModal(u)}
+                              />
+                              {u.id !== currentUser?.id && (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  className="!h-7 !w-7 !p-0"
+                                  icon={u.status === 'Active' ? LuBan : LuCircleCheck}
+                                  aria-label={u.status === 'Active' ? 'Deactivate user' : 'Activate user'}
+                                  title={u.status === 'Active' ? 'Deactivate' : 'Activate'}
+                                  onClick={() => toggleStatus(u)}
+                                />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add / Edit User Modal */}
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit User' : 'Add New User'} size="md">
         <form onSubmit={handleSave} className="space-y-3">
           {err && (
@@ -433,12 +568,12 @@ export default function UsersPage() {
               required
               value={form.roleCode}
               onChange={(e) => setForm({ ...form, roleCode: e.target.value })}
-              options={ROLES.map((r) => ({ value: r.code, label: `${r.name} (${r.code})` }))}
+              options={ROLES.map((r) => ({ value: r.code, label: r.name }))}
               error={getFieldErr('roleCode')}
             />
           </div>
           <Input
-            label="Designation"
+            label="Job Title / Designation"
             value={form.designation}
             onChange={(e) => setForm({ ...form, designation: e.target.value })}
             error={getFieldErr('designation')}
@@ -464,6 +599,7 @@ export default function UsersPage() {
         </form>
       </Modal>
 
+      {/* Reset Password Modal */}
       <Modal
         open={Boolean(resetTarget)}
         onClose={() => setResetTarget(null)}
@@ -506,8 +642,9 @@ export default function UsersPage() {
         </form>
       </Modal>
 
+      {/* Activate / Deactivate Confirmation Modal */}
       <Modal
-        open={!!statusTarget}
+        open={Boolean(statusTarget)}
         onClose={() => !statusSaving && setStatusTarget(null)}
         title={statusTarget?.status === 'Active' ? 'Deactivate User' : 'Activate User'}
         size="sm"
@@ -521,7 +658,9 @@ export default function UsersPage() {
             </p>
             <div className="rounded-lg border border-border bg-surface-alt/50 p-2.5 space-y-0.5">
               <div className="font-semibold text-main">{statusTarget.name}</div>
-              <div className="text-muted">{statusTarget.email} · {statusTarget.role}</div>
+              <div className="text-muted">
+                {statusTarget.email} · {statusTarget.displayRole || statusTarget.roleCode}
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-1">
               <Button type="button" variant="outline" onClick={() => setStatusTarget(null)} disabled={statusSaving}>
@@ -533,7 +672,7 @@ export default function UsersPage() {
                 onClick={confirmToggleStatus}
                 loading={statusSaving}
               >
-                You Sure
+                {statusTarget.status === 'Active' ? 'Deactivate' : 'Activate'}
               </Button>
             </div>
           </div>

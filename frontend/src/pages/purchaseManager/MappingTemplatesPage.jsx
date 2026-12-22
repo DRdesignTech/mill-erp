@@ -61,7 +61,7 @@ export default function MappingTemplatesPage() {
   const [confirmDelete, setConfirmDelete] = useState(null); // { kind, id, label }
   const [tplModal, setTplModal] = useState(false);
   const [editingTpl, setEditingTpl] = useState(null);
-  const [tplForm, setTplForm] = useState({ name: '', vendorId: '', headerRow: 1, groupingMode: 'BY_BILL_NUMBER', dateFormat: 'DMY', columnMapJson: '{"vendorName":"Party Name","date":"Date","productName":"Variety","quantity":"Qty","rate":"Rate","amount":"Amount"}' });
+  const [tplForm, setTplForm] = useState({ name: '', vendorId: '', headerRow: 1, groupingMode: 'BY_VENDOR_DATE', dateFormat: 'DMY', columnMapJson: '{"vendorName":"Party Name","date":"Date","productName":"Variety","quantity":"Qty","rate":"Rate","amount":"Amount"}' });
 
   const [vAliasForm, setVAliasForm] = useState({ alias: '', vendorId: '' });
   const [pAliasForm, setPAliasForm] = useState({ alias: '', productId: '' });
@@ -89,7 +89,7 @@ export default function MappingTemplatesPage() {
         name: tpl.name || '',
         vendorId: tpl.vendorId || '',
         headerRow: tpl.headerRow || 1,
-        groupingMode: tpl.groupingMode || 'BY_BILL_NUMBER',
+        groupingMode: tpl.groupingMode || 'BY_VENDOR_DATE',
         dateFormat: tpl.dateFormat || 'DMY',
         columnMapJson: JSON.stringify(tpl.columnMap || {}, null, 2),
       });
@@ -99,7 +99,7 @@ export default function MappingTemplatesPage() {
         name: '',
         vendorId: '',
         headerRow: 1,
-        groupingMode: 'BY_BILL_NUMBER',
+        groupingMode: 'BY_VENDOR_DATE',
         dateFormat: 'DMY',
         columnMapJson: '{"vendorName":"Party Name","date":"Date","productName":"Variety","quantity":"Qty","rate":"Rate","amount":"Amount"}',
       });
@@ -354,7 +354,7 @@ export default function MappingTemplatesPage() {
           <Select label="Vendor (optional)" placeholder="Any vendor" value={tplForm.vendorId} onChange={(e) => setTplForm({ ...tplForm, vendorId: e.target.value })} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
           <div className="grid grid-cols-3 gap-2">
             <Input label="Header Row #" type="number" min="1" value={tplForm.headerRow} onChange={(e) => setTplForm({ ...tplForm, headerRow: e.target.value })} />
-            <Select label="Grouping" value={tplForm.groupingMode} onChange={(e) => setTplForm({ ...tplForm, groupingMode: e.target.value })} options={[{ value: 'BY_BILL_NUMBER', label: 'Bill #' }, { value: 'BY_VENDOR_DATE', label: 'Vendor+Date' }, { value: 'PER_ROW', label: 'Per Row' }]} />
+            <Select label="Grouping" value={tplForm.groupingMode} onChange={(e) => setTplForm({ ...tplForm, groupingMode: e.target.value })} options={[{ value: 'BY_VENDOR_DATE', label: 'Vendor+Date' }, { value: 'BY_BILL_NUMBER', label: 'Bill #' }, { value: 'PER_ROW', label: 'Per Row' }]} />
             <Select label="Date Format" value={tplForm.dateFormat} onChange={(e) => setTplForm({ ...tplForm, dateFormat: e.target.value })} options={[{ value: 'DMY', label: 'DMY' }, { value: 'MDY', label: 'MDY' }, { value: 'ISO', label: 'ISO' }]} />
           </div>
           <div>

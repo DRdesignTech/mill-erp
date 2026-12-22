@@ -6,7 +6,6 @@ import {
   LuLayoutGrid,
   LuList,
   LuTruck,
-  LuPhone,
   LuPackageCheck,
   LuHistory,
   LuTriangleAlert,
@@ -377,10 +376,15 @@ export default function PickupListPage() {
                               <span className="text-[11px] text-muted">{formatDate(pk.pickupDate)}</span>
                             </div>
                           </div>
-                          <p className="text-xs font-medium text-main truncate">{pk.productName || pk.purchaseVoucher}</p>
+                          <p className="text-xs font-medium text-main truncate">
+                            Assigned: {pk.pickupPerson || '—'}
+                          </p>
                           <p className="text-[11px] text-muted truncate">{pk.vendorName}</p>
                           <div className="flex items-center justify-between text-[11px] text-muted pt-1 border-t border-border/50">
-                            <span className="inline-flex items-center gap-1 truncate"><LuPhone className="h-3 w-3" /> {pk.pickupPerson}</span>
+                            <span className="inline-flex items-center gap-1 truncate">
+                              {pk.purchaseVoucher || '—'}
+                              {pk.lines?.length > 0 ? ` • ${pk.lines.length} ${pk.lines.length === 1 ? 'item' : 'items'}` : ''}
+                            </span>
                             <span className="inline-flex items-center gap-1 shrink-0"><LuTruck className="h-3 w-3" /> {pk.vehicleNumber || '—'}</span>
                           </div>
                           <div className="pt-1 flex justify-end gap-1">

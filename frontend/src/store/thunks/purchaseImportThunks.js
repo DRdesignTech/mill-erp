@@ -276,16 +276,31 @@ export const bulkApproveImportFileThunk = createAsyncThunk(
   async ({ id, payload = {}, idempotencyKey }, { dispatch, rejectWithValue }) => {
     try {
       const result = await importService.bulkApproveImportFile(id, payload, idempotencyKey);
+      if (result.jobQueued) {
+        const attempted = result.summary?.attemptedCount ?? 0;
+        dispatch(pushToast({
+          title: 'Approval started',
+          message: `Creating ${attempted} purchase(s) in the background... this page will update automatically.`,
+          variant: 'info',
+        }));
+        return result;
+      }
+      const importedCount = result.summary?.importedCount ?? result.approvedCount ?? 0;
+      const skippedCount = result.summary?.skippedCount ?? 0;
+      const failedCount = result.summary?.failedCount ?? result.failedCount ?? 0;
+      const firstFailMsg = result.failed?.[0]?.message || '';
       dispatch(addActivityLog({
         action: 'Bulk Import Approved',
         entity: 'purchase_import_file',
         entityId: id,
-        details: `${result.approvedCount || 0} purchase(s) created`,
+        details: `${importedCount} purchase(s) created, ${skippedCount} skipped, ${failedCount} failed`,
       }));
       dispatch(pushToast({
-        title: 'Bulk approval complete',
-        message: `${result.approvedCount || 0} created, ${result.failedCount || 0} failed`,
-        variant: result.failedCount ? 'warning' : 'success',
+        title: failedCount > 0 && importedCount === 0 ? 'Approval requires another user' : 'Bulk approval complete',
+        message: firstFailMsg && importedCount === 0
+          ? `${failedCount} group(s) blocked: ${firstFailMsg}`
+          : `${importedCount} created, ${skippedCount} skipped, ${failedCount} failed`,
+        variant: failedCount > 0 ? 'warning' : 'success',
       }));
       return result;
     } catch (err) {

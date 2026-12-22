@@ -116,6 +116,9 @@ async function validateStagedRowData(
     mapped.vendorId = vendorRes.vendor.id;
     mapped.vendorCode = vendorRes.vendor.code;
     mapped.vendorName = vendorRes.vendor.name;
+    if (!mapped.vendorNameRaw || !String(mapped.vendorNameRaw).trim()) {
+      mapped.vendorNameRaw = vendorRes.vendor.name;
+    }
     if (vendorRes.viaAlias && !fileVendorId) {
       issues.push(
         makeIssue('ALIAS_USED', 'WARNING', 'vendorName', `Vendor "${mapped.vendorNameRaw}" matched saved alias -> ${vendorRes.vendor.name}`, {
@@ -268,7 +271,7 @@ async function validateStagedRowData(
   const rateNorm = normalizeNumericValue(mapped.rateRaw, { allowZero: false, allowNegative: false, decimalPlaces: 2 });
   const sheetAmtNorm = normalizeNumericValue(mapped.sheetAmountRaw, { allowZero: true, allowNegative: false, decimalPlaces: 2 });
 
-  if (sheetAmtNorm.errorCode) {
+  if (sheetAmtNorm.errorCode && sheetAmtNorm.errorCode !== 'FORMULA_NO_VALUE') {
     issues.push(makeIssue(sheetAmtNorm.errorCode, 'ERROR', 'amount', sheetAmtNorm.message));
   }
   mapped.sheetAmount = !sheetAmtNorm.empty && !sheetAmtNorm.errorCode ? sheetAmtNorm.value : null;
@@ -358,7 +361,9 @@ async function validateStagedRowData(
   }
   const netNorm = normalizeNumericValue(mapped.sheetNetAmountRaw, { allowZero: true, allowNegative: false, decimalPlaces: 2 });
   if (netNorm.errorCode) {
-    issues.push(makeIssue(netNorm.errorCode, 'ERROR', 'netAmount', netNorm.message));
+    if (netNorm.errorCode !== 'FORMULA_NO_VALUE') {
+      issues.push(makeIssue(netNorm.errorCode, 'ERROR', 'netAmount', netNorm.message));
+    }
     mapped.sheetNetAmount = null;
   } else {
     mapped.sheetNetAmount = netNorm.empty ? null : netNorm.value;
@@ -374,7 +379,7 @@ async function validateStagedRowData(
 /**
  * Computes groupKey for grouping staged rows into purchase vouchers.
  */
-function buildGroupKey(mapped, { groupingRule = 'PER_ROW', sheetName, rowNumber }) {
+function buildGroupKey(mapped, { groupingRule = 'BY_VENDOR_DATE', sheetName, rowNumber }) {
   const vendPart = mapped.vendorId || `raw:${normalizeEntityName(mapped.vendorNameRaw || 'unknown')}`;
   const datePart = mapped.purchaseDate || `rawdate:${String(mapped.purchaseDateRaw || 'missing')}`;
   const billNorm = String(mapped.billNumber || '').trim().toUpperCase();

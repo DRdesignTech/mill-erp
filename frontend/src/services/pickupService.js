@@ -55,12 +55,12 @@ export function normalizePickup(p) {
 }
 
 export async function fetchPickups(params = {}) {
-  const { items, meta } = await apiRequest(
+  const { data, meta } = await apiRequest(
     `${API_ENDPOINTS.PICKUPS.ROOT}${buildQueryString(params)}`,
     { method: 'GET', returnMeta: true }
   );
   return {
-    items: (items || []).map(normalizePickup),
+    items: (Array.isArray(data) ? data : data?.items || []).map(normalizePickup),
     meta: meta || { page: 1, pageSize: 25, total: 0 },
   };
 }
@@ -167,12 +167,12 @@ export async function fetchPickupHistory(dimension = 'person', params = {}) {
     product: API_ENDPOINTS.PICKUPS.HISTORY_BY_PRODUCT,
   };
   const endpoint = endpointMap[dimension] || API_ENDPOINTS.PICKUPS.HISTORY_BY_PERSON;
-  const { items, meta } = await apiRequest(`${endpoint}${buildQueryString(params)}`, {
+  const { data, meta } = await apiRequest(`${endpoint}${buildQueryString(params)}`, {
     method: 'GET',
     returnMeta: true,
   });
   return {
-    items: items || [],
+    items: Array.isArray(data) ? data : data?.items || [],
     meta: meta || { page: 1, pageSize: 25, total: 0 },
   };
 }

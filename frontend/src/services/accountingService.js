@@ -145,6 +145,11 @@ export const accountingService = {
     return { report: res.data, meta: res.meta };
   },
 
+  async getPartyStatement(params = {}) {
+    const { report } = await accountingService.getPartyStatementReport(params);
+    return report;
+  },
+
   getTrialBalanceReport: (params = {}) =>
     apiRequest(`${API_ENDPOINTS.ACCOUNTING.REPORTS_TRIAL_BALANCE}${buildQueryString(params)}`, {
       method: 'GET',

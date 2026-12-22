@@ -11,15 +11,14 @@ import {
   fetchImportBatchByIdThunk,
 } from '@/store/thunks/purchaseImportThunks';
 import { pushToast } from '@/store/actions';
-import { triggerBlobDownload } from '@/services/apiClient';
 import { TODAY_ISO } from '@/utils/constants';
+import { parseSpreadsheetPreview } from '@/utils/spreadsheetPreview';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
 import Badge from '@/components/ui/Badge';
-import Modal from '@/components/ui/Modal';
 import FileUploader from '@/components/shared/FileUploader';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
@@ -34,13 +33,42 @@ export default function ExcelUploadPage() {
   const vendors = useSelector(vendorsSelectors.selectAll);
 
   const [files, setFiles] = useState([]);
+  const [filePreviews, setFilePreviews] = useState([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const handleFilesChange = async (nextFiles) => {
+    setFiles(nextFiles);
+    const rawFiles = (nextFiles || []).map((f) => f.rawFile).filter(Boolean);
+    if (rawFiles.length === 0) {
+      setFilePreviews([]);
+      setPreviewLoading(false);
+      return;
+    }
+    setPreviewLoading(true);
+    try {
+      const results = await Promise.all(
+        rawFiles.map((rf) =>
+          parseSpreadsheetPreview(rf).catch((err) => ({
+            fileName: rf.name,
+            sizeBytes: rf.size,
+            format: rf.name.toLowerCase().endsWith('.csv') ? 'CSV' : 'XLSX',
+            sheetNames: [],
+            headers: [],
+            totalDataRows: 0,
+            sampleRows: [],
+            error: err?.message || 'Could not read preview locally.',
+          }))
+        )
+      );
+      setFilePreviews(results);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
   const [vendorId, setVendorId] = useState('');
-  const [sampleModalOpen, setSampleModalOpen] = useState(false);
-  const [sampleTemplateChoice, setSampleTemplateChoice] = useState('STANDARD');
-  const [downloadingSample, setDownloadingSample] = useState(false);
   const [templateId, setTemplateId] = useState('');
   const [defaultDate, setDefaultDate] = useState(TODAY_ISO);
-  const [groupingMode, setGroupingMode] = useState('PER_ROW');
+  const [groupingMode, setGroupingMode] = useState('BY_VENDOR_DATE');
   const [note, setNote] = useState('');
   const [activeBatchId, setActiveBatchId] = useState(null);
   const [duplicatePrompt, setDuplicatePrompt] = useState(null);
@@ -54,18 +82,20 @@ export default function ExcelUploadPage() {
 
   useEffect(() => {
     if (!activeBatchId) return undefined;
-    const poll = () => dispatch(fetchImportBatchByIdThunk(activeBatchId));
-    poll();
+    dispatch(fetchImportBatchByIdThunk(activeBatchId));
+    return undefined;
+  }, [dispatch, activeBatchId]);
+
+  useEffect(() => {
+    if (!activeBatchId) return undefined;
+    const currentFiles = selectedBatch?.id === activeBatchId ? selectedBatch.files || [] : [];
+    const stillProcessing =
+      !currentFiles.length ||
+      currentFiles.some((f) => ['UPLOADED', 'QUEUED', 'PROCESSING'].includes(f.rawStatus));
+    if (!stillProcessing) return undefined;
+
     pollRef.current = setInterval(() => {
-      const currentFiles = selectedBatch?.id === activeBatchId ? selectedBatch.files || [] : [];
-      const stillProcessing =
-        !currentFiles.length ||
-        currentFiles.some((f) => ['UPLOADED', 'QUEUED', 'PROCESSING'].includes(f.rawStatus));
-      if (stillProcessing) {
-        poll();
-      } else {
-        clearInterval(pollRef.current);
-      }
+      dispatch(fetchImportBatchByIdThunk(activeBatchId));
     }, 2000);
     return () => clearInterval(pollRef.current);
   }, [dispatch, activeBatchId, selectedBatch?.id, selectedBatch?.files]);
@@ -91,6 +121,7 @@ export default function ExcelUploadPage() {
       ).unwrap();
       setActiveBatchId(batch.id);
       setFiles([]);
+      setFilePreviews([]);
     } catch (err) {
       if (err?.code === 'DUPLICATE_FILE' || err?.status === 409) {
         setDuplicatePrompt(err.message || 'This exact file was already uploaded earlier. Upload again?');
@@ -114,7 +145,7 @@ export default function ExcelUploadPage() {
               variant="outline"
               size="sm"
               icon={LuDownload}
-              onClick={() => setSampleModalOpen(true)}
+              onClick={() => dispatch(downloadSampleImportTemplateThunk())}
             >
               Download Sample Template
             </Button>
@@ -125,6 +156,7 @@ export default function ExcelUploadPage() {
         }
       />
 
+      {!(activeBatchId && selectedBatch?.id === activeBatchId) && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card title="1. Upload File(s) & Optional Hints" className="lg:col-span-2">
           <div className="space-y-4">
@@ -147,10 +179,11 @@ export default function ExcelUploadPage() {
                 label="Grouping Mode"
                 value={groupingMode}
                 onChange={(e) => setGroupingMode(e.target.value)}
+                helperText="Rows for same vendor & date become 1 purchase for approval"
                 options={[
-                  { value: 'PER_ROW', label: 'One Purchase per Row' },
+                  { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date (Recommended)' },
                   { value: 'BY_BILL_NUMBER', label: 'Group by Vendor + Bill #' },
-                  { value: 'BY_VENDOR_DATE', label: 'Group by Vendor + Date' },
+                  { value: 'PER_ROW', label: 'One Purchase per Row' },
                 ]}
               />
               <Select
@@ -177,7 +210,7 @@ export default function ExcelUploadPage() {
               maxSizeMb={maxFileMb}
               uploadToServer={false}
               files={files}
-              onChange={setFiles}
+              onChange={handleFilesChange}
               helperText={`Up to ${limits?.maxFilesPerUpload || 10} files per batch, max ${maxFileMb} MB each, ${limits?.maxRowsPerFile || 10000} rows/file`}
             />
 
@@ -220,231 +253,316 @@ export default function ExcelUploadPage() {
           </div>
         </Card>
       </div>
+      )}
 
-      {activeBatchId && selectedBatch?.id === activeBatchId && (
+      {/* Instant Selected File Summary & Preview (before upload) */}
+      {(previewLoading || filePreviews.length > 0) && (
         <Card
-          title={`Uploaded Batch — ${selectedBatch.batchNumber}`}
-          subtitle={`Status: ${selectedBatch.status} • ${(selectedBatch.files || []).length} file(s)`}
+          title="Selected File Summary & Preview"
+          subtitle="Instant preview of the spreadsheet(s) you just attached — review before uploading"
           className="mt-4"
-          action={
-            <Button
-              size="xs"
-              variant="outline"
-              icon={LuRefreshCw}
-              onClick={() => dispatch(fetchImportBatchByIdThunk(activeBatchId))}
-            >
-              Refresh Status
-            </Button>
-          }
         >
-          <div className="space-y-2">
-            {(selectedBatch.files || []).map((f) => {
-              const needsMap = f.rawStatus === 'NEEDS_MAPPING';
-              const ready = ['READY_FOR_REVIEW', 'PARTIALLY_APPROVED', 'COMPLETED'].includes(f.rawStatus);
-              return (
+          {previewLoading ? (
+            <p className="text-xs text-muted py-3">Reading spreadsheet contents...</p>
+          ) : (
+            <div className="space-y-4">
+              {filePreviews.map((pv, idx) => (
                 <div
-                  key={f.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 text-xs bg-surface-alt/40"
+                  key={`${pv.fileName}-${idx}`}
+                  className="rounded-xl border border-border bg-surface-alt/35 p-3.5 space-y-3"
                 >
-                  <div>
-                    <p className="font-bold text-main">{f.fileName}</p>
-                    <p className="text-muted">
-                      Progress: {f.progressPercent ?? 0}% • Total: {f.totalRows || 0} • Valid: {f.validRows || 0} • Warnings: {f.warningRows || 0} • Errors: {f.errorRows || 0}
-                    </p>
-                    {needsMap && f.detectedHeaderInfo?.sheets?.[0]?.missingFields?.length > 0 && (
-                      <p className="text-warning mt-0.5">
-                        Needs mapping for: {f.detectedHeaderInfo.sheets[0].missingFields.join(', ')}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <LuFileSpreadsheet className="h-4 w-4 text-accent shrink-0" />
+                      <span className="font-bold text-sm text-main truncate">{pv.fileName}</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-muted">
+                      {pv.format} • {(Number(pv.sizeBytes || 0) / 1024).toFixed(1)} KB
+                    </span>
+                  </div>
+
+                  {/* Quick Stats */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded-lg border border-border bg-surface px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wide text-muted">Sheets</p>
+                      <p className="font-bold text-main mt-0.5 truncate" title={(pv.sheetNames || []).join(', ')}>
+                        {pv.sheetNames?.length ? `${pv.sheetNames.length} (${pv.sheetNames.join(', ')})` : '—'}
                       </p>
-                    )}
-                    {f.failureMessage && <p className="text-danger mt-0.5">{f.failureMessage}</p>}
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wide text-muted">Columns Found</p>
+                      <p className="font-bold text-main mt-0.5 tabular-nums-slashed">{pv.headers?.length || 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wide text-muted">Data Rows</p>
+                      <p className="font-bold text-accent mt-0.5 tabular-nums-slashed">
+                        {pv.totalDataRows === null ? '—' : pv.totalDataRows}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wide text-muted">Previewing</p>
+                      <p className="font-bold text-main mt-0.5 tabular-nums-slashed">
+                        All {pv.sampleRows?.length || 0} row(s)
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge status={f.status} />
-                    {needsMap && (
-                      <Button size="xs" icon={LuArrowRight} onClick={() => navigate(`/purchase-imports/${f.id}/mapping`)}>
-                        Map Columns
-                      </Button>
-                    )}
-                    {ready && (
-                      <Button size="xs" icon={LuCircleCheck} onClick={() => navigate(`/purchase-imports/${f.id}/review`)}>
-                        Review &amp; Approve
-                      </Button>
-                    )}
-                  </div>
+
+                  {pv.note && (
+                    <p className="text-xs text-muted">{pv.note}</p>
+                  )}
+                  {pv.error && (
+                    <p className="text-xs text-danger">{pv.error}</p>
+                  )}
+
+                  {pv.headers?.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        Detected Columns
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pv.headers.map((h, ci) => (
+                          <span
+                            key={ci}
+                            className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-main"
+                          >
+                            {h}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {pv.sampleRows?.length > 0 && (
+                    <div className="max-h-[420px] overflow-auto rounded-lg border border-border bg-surface">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 z-10 bg-surface-alt">
+                          <tr className="border-b border-border">
+                            <th className="px-2.5 py-2 text-[10px] font-bold uppercase text-muted whitespace-nowrap">#</th>
+                            {pv.headers.map((h, ci) => (
+                              <th key={ci} className="px-2.5 py-2 text-[10px] font-bold uppercase text-muted whitespace-nowrap">
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {pv.sampleRows.map((row, ri) => (
+                            <tr key={ri} className="hover:bg-surface-alt/30">
+                              <td className="px-2.5 py-1.5 text-muted tabular-nums-slashed">{ri + 1}</td>
+                              {row.map((val, ci) => (
+                                <td key={ci} className="px-2.5 py-1.5 whitespace-nowrap text-main">
+                                  {val || '—'}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
 
-      <Modal
-        open={sampleModalOpen}
-        onClose={() => !downloadingSample && setSampleModalOpen(false)}
-        title="Download Sample Excel / CSV Template"
-        size="xl"
-      >
-        <div className="space-y-4 text-xs">
-          <div className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3 leading-relaxed">
-            <p className="font-semibold text-accent mb-1">Choose a Template Format</p>
-            <p className="text-ink/90">
-              Select the standard ERP sample spreadsheet or any saved custom mapping template to download a ready-to-fill file with matching column headers.
-            </p>
-          </div>
+      {activeBatchId && selectedBatch?.id === activeBatchId && (() => {
+        const batchFiles = selectedBatch.files || [];
+        const totals = batchFiles.reduce(
+          (acc, f) => ({
+            totalRows: acc.totalRows + (Number(f.totalRows) || 0),
+            validRows: acc.validRows + (Number(f.validRows) || 0),
+            warningRows: acc.warningRows + (Number(f.warningRows) || 0),
+            errorRows: acc.errorRows + (Number(f.errorRows) || 0),
+            duplicateRows: acc.duplicateRows + (Number(f.duplicateRows) || 0),
+            importedRows: acc.importedRows + (Number(f.importedRows) || 0),
+          }),
+          { totalRows: 0, validRows: 0, warningRows: 0, errorRows: 0, duplicateRows: 0, importedRows: 0 }
+        );
+        const isStillProcessing = batchFiles.some((f) =>
+          ['UPLOADED', 'QUEUED', 'PROCESSING'].includes(f.rawStatus)
+        );
+        const formatBytes = (bytes) => {
+          const n = Number(bytes) || 0;
+          if (n <= 0) return '—';
+          if (n < 1024) return `${n} B`;
+          if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+          return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+        };
 
-          <Select
-            label="Select Template *"
-            value={sampleTemplateChoice}
-            onChange={(e) => setSampleTemplateChoice(e.target.value)}
-            options={[
-              { value: 'STANDARD', label: 'Standard Purchase Sample (.xlsx) — Official Format' },
-              ...templates.map((t) => ({
-                value: t.id,
-                label: `${t.name} (.csv) — Custom Mapping`,
-              })),
-            ]}
-          />
-
-          {sampleTemplateChoice !== 'STANDARD' && (() => {
-            const tpl = templates.find((t) => t.id === sampleTemplateChoice);
-            const entries = tpl?.columnMap ? Object.entries(tpl.columnMap) : [];
-            const previewRow = {
-              date: '15/12/2026',
-              vendorName: 'Shree Ganesh Agro Industries',
-              billNumber: 'SG-101',
-              productName: 'Phule Sangam',
-              category: 'Soybean',
-              quantity: '25',
-              unit: 'QUINTAL',
-              weight: '2500',
-              rate: '4200',
-              amount: '105000',
-              loading: '500',
-              transport: '1200',
-              transportation: '1200',
-              labour: '300',
-              commission: '0',
-              otherExpenses: '0',
-              netAmount: '107000',
-              netPayable: '107000',
-              remarks: 'Sample mandi purchase',
-            };
-            return entries.length > 0 ? (
-              <div className="rounded-lg border border-border bg-surface-alt p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted font-semibold">Template Preview ({entries.length} Columns)</span>
-                  <span className="text-[11px] text-accent font-medium">Ready to fill &amp; upload (.csv)</span>
-                </div>
-                <div className="overflow-x-auto rounded border border-border bg-surface">
-                  <table className="w-full text-[11px]">
-                    <thead>
-                      <tr className="bg-[#1B4332] text-white border-b border-[#143326]">
-                        <th className="px-2.5 py-1.5 text-left font-bold whitespace-nowrap">S.No</th>
-                        {entries.map(([k, col]) => (
-                          <th key={k} className="px-2.5 py-1.5 text-left font-bold whitespace-nowrap">
-                            {col}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td className="px-2.5 py-1.5 text-ink/85 whitespace-nowrap">1</td>
-                        {entries.map(([k]) => (
-                          <td key={k} className="px-2.5 py-1.5 text-ink/85 whitespace-nowrap">
-                            {previewRow[k] ?? '—'}
-                          </td>
-                        ))}
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+        return (
+          <Card
+            title={`Excel Upload Summary — ${selectedBatch.batchNumber}`}
+            subtitle={
+              isStillProcessing
+                ? `Processing ${batchFiles.length} file(s) in background... auto-refreshing`
+                : `Batch status: ${selectedBatch.status} • ${batchFiles.length} file(s) processed`
+            }
+            className="mt-4"
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setActiveBatchId(null);
+                    setFiles([]);
+                    setFilePreviews([]);
+                  }}
+                >
+                  Upload Another
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon={LuRefreshCw}
+                  onClick={() => dispatch(fetchImportBatchByIdThunk(activeBatchId))}
+                >
+                  Refresh Status
+                </Button>
               </div>
-            ) : null;
-          })()}
+            }
+          >
+            {/* Batch Totals Summary Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4">
+              <div className="rounded-lg border border-border bg-surface-alt/50 px-3 py-2">
+                <p className="text-[11px] text-muted">Total Rows</p>
+                <p className="text-lg font-bold text-main tabular-nums-slashed">{totals.totalRows}</p>
+              </div>
+              <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2">
+                <p className="text-[11px] text-success">Valid Rows</p>
+                <p className="text-lg font-bold text-success tabular-nums-slashed">{totals.validRows}</p>
+              </div>
+              <div className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2">
+                <p className="text-[11px] text-warning">Warnings</p>
+                <p className="text-lg font-bold text-warning tabular-nums-slashed">{totals.warningRows}</p>
+              </div>
+              <div className="rounded-lg border border-danger/35 bg-danger/10 px-3 py-2">
+                <p className="text-[11px] text-danger">Errors</p>
+                <p className="text-lg font-bold text-danger tabular-nums-slashed">{totals.errorRows}</p>
+              </div>
+              <div className="rounded-lg border border-warning/35 bg-warning/5 px-3 py-2">
+                <p className="text-[11px] text-muted">Duplicates</p>
+                <p className="text-lg font-bold text-main tabular-nums-slashed">{totals.duplicateRows}</p>
+              </div>
+              <div className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2">
+                <p className="text-[11px] text-accent">Imported</p>
+                <p className="text-lg font-bold text-accent tabular-nums-slashed">{totals.importedRows}</p>
+              </div>
+            </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="outline" size="sm" disabled={downloadingSample} onClick={() => setSampleModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              icon={LuDownload}
-              loading={downloadingSample}
-              onClick={async () => {
-                setDownloadingSample(true);
-                try {
-                  if (sampleTemplateChoice === 'STANDARD') {
-                    await dispatch(downloadSampleImportTemplateThunk()).unwrap();
-                    dispatch(pushToast({ type: 'success', message: 'Standard sample template downloaded.' }));
-                  } else {
-                    const tpl = templates.find((t) => t.id === sampleTemplateChoice);
-                    const map = tpl?.columnMap || {};
-                    const entries = Object.entries(map);
-                    const row1 = {
-                      date: '15/12/2026',
-                      vendorName: 'Shree Ganesh Agro Industries',
-                      billNumber: 'SG-101',
-                      productName: 'Phule Sangam',
-                      category: 'Soybean',
-                      quantity: '25',
-                      unit: 'QUINTAL',
-                      weight: '2500',
-                      rate: '4200',
-                      amount: '105000',
-                      loading: '500',
-                      transport: '1200',
-                      transportation: '1200',
-                      labour: '300',
-                      commission: '0',
-                      otherExpenses: '0',
-                      netAmount: '107000',
-                      netPayable: '107000',
-                      remarks: 'Sample mandi purchase',
-                    };
-                    const row2 = {
-                      date: '16/12/2026',
-                      vendorName: 'Narmada Arhatiya Kendra',
-                      billNumber: 'NA-204',
-                      productName: '1121 Basmati Paddy',
-                      category: 'Paddy',
-                      quantity: '40',
-                      unit: 'QUINTAL',
-                      weight: '4000',
-                      rate: '3850',
-                      amount: '154000',
-                      loading: '800',
-                      transport: '2000',
-                      transportation: '2000',
-                      labour: '400',
-                      commission: '0',
-                      otherExpenses: '0',
-                      netAmount: '157200',
-                      netPayable: '157200',
-                      remarks: 'Sample Lot 2',
-                    };
-                    const headers = ['"S.No"', ...entries.map(([, col]) => `"${String(col).replace(/"/g, '""')}"`)].join(',');
-                    const csvRow1 = ['"1"', ...entries.map(([k]) => `"${String(row1[k] ?? '').replace(/"/g, '""')}"`)].join(',');
-                    const csvRow2 = ['"2"', ...entries.map(([k]) => `"${String(row2[k] ?? '').replace(/"/g, '""')}"`)].join(',');
-                    const csv = `\uFEFF${headers}\n${csvRow1}\n${csvRow2}\n`;
-                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                    const safeName = (tpl?.name || 'custom_template').toLowerCase().replace(/[^a-z0-9]+/g, '_');
-                    triggerBlobDownload(blob, `${safeName}_sample.csv`);
-                    dispatch(pushToast({ type: 'success', message: `${tpl?.name || 'Template'} sample downloaded.` }));
-                  }
-                  setSampleModalOpen(false);
-                } catch (err) {
-                  dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to download template.' }));
-                } finally {
-                  setDownloadingSample(false);
-                }
-              }}
-            >
-              Download
-            </Button>
-          </div>
-        </div>
-      </Modal>
+            {/* Per-File Breakdown */}
+            <div className="space-y-3">
+              {batchFiles.map((f) => {
+                const needsMap = f.rawStatus === 'NEEDS_MAPPING';
+                const ready = ['READY_FOR_REVIEW', 'PARTIALLY_APPROVED', 'COMPLETED'].includes(f.rawStatus);
+                const progress = Math.min(100, Math.max(0, Number(f.progressPercent ?? 0)));
+                const detectedSheets = f.detectedHeaderInfo?.sheets || [];
+                const missingFields = detectedSheets[0]?.missingFields || [];
+
+                return (
+                  <div
+                    key={f.id}
+                    className="rounded-xl border border-border p-3.5 text-xs bg-surface-alt/35 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <LuFileSpreadsheet className="h-4 w-4 text-accent shrink-0" />
+                          <p className="font-bold text-sm text-main truncate">{f.fileName}</p>
+                          <Badge status={f.status} />
+                        </div>
+                        <p className="text-[11px] text-muted">
+                          Format: <strong className="text-main">{f.format || 'XLSX'}</strong>
+                          {' • '}Size: <strong className="text-main">{formatBytes(f.sizeBytes)}</strong>
+                          {f.sheetCount > 0 && (
+                            <>
+                              {' • '}Sheets: <strong className="text-main">{f.sheetCount}</strong>
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {needsMap && (
+                          <Button size="xs" icon={LuArrowRight} onClick={() => navigate(`/purchase-imports/${f.id}/mapping`)}>
+                            Map Columns
+                          </Button>
+                        )}
+                        {ready && (
+                          <Button size="xs" icon={LuCircleCheck} onClick={() => navigate(`/purchase-imports/${f.id}/review`)}>
+                            Review &amp; Approve
+                          </Button>
+                        )}
+                        <Button size="xs" variant="outline" onClick={() => navigate('/purchase-imports')}>
+                          History
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-muted">
+                        <span>{['UPLOADED', 'QUEUED', 'PROCESSING'].includes(f.rawStatus) ? 'Reading and validating rows...' : 'Processing finished'}</span>
+                        <span className="font-semibold text-main tabular-nums-slashed">{progress}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-border overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            f.rawStatus === 'FAILED' ? 'bg-danger' : progress >= 100 ? 'bg-success' : 'bg-accent'
+                          }`}
+                          style={{ width: `${progress}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Row Breakdown Counts */}
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Total</span>
+                        <span className="font-bold text-main tabular-nums-slashed">{f.totalRows || 0}</span>
+                      </div>
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Valid</span>
+                        <span className="font-bold text-success tabular-nums-slashed">{f.validRows || 0}</span>
+                      </div>
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Warnings</span>
+                        <span className="font-bold text-warning tabular-nums-slashed">{f.warningRows || 0}</span>
+                      </div>
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Errors</span>
+                        <span className="font-bold text-danger tabular-nums-slashed">{f.errorRows || 0}</span>
+                      </div>
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Duplicates</span>
+                        <span className="font-bold text-main tabular-nums-slashed">{f.duplicateRows || 0}</span>
+                      </div>
+                      <div className="rounded-md bg-surface border border-border px-2 py-1.5">
+                        <span className="block text-[10px] text-muted">Imported</span>
+                        <span className="font-bold text-accent tabular-nums-slashed">{f.importedRows || 0}</span>
+                      </div>
+                    </div>
+
+                    {needsMap && missingFields.length > 0 && (
+                      <div className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[11px] text-main">
+                        <strong>Column mapping needed:</strong> Could not auto-match{' '}
+                        <span className="font-semibold">{missingFields.join(', ')}</span>. Click <strong>Map Columns</strong> to match them.
+                      </div>
+                    )}
+                    {f.failureMessage && (
+                      <div className="rounded-lg border border-danger/35 bg-danger/10 px-3 py-2 text-[11px] text-danger">
+                        <strong>Upload error:</strong> {f.failureMessage}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        );
+      })()}
 
       <ConfirmDialog
         open={Boolean(duplicatePrompt)}

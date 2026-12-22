@@ -1,4 +1,4 @@
-const { prisma, nextVoucherNumber } = require('../../lib/prisma');
+const { prisma, pool, nextVoucherNumber } = require('../../lib/prisma');
 const { AppError } = require('../../utils/errors');
 const { Decimal, toDecimal } = require('../../utils/money');
 const { parseCalendarDate, formatCalendarDate, getTodayIstDateString } = require('../../utils/dates');
@@ -509,67 +509,148 @@ async function createPickup(data, { actorUserId, ip = null, requestId = null }) 
 
 async function listPickups(query = {}, callerCtx = { canViewAll: true, userId: null }) {
   const { page, pageSize, skip } = parsePagination(query);
-  const where = {};
+  const conditions = [];
+  const params = [];
+  const addParam = (val) => {
+    params.push(val);
+    return `$${params.length}`;
+  };
 
   if (!callerCtx.canViewAll || query.scope === 'mine') {
-    where.createdById = callerCtx.userId;
+    conditions.push(`p.created_by_id = ${addParam(callerCtx.userId)}::uuid`);
   }
-  if (query.purchaseId) where.purchaseId = query.purchaseId;
-  if (query.vendorId) where.vendorId = query.vendorId;
-  if (query.warehouseId) where.warehouseId = query.warehouseId;
-  if (query.transporterId) where.transporterId = query.transporterId;
-  if (query.status) where.status = query.status;
-  if (query.varianceOnly === 'true') where.varianceFlag = true;
+  if (query.purchaseId) conditions.push(`p.purchase_id = ${addParam(query.purchaseId)}::uuid`);
+  if (query.vendorId) conditions.push(`p.vendor_id = ${addParam(query.vendorId)}::uuid`);
+  if (query.warehouseId) conditions.push(`p.warehouse_id = ${addParam(query.warehouseId)}::uuid`);
+  if (query.transporterId) conditions.push(`p.transporter_id = ${addParam(query.transporterId)}::uuid`);
+  if (query.status) conditions.push(`p.status = ${addParam(query.status)}`);
+  if (query.varianceOnly === 'true') conditions.push(`p.variance_flag = true`);
   if (query.overdueOnly === 'true') {
-    where.status = { in: ['PENDING', 'PICKED_UP', 'IN_TRANSIT'] };
-    where.expectedDeliveryDate = { lt: parseCalendarDate(getTodayIstDateString()) };
+    const todayP = addParam(getTodayIstDateString());
+    conditions.push(`p.status IN ('PENDING', 'PICKED_UP', 'IN_TRANSIT') AND p.expected_delivery_date < ${todayP}::date`);
   }
   if (query.pickupPerson && query.pickupPerson.trim()) {
-    where.pickupPersonName = { contains: query.pickupPerson.trim(), mode: 'insensitive' };
+    conditions.push(`p.pickup_person_name ILIKE ${addParam(`%${query.pickupPerson.trim()}%`)}`);
   }
   if (query.vehicleNumber && query.vehicleNumber.trim()) {
-    where.vehicleNumber = { contains: query.vehicleNumber.trim(), mode: 'insensitive' };
+    conditions.push(`p.vehicle_number ILIKE ${addParam(`%${query.vehicleNumber.trim()}%`)}`);
   }
-  if (query.from || query.to) {
-    where.pickupDate = {};
-    if (query.from) {
-      const f = parseCalendarDate(query.from);
-      if (f) where.pickupDate.gte = f;
-    }
-    if (query.to) {
-      const t = parseCalendarDate(query.to);
-      if (t) where.pickupDate.lte = t;
-    }
+  if (query.from) {
+    const f = parseCalendarDate(query.from);
+    if (f) conditions.push(`p.pickup_date >= ${addParam(query.from)}::date`);
+  }
+  if (query.to) {
+    const t = parseCalendarDate(query.to);
+    if (t) conditions.push(`p.pickup_date <= ${addParam(query.to)}::date`);
   }
   if (query.q && query.q.trim()) {
-    const term = query.q.trim();
-    where.OR = [
-      { pickupNumber: { contains: term, mode: 'insensitive' } },
-      { pickupPersonName: { contains: term, mode: 'insensitive' } },
-      { vehicleNumber: { contains: term, mode: 'insensitive' } },
-      { vendor: { name: { contains: term, mode: 'insensitive' } } },
-      { purchase: { voucherNumber: { contains: term, mode: 'insensitive' } } },
-    ];
+    const termP = addParam(`%${query.q.trim()}%`);
+    conditions.push(`(
+      p.pickup_number ILIKE ${termP}
+      OR p.pickup_person_name ILIKE ${termP}
+      OR p.vehicle_number ILIKE ${termP}
+      OR v.name ILIKE ${termP}
+      OR pur.voucher_number ILIKE ${termP}
+    )`);
   }
 
-  const [rows, total] = await Promise.all([
-    prisma.pickup.findMany({
-      where,
-      include: {
-        ...PICKUP_LIST_INCLUDE,
-        lines: {
-          orderBy: { lineNo: 'asc' },
-          include: { product: { select: { id: true, code: true, name: true, unit: true } } },
-        },
-      },
-      orderBy: [{ pickupDate: 'desc' }, { createdAt: 'desc' }],
-      skip,
-      take: pageSize,
-    }),
-    prisma.pickup.count({ where }),
-  ]);
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitP = addParam(pageSize);
+  const offsetP = addParam(skip);
 
-  return { items: rows.map((r) => serializePickup(r)), total, page, pageSize };
+  // Single PostgreSQL round-trip (eliminates Prisma nested relation query fan-out)
+  const sql = `
+    SELECT
+      p.id,
+      p.pickup_number AS "pickupNumber",
+      p.purchase_id AS "purchaseId",
+      CASE WHEN pur.id IS NOT NULL THEN json_build_object(
+        'id', pur.id, 'voucherNumber', pur.voucher_number,
+        'purchaseDate', pur.purchase_date, 'status', pur.status
+      ) ELSE NULL END AS purchase,
+      p.vendor_id AS "vendorId",
+      CASE WHEN v.id IS NOT NULL THEN json_build_object(
+        'id', v.id, 'code', v.code, 'name', v.name, 'city', v.city, 'mobile', v.mobile
+      ) ELSE NULL END AS vendor,
+      p.warehouse_id AS "warehouseId",
+      CASE WHEN w.id IS NOT NULL THEN json_build_object(
+        'id', w.id, 'code', w.code, 'name', w.name
+      ) ELSE NULL END AS warehouse,
+      p.pickup_date AS "pickupDate",
+      p.expected_delivery_date AS "expectedDeliveryDate",
+      p.status,
+      p.pickup_person_name AS "pickupPersonName",
+      p.pickup_person_mobile AS "pickupPersonMobile",
+      p.transporter_id AS "transporterId",
+      CASE WHEN tr.id IS NOT NULL THEN json_build_object(
+        'id', tr.id, 'code', tr.code, 'name', tr.name, 'mobile', tr.mobile
+      ) ELSE NULL END AS transporter,
+      p.vehicle_id AS "vehicleId",
+      p.vehicle_number AS "vehicleNumber",
+      p.driver_name AS "driverName",
+      p.driver_mobile AS "driverMobile",
+      p.ordered_weight_kg AS "orderedWeightKg",
+      p.actual_weight_kg AS "actualWeightKg",
+      p.variance_kg AS "varianceKg",
+      p.variance_percent AS "variancePercent",
+      p.variance_flag AS "varianceFlag",
+      p.weighbridge_slip_number AS "weighbridgeSlipNumber",
+      p.gross_weight_kg AS "grossWeightKg",
+      p.tare_weight_kg AS "tareWeightKg",
+      p.remarks,
+      p.picked_up_at AS "pickedUpAt",
+      p.in_transit_at AS "inTransitAt",
+      p.delivered_at AS "deliveredAt",
+      p.delivered_by_id AS "deliveredById",
+      CASE WHEN du.id IS NOT NULL THEN json_build_object('id', du.id, 'userCode', du.user_code, 'name', du.name) ELSE NULL END AS "deliveredBy",
+      p.cancelled_at AS "cancelledAt",
+      p.cancelled_by_id AS "cancelledById",
+      p.cancel_reason AS "cancelReason",
+      p.created_by_id AS "createdById",
+      CASE WHEN cu.id IS NOT NULL THEN json_build_object('id', cu.id, 'userCode', cu.user_code, 'name', cu.name) ELSE NULL END AS "createdBy",
+      p.updated_by_id AS "updatedById",
+      p.version,
+      p.created_at AS "createdAt",
+      p.updated_at AS "updatedAt",
+      COALESCE((
+        SELECT json_agg(
+          json_build_object(
+            'id', pl.id,
+            'lineNo', pl.line_no,
+            'purchaseLineId', pl.purchase_line_id,
+            'productId', pl.product_id,
+            'product', CASE WHEN pr.id IS NOT NULL THEN json_build_object('id', pr.id, 'code', pr.code, 'name', pr.name, 'unit', pr.unit) ELSE NULL END,
+            'orderedQuantity', pl.ordered_quantity,
+            'unit', pl.unit,
+            'bagWeightKg', pl.bag_weight_kg,
+            'orderedWeightKg', pl.ordered_weight_kg,
+            'actualQuantity', pl.actual_quantity,
+            'actualWeightKg', pl.actual_weight_kg,
+            'varianceKg', pl.variance_kg,
+            'varianceReason', pl.variance_reason
+          ) ORDER BY pl.line_no ASC
+        )
+        FROM pickup_lines pl
+        LEFT JOIN products pr ON pr.id = pl.product_id
+        WHERE pl.pickup_id = p.id
+      ), '[]'::json) AS lines,
+      COUNT(*) OVER()::int AS _total
+    FROM pickups p
+    LEFT JOIN purchases pur ON pur.id = p.purchase_id
+    LEFT JOIN parties v ON v.id = p.vendor_id
+    LEFT JOIN warehouses w ON w.id = p.warehouse_id
+    LEFT JOIN parties tr ON tr.id = p.transporter_id
+    LEFT JOIN users cu ON cu.id = p.created_by_id
+    LEFT JOIN users du ON du.id = p.delivered_by_id
+    ${whereSql}
+    ORDER BY p.pickup_date DESC, p.created_at DESC
+    LIMIT ${limitP} OFFSET ${offsetP}
+  `;
+
+  const res = await pool.query(sql, params);
+  const total = res.rows.length > 0 ? res.rows[0]._total : 0;
+  const items = res.rows.map((r) => serializePickup(r));
+  return { items, total, page, pageSize };
 }
 
 async function getPickupById(id, callerCtx = { canViewAll: true, userId: null }) {
@@ -926,38 +1007,61 @@ async function deliverPickup(id, data, { actorUserId, ip = null, requestId = nul
       lineComputations.map((c) => ({ warehouseId: pickup.warehouseId, productId: c.pickupLine.productId }))
     );
 
-    for (const item of lineComputations) {
-      await tx.pickupLine.update({
-        where: { id: item.pickupLine.id },
-        data: {
-          actualQuantity: formatQty(item.actualQty),
-          actualWeightKg: formatQty(item.actualWtKg),
-          varianceKg: formatQty(item.lineVarianceKg),
-          varianceReason: item.varianceReason,
-        },
-      });
+    // 1. Bulk-update all pickup lines in ONE SQL query instead of N sequential updates
+    const lineUpdatesPayload = lineComputations.map((item) => ({
+      id: item.pickupLine.id,
+      actual_quantity: formatQty(item.actualQty),
+      actual_weight_kg: formatQty(item.actualWtKg),
+      variance_kg: formatQty(item.lineVarianceKg),
+      variance_reason: item.varianceReason || null,
+    }));
+    await tx.$executeRaw`
+      UPDATE "pickup_lines" AS pl
+      SET
+        "actual_quantity" = v.actual_quantity::numeric(14,3),
+        "actual_weight_kg" = v.actual_weight_kg::numeric(14,3),
+        "variance_kg" = v.variance_kg::numeric(14,3),
+        "variance_reason" = v.variance_reason
+      FROM jsonb_to_recordset(${JSON.stringify(lineUpdatesPayload)}::jsonb) AS v(
+        id uuid,
+        actual_quantity text,
+        actual_weight_kg text,
+        variance_kg text,
+        variance_reason text
+      )
+      WHERE pl."id" = v.id
+    `;
 
-      if (item.actualWtKg.gt(0) && settings.inventory.enabled !== false) {
-        await stockService.postMovement(
-          tx,
-          {
-            postingKey: `PICKUP:${pickup.id}:RECEIPT:${item.pickupLine.id}`,
-            movementDate: deliveryDateStr,
-            warehouseId: pickup.warehouseId,
-            productId: item.pickupLine.productId,
-            movementType: 'PICKUP_RECEIPT',
-            enteredQuantity: formatQty(item.actualQty),
-            enteredUnit: item.pickupLine.unit,
-            bagWeightKg: item.pickupLine.bagWeightKg ? String(item.pickupLine.bagWeightKg) : null,
-            sourceType: 'PICKUP',
-            sourceId: pickup.id,
-            sourceLineId: item.pickupLine.id,
-            sourceNumber: pickup.pickupNumber,
-            reason: `Pickup delivery receipt (${pickup.pickupNumber})`,
-            createdById: actorUserId,
-          },
-          { ip, requestId }
-        );
+    // 2. Bulk-insert all PICKUP_RECEIPT stock movements in ONE createMany (PostgreSQL AFTER INSERT
+    // trigger maintains stock_balances atomically in this exact same transaction).
+    if (settings.inventory.enabled !== false) {
+      const movementsToInsert = lineComputations
+        .filter((item) => item.actualWtKg.gt(0))
+        .map((item) => ({
+          movementDate: deliveryDateParsed,
+          warehouseId: pickup.warehouseId,
+          productId: item.pickupLine.productId,
+          quantityKg: formatQty(item.actualWtKg),
+          movementType: 'PICKUP_RECEIPT',
+          enteredQuantity: formatQty(item.actualQty),
+          enteredUnit: String(item.pickupLine.unit || 'KG').trim().toUpperCase(),
+          sourceType: 'PICKUP',
+          sourceId: pickup.id,
+          sourceLineId: item.pickupLine.id,
+          sourceNumber: pickup.pickupNumber,
+          postingKey: `PICKUP:${pickup.id}:RECEIPT:${item.pickupLine.id}`,
+          reversesMovementId: null,
+          reason: `Pickup delivery receipt (${pickup.pickupNumber})`,
+          createdById: actorUserId,
+        }));
+
+      if (movementsToInsert.length > 0) {
+        const allowNegative = Boolean(settings.inventory.allowNegativeStock);
+        await tx.$executeRaw`SELECT set_config('app.allow_negative_stock', ${allowNegative ? 'on' : 'off'}, true)`;
+        await tx.stockMovement.createMany({
+          data: movementsToInsert,
+          skipDuplicates: true,
+        });
       }
     }
 
@@ -1498,73 +1602,84 @@ async function getPurchaseReceiptSummary(purchaseId) {
 /**
  * Pickup history & summary endpoints (by person, vehicle, vendor, product).
  */
-async function getPickupsSummary(query = {}) {
-  const fromDate = query.from ? parseCalendarDate(query.from) : null;
-  const toDate = query.to ? parseCalendarDate(query.to) : null;
-  const where = {};
-  if (query.warehouseId) where.warehouseId = query.warehouseId;
-  if (fromDate || toDate) {
-    where.pickupDate = {};
-    if (fromDate) where.pickupDate.gte = fromDate;
-    if (toDate) where.pickupDate.lte = toDate;
+async function getPickupsSummary(query = {}, callerCtx = { canViewAll: true, userId: null }) {
+  const conditions = [];
+  const params = [];
+  const addParam = (val) => {
+    params.push(val);
+    return `$${params.length}`;
+  };
+
+  if (!callerCtx.canViewAll || query.scope === 'mine') {
+    conditions.push(`created_by_id = ${addParam(callerCtx.userId)}::uuid`);
   }
-
-  const todayStr = getTodayIstDateString();
-  const [byStatusRows, overdueCount, varianceFlaggedCount, byPersonRows, byVehicleRows] = await Promise.all([
-    prisma.pickup.groupBy({
-      by: ['status'],
-      where,
-      _count: { id: true },
-      _sum: { orderedWeightKg: true, actualWeightKg: true },
-    }),
-    prisma.pickup.count({
-      where: {
-        ...where,
-        status: { in: ['PENDING', 'PICKED_UP', 'IN_TRANSIT'] },
-        expectedDeliveryDate: { lt: parseCalendarDate(todayStr) },
-      },
-    }),
-    prisma.pickup.count({
-      where: { ...where, varianceFlag: true },
-    }),
-    prisma.pickup.groupBy({
-      by: ['pickupPersonName'],
-      where,
-      _count: { id: true },
-      _sum: { orderedWeightKg: true, actualWeightKg: true },
-      orderBy: { _count: { id: 'desc' } },
-      take: 20,
-    }),
-    prisma.pickup.groupBy({
-      by: ['vehicleNumber'],
-      where: { ...where, vehicleNumber: { not: null } },
-      _count: { id: true },
-      _sum: { orderedWeightKg: true, actualWeightKg: true },
-      orderBy: { _count: { id: 'desc' } },
-      take: 20,
-    }),
-  ]);
-
-  const counts = { PENDING: 0, PICKED_UP: 0, IN_TRANSIT: 0, DELIVERED: 0, CANCELLED: 0 };
-  for (const r of byStatusRows) {
-    counts[r.status] = r._count.id;
+  if (query.warehouseId) conditions.push(`warehouse_id = ${addParam(query.warehouseId)}::uuid`);
+  if (query.from && parseCalendarDate(query.from)) {
+    conditions.push(`pickup_date >= ${addParam(query.from)}::date`);
   }
+  if (query.to && parseCalendarDate(query.to)) {
+    conditions.push(`pickup_date <= ${addParam(query.to)}::date`);
+  }
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const todayP = addParam(getTodayIstDateString());
 
+  // Single SQL aggregate round-trip replacing 5 separate Prisma groupBy/count queries
+  const sql = `
+    WITH filtered AS (
+      SELECT status, expected_delivery_date, variance_flag, pickup_person_name, vehicle_number, ordered_weight_kg, actual_weight_kg
+      FROM pickups
+      ${whereSql}
+    )
+    SELECT
+      (SELECT json_build_object(
+        'PENDING', COUNT(*) FILTER (WHERE status = 'PENDING')::int,
+        'PICKED_UP', COUNT(*) FILTER (WHERE status = 'PICKED_UP')::int,
+        'IN_TRANSIT', COUNT(*) FILTER (WHERE status = 'IN_TRANSIT')::int,
+        'DELIVERED', COUNT(*) FILTER (WHERE status = 'DELIVERED')::int,
+        'CANCELLED', COUNT(*) FILTER (WHERE status = 'CANCELLED')::int
+      ) FROM filtered) AS "countsByStatus",
+      (SELECT COUNT(*)::int FROM filtered WHERE status IN ('PENDING', 'PICKED_UP', 'IN_TRANSIT') AND expected_delivery_date < ${todayP}::date) AS "overdueCount",
+      (SELECT COUNT(*)::int FROM filtered WHERE variance_flag = true) AS "varianceFlaggedCount",
+      COALESCE((
+        SELECT json_agg(row_to_json(t)) FROM (
+          SELECT pickup_person_name AS "pickupPersonName", COUNT(*)::int AS "pickupCount",
+                 COALESCE(SUM(ordered_weight_kg), 0) AS "orderedWeightKg",
+                 COALESCE(SUM(actual_weight_kg), 0) AS "actualWeightKg"
+          FROM filtered
+          GROUP BY pickup_person_name
+          ORDER BY COUNT(*) DESC
+          LIMIT 20
+        ) t
+      ), '[]'::json) AS "byPerson",
+      COALESCE((
+        SELECT json_agg(row_to_json(v)) FROM (
+          SELECT vehicle_number AS "vehicleNumber", COUNT(*)::int AS "pickupCount",
+                 COALESCE(SUM(ordered_weight_kg), 0) AS "orderedWeightKg",
+                 COALESCE(SUM(actual_weight_kg), 0) AS "actualWeightKg"
+          FROM filtered
+          WHERE vehicle_number IS NOT NULL
+          GROUP BY vehicle_number
+          ORDER BY COUNT(*) DESC
+          LIMIT 20
+        ) v
+      ), '[]'::json) AS "byVehicle"
+  `;
+
+  const res = await pool.query(sql, params);
+  const row = res.rows[0] || {};
   return {
-    countsByStatus: counts,
-    overdueCount,
-    varianceFlaggedCount,
-    byPerson: byPersonRows.map((r) => ({
-      pickupPersonName: r.pickupPersonName,
-      pickupCount: r._count.id,
-      orderedWeightKg: formatQty(r._sum.orderedWeightKg || 0),
-      actualWeightKg: formatQty(r._sum.actualWeightKg || 0),
+    countsByStatus: row.countsByStatus || { PENDING: 0, PICKED_UP: 0, IN_TRANSIT: 0, DELIVERED: 0, CANCELLED: 0 },
+    overdueCount: row.overdueCount || 0,
+    varianceFlaggedCount: row.varianceFlaggedCount || 0,
+    byPerson: (row.byPerson || []).map((r) => ({
+      ...r,
+      orderedWeightKg: formatQty(r.orderedWeightKg || 0),
+      actualWeightKg: formatQty(r.actualWeightKg || 0),
     })),
-    byVehicle: byVehicleRows.map((r) => ({
-      vehicleNumber: r.vehicleNumber,
-      pickupCount: r._count.id,
-      orderedWeightKg: formatQty(r._sum.orderedWeightKg || 0),
-      actualWeightKg: formatQty(r._sum.actualWeightKg || 0),
+    byVehicle: (row.byVehicle || []).map((r) => ({
+      ...r,
+      orderedWeightKg: formatQty(r.orderedWeightKg || 0),
+      actualWeightKg: formatQty(r.actualWeightKg || 0),
     })),
   };
 }

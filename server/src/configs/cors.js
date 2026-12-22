@@ -11,6 +11,7 @@ const corsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
+  maxAge: 86400, // Cache CORS preflight OPTIONS responses (browsers cap at 2h-24h)
 };
 
 module.exports = { corsOptions };

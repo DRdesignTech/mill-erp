@@ -13,7 +13,7 @@ const {
   isSummaryRow,
   sanitizeFormulaCellText,
 } = require('./valueNormalizer');
-const { loadMatcherContext } = require('./importMatcher');
+const { loadMatcherContext, ensureProductForImportRow } = require('./importMatcher');
 const {
   getImportSettings,
   loadHistoricalProductRates,
@@ -25,7 +25,7 @@ const {
 
 const IMPORT_JOB_TYPE = 'PURCHASE_IMPORT_PROCESS';
 const WORKER_TX_OPTS = { maxWait: 10000, timeout: 60000 };
-const DOC_SHEET_NAME_REGEX = /^(instructions?|guide|help|readme|notes?)$/i;
+const DOC_SHEET_NAME_REGEX = /^(instructions?|guide|help|readme|notes?|summary|dashboard|overview|charts?|index|cover|pivot)$/i;
 
 async function syncBatchStatus(tx, batchId) {
   const files = await tx.purchaseImportFile.findMany({
@@ -261,11 +261,11 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
     return { sheet, detection };
   });
 
-  // Ignore non-data helper tabs (e.g. "Instructions") when at least one mapped data sheet exists
-  const mappedDataSheets = sheetDetections.filter(
-    (sd) => !DOC_SHEET_NAME_REGEX.test(String(sd.sheet.sheetName || '').trim()) || sd.detection.headerScore > 0
+  // Ignore non-data helper tabs (e.g. "Instructions", "Guide", "Readme") when at least one non-helper sheet exists
+  const nonDocSheets = sheetDetections.filter(
+    (sd) => !DOC_SHEET_NAME_REGEX.test(String(sd.sheet.sheetName || '').trim())
   );
-  const activeSheetDetections = mappedDataSheets.length > 0 ? mappedDataSheets : sheetDetections;
+  const activeSheetDetections = nonDocSheets.length > 0 ? nonDocSheets : sheetDetections;
 
   const sheetsNeedingMapping = activeSheetDetections.filter((sd) => sd.detection.needsMapping);
   const detectedHeaderInfo = {
@@ -343,7 +343,7 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
 
   const effectiveGroupingMode = effectiveGroupingOverride
     || preferredTemplate?.groupingMode
-    || 'PER_ROW';
+    || 'BY_VENDOR_DATE';
 
   const stagedSkippedRows = [];
   const rowDrafts = [];
@@ -424,6 +424,15 @@ async function processPurchaseImportFileJob(job = {}, { touchHeartbeat } = {}) {
         explicitDefaultVendorId,
         explicitDefaultDate,
       });
+
+      const autoProd = await ensureProductForImportRow(prisma, mappedInput, {
+        matcherCtx,
+        actorUserId: fileRec.uploadedById || null,
+        fileId,
+      });
+      if (autoProd.created && autoProd.product) {
+        mappedInput.productId = autoProd.product.id;
+      }
 
       const validated = await validateStagedRowData(prisma, mappedInput, {
         matcherCtx,

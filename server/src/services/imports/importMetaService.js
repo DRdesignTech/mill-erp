@@ -53,7 +53,7 @@ async function createTemplate(data, { actorUserId, ip = null, requestId = null }
         headerRow: data.headerRow || 1,
         columnMap: data.columnMap,
         dateFormat: data.dateFormat || 'DMY',
-        groupingMode: data.groupingMode || 'PER_ROW',
+        groupingMode: data.groupingMode || 'BY_VENDOR_DATE',
         defaultUnit: data.defaultUnit || null,
         rateUnitDefault: data.rateUnitDefault || null,
         vendorSource: data.vendorSource || 'COLUMN',

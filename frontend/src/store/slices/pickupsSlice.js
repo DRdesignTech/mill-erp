@@ -142,6 +142,9 @@ const pickupsSlice = createSlice({
           state.historyByDimension[dimension] = items || [];
         }
       })
+      .addCase(fetchPurchaseReceiptSummaryThunk.pending, (state) => {
+        state.purchaseReceiptSummary = null;
+      })
       .addCase(fetchPurchaseReceiptSummaryThunk.fulfilled, (state, action) => {
         state.purchaseReceiptSummary = action.payload;
       })
