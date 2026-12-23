@@ -1,13 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router';
-import { LuUpload, LuEye, LuSlidersHorizontal, LuDownload, LuRefreshCw, LuBan, LuFileSpreadsheet } from 'react-icons/lu';
+import { LuUpload, LuEye, LuSlidersHorizontal, LuDownload, LuRefreshCw, LuBan, LuFileSpreadsheet, LuTrash2 } from 'react-icons/lu';
 import {
   fetchImportBatchesThunk,
   downloadImportFileOriginalThunk,
   downloadImportFileErrorReportThunk,
   reprocessImportFileThunk,
   cancelImportFileThunk,
+  deleteImportFileThunk,
 } from '@/store/thunks/purchaseImportThunks';
 import { pushToast } from '@/store/actions';
 import { formatDateTime } from '@/utils/formatters';
@@ -20,15 +21,18 @@ import DataTable from '@/components/shared/DataTable';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 export default function UploadHistoryPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { canAny } = usePermission();
+  const { canAny, isOwner } = usePermission();
   const batches = useSelector((state) => state.purchaseImports.batches);
   const loading = useSelector((state) => state.purchaseImports.loading);
   const { filters, setFilter, resetFilters } = useTableFilters({ status: 'ALL', pageSize: 10 });
   const [busyId, setBusyId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadBatches = () => {
     dispatch(fetchImportBatchesThunk({ pageSize: 50 }));
@@ -198,6 +202,16 @@ export default function UploadHistoryPage() {
                 }}
               />
             )}
+          {isOwner && r.rawStatus === 'CANCELLED' && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5 text-danger hover:bg-danger/10"
+              icon={LuTrash2}
+              title="Delete Cancelled Import (Super Admin Only)"
+              onClick={() => setDeleteTarget(r)}
+            />
+          )}
           {canAny(['imports.view', 'imports.purchases.download']) && (
             <>
               <Button
@@ -281,6 +295,29 @@ export default function UploadHistoryPage() {
         onRowClick={(r) =>
           navigate(r.rawStatus === 'NEEDS_MAPPING' ? `/purchase-imports/${r.id}/mapping` : `/purchase-imports/${r.id}/review`)
         }
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        loading={deleting}
+        title="Delete Cancelled Import File?"
+        message={`Permanently delete "${deleteTarget?.fileName || 'this file'}" (${deleteTarget?.batchNumber || ''}) and all its staged rows? This cannot be undone.`}
+        confirmLabel="Delete Permanently"
+        confirmVariant="danger"
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleting(true);
+          try {
+            await dispatch(deleteImportFileThunk(deleteTarget.id)).unwrap();
+            setDeleteTarget(null);
+            loadBatches();
+          } catch (err) {
+            dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to delete cancelled import file.' }));
+          } finally {
+            setDeleting(false);
+          }
+        }}
       />
     </div>
   );

@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { LuPlus, LuFactory } from 'react-icons/lu';
 import { productsSelectors, warehousesSelectors } from '@/store/slices/mastersSlice';
 import { fetchProductsThunk, fetchWarehousesThunk } from '@/store/thunks/masterThunks';
+import { fetchStockByWarehouseThunk } from '@/store/thunks/inventoryThunks';
 import { fetchProductionBatchesThunk, saveProductionBatchThunk } from '@/store/slices/inventorySlice';
 import { TODAY_ISO } from '@/utils/constants';
 import { formatDate } from '@/utils/formatters';
@@ -20,6 +21,7 @@ import Badge from '@/components/ui/Badge';
 export default function ProductionBatchesPage() {
   const dispatch = useDispatch();
   const batches = useSelector((state) => state.inventory.productionBatches);
+  const byWarehouse = useSelector((state) => state.inventory.byWarehouse || []);
   const loading = useSelector((state) => state.inventory.loading);
   const products = useSelector(productsSelectors.selectAll);
   const warehouses = useSelector(warehousesSelectors.selectAll);
@@ -30,13 +32,14 @@ export default function ProductionBatchesPage() {
   const [form, setForm] = useState({
     date: TODAY_ISO,
     warehouseId: '',
+    finishedWarehouseId: '',
     rawProductId: '',
-    rawInputKg: '4000',
+    rawInputKg: '',
     finishedProductId: '',
-    finishedOutputKg: '2680',
-    branKg: '320',
-    huskKg: '600',
-    brokenKg: '280',
+    finishedOutputKg: '',
+    branKg: '',
+    huskKg: '',
+    brokenKg: '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
@@ -48,9 +51,45 @@ export default function ProductionBatchesPage() {
   }, [dispatch, warehouses.length, products.length]);
 
   const effectiveWarehouseId = form.warehouseId || warehouses[0]?.id || '';
-  const effectiveRawProductId = form.rawProductId || products[0]?.id || '';
-  const effectiveFinishedProductId =
-    form.finishedProductId || products[1]?.id || products[0]?.id || '';
+  const effectiveTargetWarehouseId = form.finishedWarehouseId || effectiveWarehouseId;
+
+  // Load live stock whenever From Godown changes or modal opens
+  useEffect(() => {
+    if (!effectiveWarehouseId) return;
+    dispatch(
+      fetchStockByWarehouseThunk({
+        warehouseId: effectiveWarehouseId,
+        nonZeroOnly: 'true',
+        pageSize: 100,
+      })
+    );
+  }, [dispatch, effectiveWarehouseId, open]);
+
+  // Merge duplicate rows of the same product inside the selected From Godown
+  const mergedRawStock = useMemo(() => {
+    const map = new Map();
+    for (const row of byWarehouse) {
+      if (row.warehouseId !== effectiveWarehouseId) continue;
+      const qtyKg = Number(row.quantityKg ?? 0);
+      if (!Number.isFinite(qtyKg) || qtyKg <= 0) continue;
+      const pid = row.productId || row.product?.id;
+      if (!pid) continue;
+      const prodMeta = products.find((p) => p.id === pid);
+      const name = row.product?.name || prodMeta?.name || 'Unnamed Product';
+      const existing = map.get(pid) || { productId: pid, name, totalKg: 0 };
+      existing.totalKg += qtyKg;
+      map.set(pid, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [byWarehouse, effectiveWarehouseId, products]);
+
+  const selectedRawStock = useMemo(
+    () => mergedRawStock.find((p) => p.productId === form.rawProductId) || null,
+    [mergedRawStock, form.rawProductId]
+  );
+
+  const effectiveRawProductId = selectedRawStock ? selectedRawStock.productId : '';
+  const effectiveFinishedProductId = form.finishedProductId || '';
 
   const rawIn = Number(form.rawInputKg) || 0;
   const finOut = Number(form.finishedOutputKg) || 0;
@@ -63,18 +102,38 @@ export default function ProductionBatchesPage() {
     products.find((p) => (p.name || '').toLowerCase().includes(keyword))?.id || null;
 
   const handleOpen = () => {
+    const defaultFromWh = form.warehouseId || warehouses[0]?.id || '';
     setForm((prev) => ({
       ...prev,
-      warehouseId: prev.warehouseId || warehouses[0]?.id || '',
-      rawProductId: prev.rawProductId || products[0]?.id || '',
-      finishedProductId: prev.finishedProductId || products[1]?.id || products[0]?.id || '',
+      warehouseId: defaultFromWh,
     }));
     setOpen(true);
   };
 
+  const handleFromWarehouseChange = (nextWh) => {
+    setForm((prev) => ({
+      ...prev,
+      warehouseId: nextWh,
+      rawProductId: '',
+      rawInputKg: '',
+    }));
+  };
+
+  const handleRawProductChange = (nextProductId) => {
+    const matched = mergedRawStock.find((p) => p.productId === nextProductId);
+    setForm((prev) => ({
+      ...prev,
+      rawProductId: nextProductId,
+      rawInputKg: matched ? Number(matched.totalKg.toFixed(3)).toString() : '',
+    }));
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
-    if (rawIn <= 0 || finOut <= 0) return;
+    if (rawIn <= 0 || finOut <= 0) {
+      dispatch(pushToast({ type: 'error', message: 'Enter valid raw input and finished output weights.' }));
+      return;
+    }
     if (!effectiveWarehouseId || !effectiveRawProductId || !effectiveFinishedProductId) {
       dispatch(
         pushToast({
@@ -84,6 +143,25 @@ export default function ProductionBatchesPage() {
       );
       return;
     }
+    if (selectedRawStock && rawIn > selectedRawStock.totalKg + 0.001) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          message: `Raw input weight (${rawIn} KG) exceeds available stock (${selectedRawStock.totalKg.toFixed(3)} KG) in selected godown.`,
+        })
+      );
+      return;
+    }
+    if (finOut + bpTotal > rawIn + 0.001) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          message: 'Finished output plus by-products cannot exceed raw input weight.',
+        })
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const byProducts = [
@@ -96,6 +174,7 @@ export default function ProductionBatchesPage() {
         saveProductionBatchThunk({
           batchDate: form.date,
           warehouseId: effectiveWarehouseId,
+          finishedWarehouseId: effectiveTargetWarehouseId,
           rawProductId: effectiveRawProductId,
           rawInputKg: rawIn,
           finishedProductId: effectiveFinishedProductId,
@@ -104,6 +183,15 @@ export default function ProductionBatchesPage() {
           remarks: form.remarks || null,
         })
       ).unwrap();
+
+      // Refresh live stock in source godown so raw material balance reflects the deduction immediately
+      dispatch(
+        fetchStockByWarehouseThunk({
+          warehouseId: effectiveWarehouseId,
+          nonZeroOnly: 'true',
+          pageSize: 100,
+        })
+      );
 
       dispatch(
         addActivityLog({
@@ -118,10 +206,20 @@ export default function ProductionBatchesPage() {
       dispatch(
         pushToast({
           type: 'success',
-          message: `Batch ${saved.batchNumber} recorded; raw & finished stock updated.`,
+          message: `Batch ${saved.batchNumber} recorded; raw stock reduced and finished stock updated.`,
         })
       );
-      setForm((prev) => ({ ...prev, remarks: '' }));
+      setForm((prev) => ({
+        ...prev,
+        rawProductId: '',
+        rawInputKg: '',
+        finishedProductId: '',
+        finishedOutputKg: '',
+        branKg: '',
+        huskKg: '',
+        brokenKg: '',
+        remarks: '',
+      }));
       setOpen(false);
     } catch (err) {
       dispatch(
@@ -207,11 +305,13 @@ export default function ProductionBatchesPage() {
     }),
   ];
 
+  const fromGodownName = warehouses.find((w) => w.id === effectiveWarehouseId)?.name || 'Selected Godown';
+
   return (
     <div>
       <PageHeader
         title="Milling & Production Batches"
-        subtitle="Track raw paddy/pulses issued for milling, finished goods yield, by-products (bran, husk, broken rice), and processing loss"
+        subtitle="Track raw paddy/pulses issued for milling, finished goods yield, by-products, and processing loss"
         badge={<Badge variant="info" icon={LuFactory}>Live Stock Ledger</Badge>}
         actions={<Button size="sm" icon={LuPlus} onClick={handleOpen}>New Milling Batch</Button>}
       />
@@ -233,38 +333,78 @@ export default function ProductionBatchesPage() {
 
       <Modal open={open} onClose={() => setOpen(false)} title="Record Milling Production Batch" size="lg">
         <form onSubmit={handleSave} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Batch Date"
               type="date"
+              required
               value={form.date}
               onChange={(e) => setForm({ ...form, date: e.target.value })}
             />
             <Select
-              label="Godown"
+              label="From Godown (Raw Material)"
+              required
               options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
               value={effectiveWarehouseId}
-              onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
+              onChange={(e) => handleFromWarehouseChange(e.target.value)}
+            />
+            <Select
+              label="To Godown (Finished Item)"
+              options={[
+                { value: '', label: `Same as From (${fromGodownName})` },
+                ...warehouses
+                  .filter((w) => w.id !== effectiveWarehouseId)
+                  .map((w) => ({ value: w.id, label: w.name })),
+              ]}
+              value={form.finishedWarehouseId}
+              onChange={(e) => setForm({ ...form, finishedWarehouseId: e.target.value })}
+              helperText="Optional — defaults to From Godown"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
             <Select
               label="Raw Material Issued"
-              options={products.map((p) => ({ value: p.id, label: p.name }))}
+              required
+              placeholder={
+                mergedRawStock.length === 0
+                  ? 'No stock in selected godown'
+                  : 'Select raw material'
+              }
+              options={mergedRawStock.map((p) => ({
+                value: p.productId,
+                label: `${p.name} — ${p.totalKg.toFixed(3)} KG (${(p.totalKg / 100).toFixed(2)} Qtl)`,
+              }))}
               value={effectiveRawProductId}
-              onChange={(e) => setForm({ ...form, rawProductId: e.target.value })}
+              onChange={(e) => handleRawProductChange(e.target.value)}
+              helperText={
+                mergedRawStock.length === 0
+                  ? 'This godown currently has no stocked raw material.'
+                  : selectedRawStock
+                    ? `Available (merged): ${selectedRawStock.totalKg.toFixed(3)} KG (${(selectedRawStock.totalKg / 100).toFixed(2)} Qtl)`
+                    : 'Products are filtered by selected From Godown.'
+              }
             />
             <Input
               label="Raw Input Weight (KG)"
               required
               type="number"
+              placeholder="Auto-filled on product selection"
               value={form.rawInputKg}
               onChange={(e) => setForm({ ...form, rawInputKg: e.target.value })}
+              helperText={
+                selectedRawStock && rawIn > 0
+                  ? `Remaining after batch: ${Math.max(0, selectedRawStock.totalKg - rawIn).toFixed(3)} KG`
+                  : undefined
+              }
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
             <Select
               label="Finished Product Produced"
+              required
+              placeholder="Select finished product"
               options={products.map((p) => ({ value: p.id, label: p.name }))}
               value={effectiveFinishedProductId}
               onChange={(e) => setForm({ ...form, finishedProductId: e.target.value })}
@@ -273,42 +413,52 @@ export default function ProductionBatchesPage() {
               label="Finished Output Weight (KG)"
               required
               type="number"
+              placeholder="Enter finished weight (KG)"
               value={form.finishedOutputKg}
               onChange={(e) => setForm({ ...form, finishedOutputKg: e.target.value })}
             />
           </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Bran By-Product (KG)"
               type="number"
+              placeholder="Optional"
               value={form.branKg}
               onChange={(e) => setForm({ ...form, branKg: e.target.value })}
             />
             <Input
               label="Husk By-Product (KG)"
               type="number"
+              placeholder="Optional"
               value={form.huskKg}
               onChange={(e) => setForm({ ...form, huskKg: e.target.value })}
             />
             <Input
-              label="Broken Rice (KG)"
+              label="Broken Product (KG)"
               type="number"
+              placeholder="Optional"
               value={form.brokenKg}
               onChange={(e) => setForm({ ...form, brokenKg: e.target.value })}
             />
           </div>
+
           <div className="rounded-lg bg-surface-alt p-3 text-xs flex flex-wrap justify-between gap-2">
-            <span>Estimated Milling Loss: <strong>{wastageKg.toFixed(3)} KG</strong></span>
-            <span>Finished Yield: <strong>{yieldPercent}%</strong></span>
+            <span>By-Products: <strong>{bpTotal.toFixed(1)} KG</strong></span>
+            <span>Wastage / Loss: <strong className="text-danger">{wastageKg.toFixed(1)} KG</strong></span>
+            <span>Yield: <strong className="text-accent">{yieldPercent.toFixed(1)}%</strong></span>
           </div>
+
           <Input
             label="Remarks"
+            placeholder="Optional milling notes..."
             value={form.remarks}
             onChange={(e) => setForm({ ...form, remarks: e.target.value })}
           />
+
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Complete Batch &amp; Update Stock</Button>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Record Batch</Button>
           </div>
         </form>
       </Modal>

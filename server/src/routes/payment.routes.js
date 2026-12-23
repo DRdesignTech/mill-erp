@@ -113,6 +113,18 @@ function checkCreatePaymentPermission(req, _res, next) {
   return next();
 }
 
+const allowSignedOrAuth = (req, res, next) => {
+  if (req.query?.token) return next();
+  return authenticate(req, res, (err) => {
+    if (err) return next(err);
+    return requireAnyPermission(['payments.attachments.view', 'payments.view'])(req, res, next);
+  });
+};
+
+// Signed-URL attachment preview/download (validated by HMAC token when ?token is supplied, else Bearer auth)
+router.get('/:id/attachments/:attId/preview', validate({ params: attParamSchema }), allowSignedOrAuth, paymentController.previewAttachment);
+router.get('/:id/attachments/:attId/download', validate({ params: attParamSchema }), allowSignedOrAuth, paymentController.downloadAttachment);
+
 router.use(authenticate);
 
 router.post('/', idempotency, requirePermission('payments.create'), validate({ body: createPaymentSchema }), checkCreatePaymentPermission, paymentController.createPayment);
@@ -132,7 +144,5 @@ router.get('/:id/pdf', requirePermission('payments.view'), validate({ params: id
 router.post('/:id/attachments', requireAnyPermission(['payments.attachments.upload', 'payments.create']), validate({ params: idParamSchema }), upload.single('file'), paymentController.uploadAttachment);
 router.delete('/:id/attachments/:attId', requireAnyPermission(['payments.attachments.upload', 'payments.edit', 'payments.create']), validate({ params: attParamSchema }), paymentController.deleteAttachment);
 router.get('/:id/attachments/:attId/url', requireAnyPermission(['payments.attachments.view', 'payments.view']), validate({ params: attParamSchema }), paymentController.getAttachmentUrls);
-router.get('/:id/attachments/:attId/preview', requireAnyPermission(['payments.attachments.view', 'payments.view']), validate({ params: attParamSchema }), paymentController.previewAttachment);
-router.get('/:id/attachments/:attId/download', requireAnyPermission(['payments.attachments.view', 'payments.view']), validate({ params: attParamSchema }), paymentController.downloadAttachment);
 
 module.exports = router;

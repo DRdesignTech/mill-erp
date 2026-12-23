@@ -140,6 +140,12 @@ export async function cancelImportFile(id) {
   return normalizeImportFile(file);
 }
 
+export async function deleteImportFile(id) {
+  return apiRequest(`${API_ENDPOINTS.PURCHASE_IMPORTS.FILES}/${id}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function fetchImportFileGroups(id, params = {}) {
   const qs = buildQueryString({
     page: params.page || 1,

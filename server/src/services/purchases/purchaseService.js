@@ -609,8 +609,23 @@ async function listPurchases(query = {}, callerCtx = {}) {
     }),
   ]);
 
+  const weightByPurchaseId = new Map();
+  if (rows.length > 0) {
+    const weightAggs = await prisma.purchaseLine.groupBy({
+      by: ['purchaseId'],
+      where: { purchaseId: { in: rows.map((r) => r.id) } },
+      _sum: { weightKg: true },
+    });
+    for (const agg of weightAggs) {
+      weightByPurchaseId.set(agg.purchaseId, formatQty(agg._sum?.weightKg || 0));
+    }
+  }
+
   return {
-    items: rows.map((r) => serializePurchase(r)),
+    items: rows.map((r) => ({
+      ...serializePurchase(r),
+      totalWeightKg: weightByPurchaseId.get(r.id) || '0.000',
+    })),
     meta: { page, pageSize, total },
   };
 }
@@ -1108,15 +1123,31 @@ async function cancelPurchase(
       throw new AppError('NOT_FOUND', 'Purchase voucher not found');
     }
 
-    if (existing.status === 'DRAFT' || existing.status === 'RETURNED') {
+    if (existing.status === 'DRAFT' || existing.status === 'RETURNED' || existing.status === 'PENDING_APPROVAL') {
       if (!canEditDraft && !canCancelApproved) {
-        throw new AppError('FORBIDDEN', 'Missing permission to cancel draft purchase');
+        throw new AppError('FORBIDDEN', 'Missing permission to cancel purchase');
       }
       if (!canViewAll && existing.createdById !== actorUserId) {
-        throw new AppError('FORBIDDEN', 'You can only cancel your own draft purchases');
+        throw new AppError('FORBIDDEN', 'You can only cancel your own unapproved purchases');
       }
 
-      // Close any returned approval request clean state isn't PENDING so nothing left open
+      // Close any open PENDING approval request & steps when cancelling before approval
+      const pendingReqs = await tx.approvalRequest.findMany({
+        where: { entityType: 'PURCHASE', entityId: id, status: 'PENDING' },
+        select: { id: true },
+      });
+      if (pendingReqs.length > 0) {
+        const reqIds = pendingReqs.map((r) => r.id);
+        await tx.approvalStep.updateMany({
+          where: { requestId: { in: reqIds }, status: { in: ['PENDING', 'WAITING'] } },
+          data: { status: 'SKIPPED' },
+        });
+        await tx.approvalRequest.updateMany({
+          where: { id: { in: reqIds } },
+          data: { status: 'CANCELLED', completedAt: new Date(), version: { increment: 1 } },
+        });
+      }
+
       await tx.purchase.update({
         where: { id },
         data: {
@@ -1152,7 +1183,8 @@ async function cancelPurchase(
         requestId,
       });
 
-      return getPurchaseById(id, { canViewAll: true, userId: actorUserId });
+      const { purchase, attachments } = await fetchFullPurchase(tx, id);
+      return serializePurchase(purchase, { attachments });
     }
 
     if (existing.status === 'APPROVED') {

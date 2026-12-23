@@ -13,7 +13,7 @@ import {
   LuWarehouse,
   LuArrowLeftRight,
   LuSlidersHorizontal,
-  // LuFactory,
+  LuFactory,
   LuFileText,
   LuFileDiff,
   LuReceiptIndianRupee,
@@ -65,8 +65,7 @@ export const NAV_GROUPS = [
       { label: 'Warehouses / Godowns', to: '/inventory/warehouses', icon: LuWarehouse, perm: 'inventory.edit' },
       { label: 'Inward & Outward', to: '/inventory/movements', icon: LuArrowLeftRight, perm: 'inventory.edit' },
       { label: 'Transfers & Adjustments', to: '/inventory/transfers', icon: LuSlidersHorizontal, perm: 'inventory.edit' },
-      // Hidden from UI (outside initial SOW scope) — backend kept intact
-      // { label: 'Production (Optional)', to: '/production', icon: LuFactory, perm: 'production.view' },
+      { label: 'Production / Milling', to: '/production', icon: LuFactory, perm: 'production.view' },
     ],
   },
   {
@@ -78,16 +77,16 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Payments & Accounting',
+    label: 'Payments & Accounts',
     items: [
       { label: 'Payments & Advances', to: '/payments', icon: LuCreditCard, perm: 'payments.view' },
       { label: 'Expenses', to: '/expenses', icon: LuWallet, perm: 'expenses.view' },
-      { label: 'Chart of Accounts', to: '/accounting/accounts', icon: LuListTree, perm: 'accounting.view' },
-      { label: 'Journal & Contra', to: '/accounting/vouchers', icon: LuNotebookPen, perm: 'accounting.view' },
-      { label: 'Ledgers', to: '/accounting/ledgers', icon: LuBookOpen, perm: 'accounting.view' },
-      { label: 'Books & Statements', to: '/accounting/books', icon: LuLibrary, perm: 'accounting.view' },
-      { label: 'Trial Balance, P&L, BS', to: '/accounting/statements', icon: LuScale, perm: 'accounting.view' },
-      { label: 'Bank Reconciliation', to: '/bank/statements', icon: LuLandmark, perm: 'bank.view' },
+      { label: 'Account List', to: '/accounting/accounts', icon: LuListTree, perm: 'accounting.view' },
+      { label: 'Manual Entries & Transfers', to: '/accounting/vouchers', icon: LuNotebookPen, perm: 'accounting.view' },
+      { label: 'Party & Account Statements', to: '/accounting/ledgers', icon: LuBookOpen, perm: 'accounting.view' },
+      { label: 'Daily, Cash & Bank Books', to: '/accounting/books', icon: LuLibrary, perm: 'accounting.view' },
+      { label: 'Profit & Business Summary', to: '/accounting/statements', icon: LuScale, perm: 'accounting.view' },
+      { label: 'Bank Matching', to: '/bank/statements', icon: LuLandmark, perm: 'bank.view' },
     ],
   },
   {

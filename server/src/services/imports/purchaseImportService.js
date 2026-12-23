@@ -688,6 +688,62 @@ async function cancelFile(fileId, { actorUserId, canViewAll = true, ip = null, r
   });
 }
 
+async function deleteCancelledFile(fileId, { actorUserId, actorRoleCode = null, ip = null, requestId = null }) {
+  if (actorRoleCode !== 'OW') {
+    throw new AppError('FORBIDDEN', 'Only Super Admin / Owner can delete cancelled import files');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const file = await tx.purchaseImportFile.findUnique({
+      where: { id: fileId },
+      select: { id: true, batchId: true, originalName: true, status: true },
+    });
+    if (!file) {
+      throw new AppError('NOT_FOUND', 'Import file not found');
+    }
+    if (file.status !== 'CANCELLED') {
+      throw new AppError(
+        'INVALID_STATE_TRANSITION',
+        `Only CANCELLED import files can be deleted (current status: ${file.status})`
+      );
+    }
+
+    const linkedCount = await tx.purchaseImportGroup.count({
+      where: { fileId, purchaseId: { not: null } },
+    });
+    if (linkedCount > 0) {
+      throw new AppError(
+        'INVALID_STATE_TRANSITION',
+        'Cannot delete this import file because one or more groups are already linked to purchase vouchers'
+      );
+    }
+
+    await tx.purchaseImportRow.deleteMany({ where: { fileId } });
+    await tx.purchaseImportGroup.deleteMany({ where: { fileId } });
+    await tx.purchaseImportFile.delete({ where: { id: fileId } });
+
+    const remainingFiles = await tx.purchaseImportFile.count({ where: { batchId: file.batchId } });
+    if (remainingFiles === 0) {
+      await tx.purchaseImportBatch.delete({ where: { id: file.batchId } });
+    } else {
+      await syncBatchStatus(tx, file.batchId);
+    }
+
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'PURCHASE_IMPORT_FILE_DELETED',
+      entityType: 'purchase_import_file',
+      entityId: fileId,
+      before: { originalName: file.originalName, status: file.status, batchId: file.batchId },
+      after: null,
+      ip,
+      requestId,
+    });
+
+    return { id: fileId, deleted: true, batchDeleted: remainingFiles === 0 };
+  });
+}
+
 async function listGroups(query = {}, { actorUserId, canViewAll = true } = {}) {
   const { page, pageSize, skip, take, q } = parsePagination(
     query,
@@ -1890,6 +1946,7 @@ module.exports = {
   applyMapping,
   reprocessFile,
   cancelFile,
+  deleteCancelledFile,
   listGroups,
   getGroupById,
   editRow,

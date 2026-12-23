@@ -9,5 +9,5 @@ export const storeManagerRouteConfigs = [
   { path: '/inventory/adjustments', permissionsAny: ['inventory.edit', 'inventory.adjustment.create'], Component: lazy(() => import('@/pages/storeManager/StockAdjustmentsPage')) },
   { path: '/inventory/opening', permissionsAny: ['inventory.edit', 'inventory.openingstock.post'], Component: lazy(() => import('@/pages/storeManager/StockAdjustmentsPage')) },
   // Hidden from UI (outside initial SOW scope) — backend kept intact
-  // { path: '/production', permission: 'production.view', Component: lazy(() => import('@/pages/storeManager/ProductionBatchesPage')) },
+  { path: '/production', permission: 'production.view', Component: lazy(() => import('@/pages/storeManager/ProductionBatchesPage')) },
 ];

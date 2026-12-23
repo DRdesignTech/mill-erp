@@ -124,12 +124,18 @@ async function createProductionBatch(data, { actorUserId, ip = null, requestId =
   const wastageKg = Decimal.max(0, rawIn.minus(finOut).minus(bpTotal)).toDecimalPlaces(3);
   const yieldPercent = finOut.div(rawIn).mul(100).toDecimalPlaces(2);
 
-  const [warehouse, rawProduct, finProduct] = await Promise.all([
+  const targetWarehouseId = data.finishedWarehouseId || data.warehouseId;
+
+  const [warehouse, targetWarehouse, rawProduct, finProduct] = await Promise.all([
     prisma.warehouse.findUnique({ where: { id: data.warehouseId } }),
+    targetWarehouseId !== data.warehouseId
+      ? prisma.warehouse.findUnique({ where: { id: targetWarehouseId } })
+      : Promise.resolve({ id: data.warehouseId }),
     prisma.product.findUnique({ where: { id: data.rawProductId } }),
     prisma.product.findUnique({ where: { id: data.finishedProductId } }),
   ]);
-  if (!warehouse) throw new AppError('NOT_FOUND', 'Warehouse not found');
+  if (!warehouse) throw new AppError('NOT_FOUND', 'Source warehouse not found');
+  if (!targetWarehouse) throw new AppError('NOT_FOUND', 'Destination warehouse not found');
   if (!rawProduct) throw new AppError('NOT_FOUND', 'Raw material product not found');
   if (!finProduct) throw new AppError('NOT_FOUND', 'Finished goods product not found');
 
@@ -172,7 +178,7 @@ async function createProductionBatch(data, { actorUserId, ip = null, requestId =
     await stockService.postMovement(tx, {
       postingKey: `PROD:${batch.id}:OUT`,
       movementDate: batchDateStr,
-      warehouseId: data.warehouseId,
+      warehouseId: targetWarehouseId,
       productId: data.finishedProductId,
       movementType: 'ADJUSTMENT_IN',
       enteredQuantity: finOut.toFixed(3),
@@ -193,7 +199,7 @@ async function createProductionBatch(data, { actorUserId, ip = null, requestId =
       await stockService.postMovement(tx, {
         postingKey: `PROD:${batch.id}:BP:${i}`,
         movementDate: batchDateStr,
-        warehouseId: data.warehouseId,
+        warehouseId: targetWarehouseId,
         productId: bp.productId,
         movementType: 'ADJUSTMENT_IN',
         enteredQuantity: bp.qtyKg,
@@ -213,6 +219,8 @@ async function createProductionBatch(data, { actorUserId, ip = null, requestId =
       entityId: batch.id,
       after: {
         batchNumber,
+        fromWarehouseId: data.warehouseId,
+        toWarehouseId: targetWarehouseId,
         rawInputKg: rawIn.toFixed(3),
         finishedOutputKg: finOut.toFixed(3),
         wastageKg: wastageKg.toFixed(3),

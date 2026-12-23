@@ -143,7 +143,7 @@ async function previewAttachment(req, res) {
   const { attachment, buffer } = await paymentService.readPaymentAttachment(req.params.id, req.params.attId, {
     mode: 'preview',
     token: req.query?.token || null,
-    actorUserId: req.user.id,
+    actorUserId: req.user?.id || null,
     ip: req.ip,
     requestId: req.requestId,
   });
@@ -154,7 +154,7 @@ async function downloadAttachment(req, res) {
   const { attachment, buffer } = await paymentService.readPaymentAttachment(req.params.id, req.params.attId, {
     mode: 'download',
     token: req.query?.token || null,
-    actorUserId: req.user.id,
+    actorUserId: req.user?.id || null,
     ip: req.ip,
     requestId: req.requestId,
   });

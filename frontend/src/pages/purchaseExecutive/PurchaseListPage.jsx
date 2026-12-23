@@ -91,7 +91,10 @@ export default function PurchaseListPage() {
           ...p,
           vendorName: p.vendor?.name || vendorsMap[p.vendorId]?.name || p.vendorId,
           primaryProduct: firstLine?.product?.name || firstLine?.productName || '—',
-          totalWeightKg: (p.lines || []).reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
+          totalWeightKg:
+            p.totalWeightKg !== undefined && p.totalWeightKg !== null
+              ? Number(p.totalWeightKg) || 0
+              : (p.lines || []).reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
         };
       })
       .filter((p) => {
@@ -161,6 +164,7 @@ export default function PurchaseListPage() {
       sortable: true,
       cellClassName: 'tabular-nums-slashed',
       render: (r) => `${r.totalWeightKg.toFixed(1)} KG`,
+      footer: (list) => `${list.reduce((s, r) => s + (r.totalWeightKg || 0), 0).toFixed(1)} KG`,
     }),
     purchaseCol({
       key: 'finalAmountPaise',

@@ -13,6 +13,12 @@ import { masterService } from '@/services/masterService';
 import { rupeesStringToPaise } from '@/services/accountingService';
 import { TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
+import {
+  plainAccountName,
+  plainGroupName,
+  plainVoucherType,
+  plainSideLabel,
+} from '@/utils/plainAccounting';
 import { alignCol, renderTruncated, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import PageHeader from '@/components/shared/PageHeader';
 import Tabs from '@/components/ui/Tabs';
@@ -138,23 +144,61 @@ export default function BooksPage() {
     if (!dayBook?.items) return [];
     return dayBook.items.map((e) => ({
       ...e,
+      typeLabel: plainVoucherType(e.voucherType),
       accountsSummary: (e.lines || [])
-        .map((l) => `${l.accountName}${Number(l.debit) > 0 ? ` (Dr ₹${l.debit})` : ` (Cr ₹${l.credit})`}`)
+        .map((l) => {
+          const label = plainAccountName(l.accountCode, l.accountName);
+          return `${label}${Number(l.debit) > 0 ? ` (+₹${l.debit})` : ` (−₹${l.credit})`}`;
+        })
         .join(' · '),
       amountPaise: rupeesStringToPaise(e.totalAmount),
     }));
   }, [dayBook]);
 
   const singleBookReport = tab === 'cash' ? cashBook : tab === 'bank' ? bankBook : accountStatement;
-  const singleBookRows = useMemo(() => singleBookReport?.items || [], [singleBookReport]);
+  const singleBookRows = useMemo(
+    () =>
+      (singleBookReport?.lines || singleBookReport?.items || []).map((r) => ({
+        ...r,
+        id: r.lineId || r.id,
+        typeLabel: plainVoucherType(r.voucherType),
+        counterpartyLabel: Array.isArray(r.counterAccounts)
+          ? r.counterAccounts
+              .map((c) => c.partyName || plainAccountName(c.accountCode, c.accountName || c.name || ''))
+              .filter(Boolean)
+              .join(', ') || r.partyName || '—'
+          : r.counterAccounts || r.partyName || '—',
+      })),
+    [singleBookReport]
+  );
 
-  const glGroups = useMemo(() => generalLedger?.groups || [], [generalLedger]);
+  const glGroups = useMemo(() => {
+    if (Array.isArray(generalLedger?.groups) && generalLedger.groups.length > 0) {
+      return generalLedger.groups;
+    }
+    const accounts = Array.isArray(generalLedger?.accounts) ? generalLedger.accounts : [];
+    const map = new Map();
+    for (const acc of accounts) {
+      const grp = acc.group || { id: 'other', code: 'OTHER', name: 'Other Accounts', nature: '' };
+      if (!map.has(grp.id)) {
+        map.set(grp.id, {
+          groupId: grp.id,
+          groupCode: grp.code,
+          groupName: plainGroupName(grp.code, grp.name),
+          nature: grp.nature,
+          accounts: [],
+        });
+      }
+      map.get(grp.id).accounts.push(acc);
+    }
+    return Array.from(map.values());
+  }, [generalLedger]);
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Accounting Books, General Ledger & Statements"
-        subtitle="Real-time M7 SQL-backed Day Book, Cash Book, Bank Book, General Ledger & Account Statements"
+        title="Daily, Cash & Bank Books"
+        subtitle="Simple view of money coming in, money going out, and every account balance"
         actions={
           <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadBook}>
             Refresh
@@ -169,11 +213,11 @@ export default function BooksPage() {
           setPage(1);
         }}
         tabs={[
-          { key: 'day', label: 'Day Book' },
-          { key: 'cash', label: 'Cash Book' },
+          { key: 'day', label: 'Daily Entries' },
+          { key: 'cash', label: 'Cash Book (Office Cash)' },
           { key: 'bank', label: 'Bank Book' },
-          { key: 'gl', label: 'General Ledger' },
-          { key: 'statement', label: 'Account Statements' },
+          { key: 'gl', label: 'All Account Balances' },
+          { key: 'statement', label: 'Single Account History' },
         ]}
       />
 
@@ -199,31 +243,31 @@ export default function BooksPage() {
           )}
           {tab === 'statement' && (
             <Select
-              label="Ledger Account"
+              label="Account"
               value={effectiveAccId}
               onChange={(e) => { setStmtAccId(e.target.value); setPage(1); }}
-              options={ledgerAccounts.map((a) => ({ value: a.id, label: `${a.code} — ${a.name}` }))}
+              options={ledgerAccounts.map((a) => ({ value: a.id, label: `${plainAccountName(a.code, a.name)} (${a.code})` }))}
             />
           )}
           {tab === 'day' && (
             <Select
-              label="Voucher Type"
+              label="Entry Type"
               value={voucherTypeFilter}
               onChange={(e) => { setVoucherTypeFilter(e.target.value); setPage(1); }}
               options={[
-                { value: '', label: 'All Voucher Types' },
-                { value: 'PURCHASE', label: 'Purchase' },
+                { value: '', label: 'All Types' },
+                { value: 'PURCHASE', label: 'Purchase Bill' },
                 { value: 'PURCHASE_RETURN', label: 'Purchase Return' },
-                { value: 'SALES_INVOICE', label: 'Sales Invoice' },
+                { value: 'SALES_INVOICE', label: 'Sales Bill' },
                 { value: 'SALES_RETURN', label: 'Sales Return' },
-                { value: 'RECEIPT', label: 'Receipt' },
-                { value: 'PAYMENT', label: 'Payment' },
-                { value: 'EXPENSE', label: 'Expense' },
+                { value: 'RECEIPT', label: 'Customer Payment In' },
+                { value: 'PAYMENT', label: 'Vendor Payment Out' },
+                { value: 'EXPENSE', label: 'Expense Bill' },
                 { value: 'CREDIT_NOTE', label: 'Credit Note' },
                 { value: 'DEBIT_NOTE', label: 'Debit Note' },
-                { value: 'MANUAL_JOURNAL', label: 'Manual Journal' },
-                { value: 'CONTRA', label: 'Contra' },
-                { value: 'CLOSING', label: 'Closing Entry' },
+                { value: 'MANUAL_JOURNAL', label: 'Manual Adjustment' },
+                { value: 'CONTRA', label: 'Cash ↔ Bank Transfer' },
+                { value: 'CLOSING', label: 'Year-End Closing' },
               ]}
             />
           )}
@@ -255,10 +299,10 @@ export default function BooksPage() {
           columns={[
             bookCol({ key: 'entryDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entryDate) }),
             bookCol({ key: 'entryNumber', label: 'Entry #', render: (r) => <span className="font-bold tabular-nums-slashed">{r.entryNumber}</span> }),
-            bookCol({ key: 'voucherType', label: 'Type', render: (r) => <Badge status={r.voucherType} /> }),
-            bookCol({ key: 'sourceNumber', label: 'Ref #', render: (r) => r.sourceNumber || '—' }),
-            bookCol({ key: 'narration', label: 'Narration', render: (r) => renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px]') }),
-            bookCol({ key: 'accountsSummary', label: 'Postings', render: (r) => renderTruncated(r.accountsSummary, 'max-w-[200px] xl:max-w-[340px]') }),
+            bookCol({ key: 'voucherType', label: 'What', render: (r) => <Badge tone="neutral">{r.typeLabel}</Badge> }),
+            bookCol({ key: 'sourceNumber', label: 'Bill #', render: (r) => r.sourceNumber || '—' }),
+            bookCol({ key: 'narration', label: 'Details', render: (r) => renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px]') }),
+            bookCol({ key: 'accountsSummary', label: 'Accounts Affected', render: (r) => renderTruncated(r.accountsSummary, 'max-w-[200px] xl:max-w-[340px]') }),
             bookCol({
               key: 'amountPaise',
               label: 'Amount (₹)',
@@ -285,30 +329,45 @@ export default function BooksPage() {
         <>
           {singleBookReport && (
             <Card>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                 <div>
                   <p className="text-muted">Account</p>
                   <p className="font-bold text-main">
-                    {singleBookReport.account ? `${singleBookReport.account.code} · ${singleBookReport.account.name}` : 'Cash / Bank'}
+                    {singleBookReport.account ? plainAccountName(singleBookReport.account.code, singleBookReport.account.name) : 'Cash / Bank'}
                   </p>
                 </div>
                 <div>
-                  <p className="text-muted">Opening Balance</p>
+                  <p className="text-muted">Starting Balance</p>
                   <p className="font-bold tabular-nums-slashed">
-                    {formatINR(rupeesStringToPaise(singleBookReport.openingBalance?.amount))} {singleBookReport.openingBalance?.side}
+                    {formatINR(rupeesStringToPaise(singleBookReport.openingBalance?.amount))}{' '}
+                    <span className="text-[10px] font-medium text-muted">
+                      ({plainSideLabel(singleBookReport.openingBalance?.side, tab === 'cash' || tab === 'bank' ? 'cash_bank' : 'general')})
+                    </span>
                   </p>
                 </div>
                 <div>
-                  <p className="text-muted">Period Dr / Cr</p>
-                  <p className="font-bold tabular-nums-slashed">
-                    {formatINR(rupeesStringToPaise(singleBookReport.periodTotals?.debit))} /{' '}
+                  <p className="text-muted">
+                    {tab === 'cash' || tab === 'bank' ? 'Money Received (In)' : 'Added / Debit'}
+                  </p>
+                  <p className="font-bold text-success tabular-nums-slashed">
+                    {formatINR(rupeesStringToPaise(singleBookReport.periodTotals?.debit))}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted">
+                    {tab === 'cash' || tab === 'bank' ? 'Money Paid Out' : 'Reduced / Credit'}
+                  </p>
+                  <p className="font-bold text-warning tabular-nums-slashed">
                     {formatINR(rupeesStringToPaise(singleBookReport.periodTotals?.credit))}
                   </p>
                 </div>
                 <div>
-                  <p className="text-muted">Closing Balance</p>
+                  <p className="text-muted">Remaining Balance</p>
                   <p className="font-bold text-accent tabular-nums-slashed">
-                    {formatINR(rupeesStringToPaise(singleBookReport.closingBalance?.amount))} {singleBookReport.closingBalance?.side}
+                    {formatINR(rupeesStringToPaise(singleBookReport.closingBalance?.amount))}{' '}
+                    <span className="text-[10px] font-medium text-muted">
+                      ({plainSideLabel(singleBookReport.closingBalance?.side, tab === 'cash' || tab === 'bank' ? 'cash_bank' : 'general')})
+                    </span>
                   </p>
                 </div>
               </div>
@@ -319,19 +378,33 @@ export default function BooksPage() {
             columns={[
               bookCol({ key: 'entryDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.entryDate) }),
               bookCol({ key: 'entryNumber', label: 'Entry #', render: (r) => <span className="font-bold tabular-nums-slashed">{r.entryNumber}</span> }),
-              bookCol({ key: 'voucherType', label: 'Type' }),
-              bookCol({ key: 'counterparty', label: 'Counter Account / Party', render: (r) => renderTruncated(r.counterAccounts || r.partyName || '—', 'max-w-[160px] xl:max-w-[240px]') }),
-              bookCol({ key: 'narration', label: 'Narration', render: (r) => renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px]') }),
-              bookCol({ key: 'debit', label: 'Debit (₹)', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => (Number(r.debit) > 0 ? formatINR(rupeesStringToPaise(r.debit)) : '—') }),
-              bookCol({ key: 'credit', label: 'Credit (₹)', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => (Number(r.credit) > 0 ? formatINR(rupeesStringToPaise(r.credit)) : '—') }),
+              bookCol({ key: 'voucherType', label: 'What', render: (r) => r.typeLabel }),
+              bookCol({ key: 'counterparty', label: 'Party / Account', render: (r) => renderTruncated(r.counterpartyLabel || '—', 'max-w-[160px] xl:max-w-[240px]') }),
+              bookCol({ key: 'narration', label: 'Details', render: (r) => renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px]') }),
+              bookCol({
+                key: 'debit',
+                label: tab === 'cash' || tab === 'bank' ? 'Money In' : 'Added (Dr)',
+                align: 'right',
+                cellClassName: 'tabular-nums-slashed text-success font-medium',
+                render: (r) => (Number(r.debit) > 0 ? formatINR(rupeesStringToPaise(r.debit)) : '—'),
+                footer: (list) => formatINR(list.reduce((s, r) => s + (Number(r.debit) > 0 ? rupeesStringToPaise(r.debit) : 0), 0)),
+              }),
+              bookCol({
+                key: 'credit',
+                label: tab === 'cash' || tab === 'bank' ? 'Money Out' : 'Reduced (Cr)',
+                align: 'right',
+                cellClassName: 'tabular-nums-slashed text-warning font-medium',
+                render: (r) => (Number(r.credit) > 0 ? formatINR(rupeesStringToPaise(r.credit)) : '—'),
+                footer: (list) => formatINR(list.reduce((s, r) => s + (Number(r.credit) > 0 ? rupeesStringToPaise(r.credit) : 0), 0)),
+              }),
               bookCol({
                 key: 'runningBalance',
-                label: 'Running Bal',
+                label: 'Balance Left',
                 align: 'right',
                 cellClassName: 'tabular-nums-slashed font-semibold',
                 render: (r) =>
                   r.runningBalance
-                    ? `${formatINR(rupeesStringToPaise(r.runningBalance.amount))} ${r.runningBalance.side}`
+                    ? `${formatINR(rupeesStringToPaise(r.runningBalance.amount))} (${plainSideLabel(r.runningBalance.side, tab === 'cash' || tab === 'bank' ? 'cash_bank' : 'general')})`
                     : '—',
               }),
             ]}
@@ -343,33 +416,34 @@ export default function BooksPage() {
             pageSizeOptions={[15, 25, 50, 100]}
             alwaysShowPagination
             itemLabel="lines"
+            showTotals
             exportFileName={`mill-erp-${tab}-book`}
           />
         </>
       )}
 
       {tab === 'gl' && (
-        <Card title="General Ledger Summary">
+        <Card title="All Account Balances" subtitle="Click any account name to see its full history">
           {glGroups.length === 0 ? (
-            <p className="text-xs text-muted">{loading ? 'Loading General Ledger...' : 'No active ledger balances found for this period.'}</p>
+            <p className="text-xs text-muted">{loading ? 'Loading accounts...' : 'No active balances found for this period.'}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse border border-border">
                 <thead className="bg-surface-alt">
                   <tr>
                     <th className="border border-border p-2 text-left w-20">Code</th>
-                    <th className="border border-border p-2 text-left">Account</th>
-                    <th className="border border-border p-2 text-right">Opening</th>
-                    <th className="border border-border p-2 text-right">Period Debit</th>
-                    <th className="border border-border p-2 text-right">Period Credit</th>
-                    <th className="border border-border p-2 text-right">Closing</th>
+                    <th className="border border-border p-2 text-left">Account Name</th>
+                    <th className="border border-border p-2 text-right">Starting Balance</th>
+                    <th className="border border-border p-2 text-right">Money In / Added</th>
+                    <th className="border border-border p-2 text-right">Money Out / Reduced</th>
+                    <th className="border border-border p-2 text-right">Remaining Balance</th>
                   </tr>
                 </thead>
                 <tbody>
                   {glGroups.map((grp) => [
                     <tr key={`gl-g-${grp.groupId}`} className="bg-surface-alt/60 font-semibold">
                       <td colSpan={6} className="border border-border p-2">
-                        {grp.groupCode} · {grp.groupName} ({grp.nature})
+                        {grp.groupName}
                       </td>
                     </tr>,
                     ...(grp.accounts || []).map((acc) => (
@@ -378,14 +452,14 @@ export default function BooksPage() {
                         <td className="border border-border p-2 font-medium">
                           <button
                             type="button"
-                            className="hover:text-accent hover:underline cursor-pointer"
+                            className="hover:text-accent hover:underline cursor-pointer text-left"
                             onClick={() => {
                               setStmtAccId(acc.accountId);
                               setTab('statement');
                               setPage(1);
                             }}
                           >
-                            {acc.name}
+                            {plainAccountName(acc.code, acc.name)}
                           </button>
                         </td>
                         <td className="border border-border p-2 text-right tabular-nums-slashed">

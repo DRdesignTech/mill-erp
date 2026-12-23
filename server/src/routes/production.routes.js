@@ -25,6 +25,7 @@ const createBatchSchema = z.object({
   batchDate: z.string().trim().regex(isoDateRegex, 'batchDate must be YYYY-MM-DD').optional(),
   date: z.string().trim().regex(isoDateRegex, 'date must be YYYY-MM-DD').optional(),
   warehouseId: z.string().uuid('Valid warehouseId is required'),
+  finishedWarehouseId: z.preprocess(emptyToUndefined, z.string().uuid('Valid finishedWarehouseId is required').nullable().optional()),
   rawProductId: z.string().uuid('Valid rawProductId is required'),
   rawInputKg: z.coerce.number().positive('rawInputKg must be > 0'),
   finishedProductId: z.string().uuid('Valid finishedProductId is required'),

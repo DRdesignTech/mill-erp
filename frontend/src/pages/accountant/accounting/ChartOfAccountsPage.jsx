@@ -26,6 +26,7 @@ import { rupeesStringToPaise } from '@/services/accountingService';
 import { selectFinancialStatements } from '@/store/selectors/erpSelectors';
 import { usePermission } from '@/hooks/usePermission';
 import { formatINR } from '@/utils/formatters';
+import { plainAccountName, plainGroupName } from '@/utils/plainAccounting';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -41,11 +42,11 @@ import OpeningBalancesModal from '@/components/shared/OpeningBalancesModal';
 const EMPTY_LIST = [];
 
 const NATURE_LABELS = {
-  ASSET: 'Assets',
-  LIABILITY: 'Liabilities',
-  EQUITY: 'Equity',
-  INCOME: 'Income',
-  EXPENSE: 'Expenses',
+  ASSET: 'What You Own',
+  LIABILITY: 'What You Owe',
+  EQUITY: "Owner's Money",
+  INCOME: 'Money Earned',
+  EXPENSE: 'Costs & Expenses',
 };
 
 const EMPTY_FORM = {
@@ -195,7 +196,7 @@ export default function ChartOfAccountsPage() {
           });
         return {
           key: grp.id,
-          title: `${grp.name} (${NATURE_LABELS[grp.nature] || grp.nature})`,
+          title: plainGroupName(grp.code, grp.name),
           nature: grp.nature,
           rows,
         };
@@ -317,8 +318,8 @@ export default function ChartOfAccountsPage() {
   return (
     <div>
       <PageHeader
-        title="Chart of Accounts, Cash & Bank"
-        subtitle="Account groups and ledger accounts with live balances from posted journal entries"
+        title="Account List (Cash, Bank & All Accounts)"
+        subtitle="Simple list of every account with its current balance"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadAll} disabled={loading}>
@@ -326,12 +327,12 @@ export default function ChartOfAccountsPage() {
             </Button>
             {can('accounting.openingbalances.post') && (
               <Button size="sm" variant="secondary" icon={LuScale} onClick={() => setOpeningOpen(true)}>
-                Opening Balances
+                Starting Balances
               </Button>
             )}
             {can('accounting.accounts.manage') && (
               <Button size="sm" icon={LuPlus} onClick={openCreateModal}>
-                Add Ledger Account
+                Add Account
               </Button>
             )}
           </div>
@@ -402,8 +403,8 @@ export default function ChartOfAccountsPage() {
                     <th className="py-1.5 pr-1.5 text-left w-12">Code</th>
                     <th className="py-1.5 pr-1.5 text-left">Account Name</th>
                     <th className="py-1.5 pr-1.5 text-left">Flags</th>
-                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Closing Dr</th>
-                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Closing Cr</th>
+                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Money In / Own (Dr)</th>
+                    <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Money Out / Owe (Cr)</th>
                     {hasLiveAccounts && <th className="py-1.5 pl-1.5 text-right w-20 whitespace-nowrap">Actions</th>}
                   </tr>
                 </thead>
@@ -422,20 +423,26 @@ export default function ChartOfAccountsPage() {
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(r)}
-                            title={r.name}
+                            title={`${plainAccountName(r.code, r.name)} (${r.name})`}
                             className={`text-left block w-full truncate ${r.isLive ? 'hover:text-accent hover:underline cursor-pointer' : ''}`}
                           >
-                            {r.name}
+                            {plainAccountName(r.code, r.name)}
                           </button>
                         </td>
                         <td className="py-2 pr-2">
                           <div className="flex flex-wrap gap-1">
-                            {r.isSystem && <Badge variant="info">System</Badge>}
+                            {r.isSystem && <Badge variant="info">Built-in</Badge>}
                             {r.controlType && r.controlType !== 'NONE' && (
-                              <Badge variant="success">{r.controlType}</Badge>
+                              <Badge variant="success">
+                                {r.controlType === 'DEBTORS'
+                                  ? 'Customers'
+                                  : r.controlType === 'CREDITORS'
+                                    ? 'Vendors'
+                                    : r.controlType}
+                              </Badge>
                             )}
                             {r.allowManualPosting === false && (
-                              <Badge variant="warning">No Manual JV</Badge>
+                              <Badge variant="warning">Auto Only</Badge>
                             )}
                             {r.isActive === false && <Badge variant="danger">Inactive</Badge>}
                           </div>

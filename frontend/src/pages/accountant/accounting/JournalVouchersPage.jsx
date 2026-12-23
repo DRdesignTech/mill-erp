@@ -44,18 +44,18 @@ const EMPTY_LIST = [];
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const VOUCHER_TYPE_OPTIONS = [
-  { value: '', label: 'All Voucher Types' },
-  { value: 'MANUAL_JOURNAL', label: 'Manual Journal' },
-  { value: 'CONTRA', label: 'Contra' },
-  { value: 'OPENING_BALANCE', label: 'Opening Balance' },
-  { value: 'REVERSAL', label: 'Reversal' },
-  { value: 'PURCHASE', label: 'Purchase' },
+  { value: '', label: 'All Types' },
+  { value: 'MANUAL_JOURNAL', label: 'Manual Adjustment' },
+  { value: 'CONTRA', label: 'Cash ↔ Bank Transfer' },
+  { value: 'OPENING_BALANCE', label: 'Starting Balance' },
+  { value: 'REVERSAL', label: 'Cancelled / Reversed' },
+  { value: 'PURCHASE', label: 'Purchase Bill' },
   { value: 'PURCHASE_RETURN', label: 'Purchase Return' },
-  { value: 'SALES_INVOICE', label: 'Sales Invoice' },
+  { value: 'SALES_INVOICE', label: 'Sales Bill' },
   { value: 'SALES_RETURN', label: 'Sales Return' },
-  { value: 'RECEIPT', label: 'Receipt' },
-  { value: 'PAYMENT', label: 'Payment' },
-  { value: 'EXPENSE', label: 'Expense' },
+  { value: 'RECEIPT', label: 'Customer Payment In' },
+  { value: 'PAYMENT', label: 'Vendor Payment Out' },
+  { value: 'EXPENSE', label: 'Expense Bill' },
 ];
 
 export default function JournalVouchersPage() {
@@ -430,8 +430,8 @@ export default function JournalVouchersPage() {
   return (
     <div>
       <PageHeader
-        title="Journal & Contra Vouchers"
-        subtitle="Immutable double-entry vouchers with database-enforced Debit = Credit"
+        title="Manual Entries & Cash/Bank Transfers"
+        subtitle="Record adjustments or move money between cash and bank — both sides always stay equal"
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadList} disabled={loading}>

@@ -159,16 +159,16 @@ export default function FinancialStatementsPage() {
     <div className="space-y-4">
       <div className="no-print">
         <PageHeader
-          title="Financial Statements & Stock Valuation"
-          subtitle="Live Trial Balance, Trading & P&L, Balance Sheet, and Closing Stock Valuation"
+          title="Profit & Business Summary"
+          subtitle="Easy-to-read summary of profit, what you own, what you owe, and godown stock value"
           badge={
             tab === 'trial' ? (
               <Badge tone={isTrialBalanced ? 'success' : 'danger'}>
-                {isTrialBalanced ? 'Trial Balance Balanced' : `Out of Balance (${trialBalance?.difference || 'Check'})`}
+                {isTrialBalanced ? 'All Books Match ✓' : `Mismatch (₹${trialBalance?.difference || 'Check'})`}
               </Badge>
             ) : tab === 'bs' && bsData ? (
               <Badge tone={bsData.isBalanced ? 'success' : 'danger'}>
-                {bsData.isBalanced ? 'Balance Sheet Tallies' : `Diff ₹${bsData.difference}`}
+                {bsData.isBalanced ? 'Totals Match ✓' : `Diff ₹${bsData.difference}`}
               </Badge>
             ) : null
           }
@@ -182,10 +182,10 @@ export default function FinancialStatementsPage() {
           activeTab={tab}
           onChange={setTab}
           tabs={[
-            { key: 'trial', label: 'Trial Balance (Live)' },
+            { key: 'trial', label: 'All Balances Check' },
             { key: 'pnl', label: 'Profit & Loss' },
-            { key: 'bs', label: 'Balance Sheet' },
-            { key: 'valuation', label: 'Stock Valuation' },
+            { key: 'bs', label: 'What You Own vs Owe' },
+            { key: 'valuation', label: 'Stock Value' },
             // Hidden from UI (optional/unconfirmed in SOW) — backend kept intact
             // { key: 'gst', label: 'GST Registers' },
           ]}

@@ -127,7 +127,7 @@ export default function DashboardPage() {
             ))}
           </div>
         )}
-        {roleCode === 'OW' && <OwnerDashboardWidgets metrics={filteredMetrics} />}
+        {roleCode === 'OW' && <OwnerDashboardWidgets metrics={filteredMetrics} liveWidgets={liveWidgets} liveAnalytics={liveAnalytics} />}
         {roleCode === 'AC' && <AccountantDashboardWidgets metrics={filteredMetrics} liveWidgets={liveWidgets} liveAnalytics={liveAnalytics} />}
         {roleCode === 'PM' && <PurchaseManagerDashboardWidgets metrics={filteredMetrics} />}
         {roleCode === 'PE' && <PurchaseExecDashboardWidgets metrics={filteredMetrics} />}

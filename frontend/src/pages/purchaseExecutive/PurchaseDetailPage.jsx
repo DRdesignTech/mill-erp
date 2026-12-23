@@ -69,16 +69,53 @@ export default function PurchaseDetailPage() {
   const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'duplicateSubmit'
   const [busy, setBusy] = useState(false);
   const [purchasePayments, setPurchasePayments] = useState([]);
+  const [paymentAttachments, setPaymentAttachments] = useState([]);
   const [weightDiff, setWeightDiff] = useState(null);
   const [payModal, setPayModal] = useState(false);
   const [payAmountPaise, setPayAmountPaise] = useState(0);
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [payDetails, setPayDetails] = useState({ mode: 'NEFT', transactionId: '', rrn: '', utr: '', remarks: '' });
+  const [payFiles, setPayFiles] = useState([]);
 
   const loadPurchasePayments = () => {
     if (!id) return;
-    salesFinanceService.listPurchasePayments(id).then((list) => {
-      setPurchasePayments(Array.isArray(list) ? list : []);
+    salesFinanceService.listPurchasePayments(id).then(async (list) => {
+      const rows = Array.isArray(list)
+        ? list
+        : Array.isArray(list?.settlements)
+          ? list.settlements
+          : [];
+      setPurchasePayments(rows);
+
+      // Load any payment proof attachments linked to these payments so they appear in Purchase Attachments
+      const uniquePaymentIds = Array.from(
+        new Set(rows.map((s) => s.payment?.id || s.sourceId).filter(Boolean))
+      );
+      if (uniquePaymentIds.length === 0) {
+        setPaymentAttachments([]);
+        return;
+      }
+      const collected = [];
+      await Promise.all(
+        uniquePaymentIds.map(async (pid) => {
+          try {
+            const pay = await salesFinanceService.fetchPaymentById(pid);
+            const atts = Array.isArray(pay?.attachments) ? pay.attachments : [];
+            atts.forEach((att) => {
+              collected.push({
+                ...att,
+                _paymentId: pid,
+                _paymentNumber: pay?.paymentNumber || 'Payment',
+                originalName: att.originalName || att.name || 'Payment Proof',
+                kind: att.kind || 'payment_proof',
+              });
+            });
+          } catch {
+            // Skip if user lacks permission or payment detail unavailable
+          }
+        })
+      );
+      setPaymentAttachments(collected);
     }).catch(() => {});
   };
 
@@ -245,9 +282,9 @@ export default function PurchaseDetailPage() {
             {canAny(['purchases.submit', 'purchases.create']) && isDraftOrReturned && (
               <Button size="sm" icon={LuSend} loading={busy} onClick={() => setDialog('submit')}>Submit</Button>
             )}
-            {can('purchases.create') && (
+            {/* {can('purchases.create') && (
               <Button variant="outline" size="sm" icon={LuCopy} loading={busy} onClick={handleClone}>Clone</Button>
-            )}
+            )} */}
             {can('pickups.create') && purchase.status === 'Approved' && (
               <Button variant="outline" size="sm" icon={LuTruck} onClick={() => navigate(`/pickups/new?purchaseId=${purchase.id}`)}>
                 Schedule Pickup
@@ -258,8 +295,19 @@ export default function PurchaseDetailPage() {
                 size="sm"
                 icon={LuCreditCard}
                 onClick={() => {
-                  const paidSum = purchasePayments.reduce((s, p) => s + toPaise(p.amount || p.allocatedAmount || 0), 0);
-                  setPayAmountPaise(Math.max(0, (purchase.finalAmountPaise || 0) - paidSum));
+                  const paidFromPurchase = Number(
+                    purchase.paidPaise ?? (purchase.paidAmount ? Math.round(Number(purchase.paidAmount) * 100) : 0)
+                  );
+                  const paidFromList = purchasePayments.reduce(
+                    (s, p) => s + toPaise(p.amount || p.allocatedAmount || p.settledAmount || 0),
+                    0
+                  );
+                  const remainingPaise =
+                    purchase.balancePayable !== undefined && purchase.balancePayable !== null
+                      ? toPaise(purchase.balancePayable)
+                      : Math.max(0, Number(purchase.finalAmountPaise || 0) - Math.max(paidFromPurchase, paidFromList));
+                  setPayAmountPaise(Math.max(0, remainingPaise));
+                  setPayFiles([]);
                   setPayModal(true);
                 }}
               >
@@ -303,7 +351,7 @@ export default function PurchaseDetailPage() {
               </>
             )}
             {canAny(['purchases.cancel', 'purchases.update', 'purchases.edit']) &&
-              (purchase.status === 'Approved' || isPendingApproval) && (
+              (purchase.status === 'Approved' || purchase.status === 'Draft' || purchase.status === 'Returned' || isPendingApproval) && (
                 <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>Cancel Voucher</Button>
               )}
           </div>
@@ -317,35 +365,97 @@ export default function PurchaseDetailPage() {
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-border bg-surface-alt">
-                  <th className="p-2.5 text-left">Variety</th>
-                  <th className="p-2.5 text-left">Category</th>
-                  <th className="p-2.5 text-right">Qty</th>
-                  <th className="p-2.5 text-right">Ordered (KG)</th>
-                  <th className="p-2.5 text-right">Delivered (KG)</th>
-                  <th className="p-2.5 text-right">Remaining (KG)</th>
-                  <th className="p-2.5 text-right">Rate (₹)</th>
-                  <th className="p-2.5 text-right">Amount</th>
+                  <th className="p-2.5 text-left whitespace-nowrap">Variety</th>
+                  <th className="p-2.5 text-left whitespace-nowrap">Category</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Qty</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Ordered (KG)</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Delivered (KG)</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Remaining (KG)</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Rate (₹)</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Amount</th>
+                  <th className="p-2.5 text-right whitespace-nowrap" title="Voucher-level payment allocated proportionally across lines">Paid (₹)</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Balance (₹)</th>
+                  <th className="p-2.5 text-left whitespace-nowrap">Remarks</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {(purchase.lines || []).map((l) => {
-                  const rl = (receiptSummary?.lines || []).find((r) => r.purchaseLineId === l.id);
-                  const deliveredKg = rl ? Number(rl.deliveredActualWeightKg || 0).toFixed(3) : '—';
-                  const remainingKg = rl ? Number(rl.remainingToPickWeightKg || 0).toFixed(3) : '—';
-                  return (
-                    <tr key={l.id} className="hover:bg-surface-alt/40">
-                      <td className="p-2.5 font-medium">{l.product?.name || l.productName}</td>
-                      <td className="p-2.5 text-muted">{l.product?.category?.name || l.category || '—'}</td>
-                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{l.quantity} {l.unit}</td>
-                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{Number(l.weightKg).toFixed(3)} KG</td>
-                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{deliveredKg === '—' ? '—' : `${deliveredKg} KG`}</td>
-                      <td className="p-2.5 text-right font-semibold tabular-nums-slashed whitespace-nowrap">{remainingKg === '—' ? '—' : `${remainingKg} KG`}</td>
-                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{formatINR(l.ratePaise)}</td>
-                      <td className="p-2.5 text-right font-bold tabular-nums-slashed whitespace-nowrap">{formatINR(l.amountPaise)}</td>
-                    </tr>
+                {(() => {
+                  const lines = purchase.lines || [];
+                  const subtotalPaise = lines.reduce((s, l) => s + Number(l.amountPaise || 0), 0);
+                  const voucherPaidPaise = Number(
+                    purchase.paidPaise ?? (purchase.paidAmount ? Math.round(Number(purchase.paidAmount) * 100) : 0)
                   );
-                })}
+                  const isFullyPaid = purchase.paymentStatus === 'Paid' || purchase.rawPaymentStatus === 'PAID';
+                  const cappedPaid = Math.min(voucherPaidPaise, subtotalPaise);
+                  const allocatedRows = lines.reduce(
+                    (acc, l, idx) => {
+                      const lineAmtPaise = Number(l.amountPaise || 0);
+                      let linePaidPaise = 0;
+                      if (isFullyPaid) {
+                        linePaidPaise = lineAmtPaise;
+                      } else if (cappedPaid > 0 && subtotalPaise > 0) {
+                        linePaidPaise =
+                          idx === lines.length - 1
+                            ? Math.max(0, Math.min(lineAmtPaise, cappedPaid - acc.allocated))
+                            : Math.min(lineAmtPaise, Math.round((cappedPaid * lineAmtPaise) / subtotalPaise));
+                      }
+                      acc.items.push({ line: l, lineAmtPaise, linePaidPaise, lineBalPaise: Math.max(0, lineAmtPaise - linePaidPaise) });
+                      acc.allocated += linePaidPaise;
+                      return acc;
+                    },
+                    { items: [], allocated: 0 }
+                  ).items;
+
+                  return allocatedRows.map(({ line: l, lineAmtPaise, linePaidPaise, lineBalPaise }) => {
+                    const rl = (receiptSummary?.lines || []).find((r) => r.purchaseLineId === l.id);
+                    const deliveredKg = rl ? Number(rl.deliveredActualWeightKg || 0).toFixed(3) : '—';
+                    const remainingKg = rl ? Number(rl.remainingToPickWeightKg || 0).toFixed(3) : '—';
+                    return (
+                      <tr key={l.id} className="hover:bg-surface-alt/40">
+                        <td className="p-2.5 font-medium whitespace-nowrap">{l.product?.name || l.productName}</td>
+                        <td className="p-2.5 text-muted whitespace-nowrap">{l.product?.category?.name || l.category || '—'}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{l.quantity} {l.unit}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{Number(l.weightKg).toFixed(3)} KG</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{deliveredKg === '—' ? '—' : `${deliveredKg} KG`}</td>
+                        <td className="p-2.5 text-right font-semibold tabular-nums-slashed whitespace-nowrap">{remainingKg === '—' ? '—' : `${remainingKg} KG`}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{formatINR(l.ratePaise)}</td>
+                        <td className="p-2.5 text-right font-bold tabular-nums-slashed whitespace-nowrap">{formatINR(lineAmtPaise)}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap text-success font-medium">{formatINR(linePaidPaise)}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap font-medium text-warning">{formatINR(lineBalPaise)}</td>
+                        <td className="p-2.5 text-muted max-w-[180px] truncate" title={l.remarks || ''}>{l.remarks || '—'}</td>
+                      </tr>
+                    );
+                  });
+                })()}
               </tbody>
+              {(purchase.lines || []).length > 0 && (() => {
+                const lines = purchase.lines || [];
+                const totalOrderedKg = lines.reduce((s, l) => s + Number(l.weightKg || 0), 0);
+                const totalDeliveredKg = (receiptSummary?.lines || []).reduce((s, r) => s + Number(r.deliveredActualWeightKg || 0), 0);
+                const totalRemainingKg = (receiptSummary?.lines || []).reduce((s, r) => s + Number(r.remainingToPickWeightKg || 0), 0);
+                const totalAmtPaise = lines.reduce((s, l) => s + Number(l.amountPaise || 0), 0);
+                const voucherPaidPaise = Number(
+                  purchase.paidPaise ?? (purchase.paidAmount ? Math.round(Number(purchase.paidAmount) * 100) : 0)
+                );
+                const isFullyPaid = purchase.paymentStatus === 'Paid' || purchase.rawPaymentStatus === 'PAID';
+                const totalPaidShown = isFullyPaid ? totalAmtPaise : Math.min(voucherPaidPaise, totalAmtPaise);
+                const totalBalShown = Math.max(0, totalAmtPaise - totalPaidShown);
+                return (
+                  <tfoot>
+                    <tr className="border-t-2 border-border bg-surface-alt/70 font-bold">
+                      <td className="p-2.5" colSpan={3}>Total ({lines.length} line{lines.length === 1 ? '' : 's'})</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{totalOrderedKg.toFixed(3)} KG</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{receiptSummary ? `${totalDeliveredKg.toFixed(3)} KG` : '—'}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{receiptSummary ? `${totalRemainingKg.toFixed(3)} KG` : '—'}</td>
+                      <td className="p-2.5" />
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{formatINR(totalAmtPaise)}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap text-success">{formatINR(totalPaidShown)}</td>
+                      <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap text-warning">{formatINR(totalBalShown)}</td>
+                      <td className="p-2.5" />
+                    </tr>
+                  </tfoot>
+                );
+              })()}
             </table>
           </div>
 
@@ -357,10 +467,29 @@ export default function PurchaseDetailPage() {
               <div><span className="text-muted">Commission:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.commissionPaise)}</span></div>
               <div><span className="text-muted">Other:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.otherExpensesPaise)}</span></div>
             </div>
-            <div className="font-bold text-sm">
-              <span className="text-muted mr-1.5">Net Payable:</span>
-              <span className="tabular-nums-slashed text-accent">{formatINR(purchase.finalAmountPaise)}</span>
-            </div>
+            {(() => {
+              const netTotalPaise = Number(purchase.finalAmountPaise || 0);
+              const paidTotalPaise = Number(purchase.paidPaise ?? Math.round(Number(purchase.paidAmount || 0) * 100));
+              const balanceDuePaise = Math.max(0, netTotalPaise - paidTotalPaise);
+              return (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-bold text-sm">
+                  <div>
+                    <span className="text-muted mr-1.5 text-xs font-medium">Total Bill:</span>
+                    <span className="tabular-nums-slashed text-main">{formatINR(netTotalPaise)}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted mr-1.5 text-xs font-medium">Paid:</span>
+                    <span className="tabular-nums-slashed text-success">{formatINR(paidTotalPaise)}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted mr-1.5">Balance Payable:</span>
+                    <span className={`tabular-nums-slashed ${balanceDuePaise > 0 ? 'text-accent' : 'text-success'}`}>
+                      {formatINR(balanceDuePaise)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </Card>
 
@@ -368,7 +497,7 @@ export default function PurchaseDetailPage() {
           <div className="lg:col-span-2 space-y-4">
             <JournalEntryPreview
               entries={journalLines}
-              title={purchase.journalEntry?.entryNumber ? `Posted Journal (${purchase.journalEntry.entryNumber})` : 'Accounting Journal Impact'}
+              title={purchase.journalEntry?.entryNumber ? `Accounting Summary (${purchase.journalEntry.entryNumber})` : 'Accounting Summary'}
             />
 
             <Card
@@ -458,17 +587,24 @@ export default function PurchaseDetailPage() {
             >
               <div className="[&_img]:max-h-28 [&_.grid]:grid-cols-1">
                 <AttachmentViewer
-                  attachments={attachmentsList}
-                  emptyText="No vendor bill attached."
+                  attachments={[...attachmentsList, ...paymentAttachments]}
+                  emptyText="No vendor bill or payment proof attached."
                   customGetUrl={(att) =>
-                    dispatch(downloadPurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })).unwrap()
+                    att._paymentId
+                      ? salesFinanceService.getPaymentAttachmentUrl(att._paymentId, att.id)
+                      : dispatch(downloadPurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })).unwrap()
                   }
                   onDelete={
                     canAny(['purchases.edit', 'purchases.update'])
                       ? async (att) => {
-                          await dispatch(
-                            deletePurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })
-                          ).unwrap();
+                          if (att._paymentId) {
+                            await salesFinanceService.deletePaymentAttachment(att._paymentId, att.id);
+                            loadPurchasePayments();
+                          } else {
+                            await dispatch(
+                              deletePurchaseAttachmentThunk({ purchaseId: purchase.id, attachmentId: att.id })
+                            ).unwrap();
+                          }
                         }
                       : undefined
                   }
@@ -490,7 +626,8 @@ export default function PurchaseDetailPage() {
             if (!(payAmountPaise > 0)) return;
             setBusy(true);
             try {
-              await salesFinanceService.recordPurchasePayment(purchase.id, {
+              const isCash = String(payDetails.mode || '').toUpperCase() === 'CASH';
+              const createdPayment = await salesFinanceService.recordPurchasePayment(purchase.id, {
                 paymentDate: payDate,
                 amount: (payAmountPaise / 100).toFixed(2),
                 paymentMode: salesFinanceService.toApiMode(payDetails.mode),
@@ -501,6 +638,18 @@ export default function PurchaseDetailPage() {
                 remarks: payDetails.remarks?.trim() || `Payment for ${purchase.voucherNumber}`,
                 submit: true,
               });
+              const paymentId = createdPayment?.id || createdPayment?.payment?.id;
+              if (!isCash && paymentId && payFiles.length > 0) {
+                for (const f of payFiles) {
+                  try {
+                    await salesFinanceService.uploadPaymentAttachment(paymentId, f, 'payment_proof');
+                  } catch {
+                    // Payment succeeded; report attachment failure separately below
+                    dispatch(pushToast({ type: 'warning', title: 'Attachment Upload Failed', message: `Could not upload ${f.name}.` }));
+                  }
+                }
+              }
+              setPayFiles([]);
               setPayModal(false);
               loadPurchasePayments();
               dispatch(fetchPurchaseByIdThunk(purchase.id));
@@ -517,7 +666,60 @@ export default function PurchaseDetailPage() {
             <Input label="Payment Date" required type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
             <MoneyInput label="Payment Amount" required valuePaise={payAmountPaise} onChangePaise={setPayAmountPaise} />
           </div>
-          <PaymentDetailsForm value={payDetails} onChange={setPayDetails} />
+          <PaymentDetailsForm
+            value={payDetails}
+            onChange={(next) => {
+              if (String(next?.mode || '').toUpperCase() === 'CASH') {
+                setPayFiles([]);
+              }
+              setPayDetails(next);
+            }}
+          />
+          {String(payDetails.mode || '').toUpperCase() !== 'CASH' && (
+            <div className="space-y-1.5 rounded-xl border border-dashed border-border bg-surface-alt/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-main">Payment Proof Attachment (PDF / Image)</p>
+                  <p className="text-[11px] text-muted">Optional — upload bank receipt, screenshot, or PDF proof (JPG, PNG, PDF)</p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-main hover:border-accent hover:text-accent transition-colors">
+                  <span>Choose File(s)</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      if (picked.length > 0) {
+                        setPayFiles((prev) => [...prev, ...picked]);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {payFiles.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {payFiles.map((f, idx) => (
+                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs">
+                      <span className="truncate font-medium text-main">{f.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10.5px] text-muted">{(f.size / 1024).toFixed(1)} KB</span>
+                        <button
+                          type="button"
+                          onClick={() => setPayFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-[11px] font-semibold text-danger hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setPayModal(false)}>Cancel</Button>
             <Button type="submit" loading={busy}>Record Payment</Button>
