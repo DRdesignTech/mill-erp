@@ -147,6 +147,19 @@ export const cancelImportFileThunk = createAsyncThunk(
   }
 );
 
+export const deleteImportFileThunk = createAsyncThunk(
+  'purchaseImports/deleteFile',
+  async (id, { dispatch, rejectWithValue }) => {
+    try {
+      const res = await importService.deleteImportFile(id);
+      dispatch(pushToast({ title: 'Cancelled import file deleted', variant: 'success' }));
+      return res;
+    } catch (err) {
+      return rejectError(rejectWithValue, err, 'Failed to delete cancelled import file');
+    }
+  }
+);
+
 export const fetchImportFileGroupsThunk = createAsyncThunk(
   'purchaseImports/fetchFileGroups',
   async ({ id, params = {} }, { rejectWithValue }) => {

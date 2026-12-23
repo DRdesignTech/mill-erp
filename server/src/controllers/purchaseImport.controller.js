@@ -85,6 +85,11 @@ async function cancelFile(req, res) {
   res.json({ data });
 }
 
+async function deleteFile(req, res) {
+  const data = await purchaseImportService.deleteCancelledFile(req.params.id, buildCtx(req));
+  res.json({ data });
+}
+
 async function listGroups(req, res) {
   const result = await purchaseImportService.listGroups(
     { ...req.query, fileId: req.params.id },
@@ -237,6 +242,7 @@ module.exports = {
   applyMapping,
   reprocessFile,
   cancelFile,
+  deleteFile,
   listGroups,
   getGroupById,
   editRow,

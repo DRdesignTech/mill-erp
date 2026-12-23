@@ -80,7 +80,7 @@ async function getTotalSales({ from, to, ownerUserId = null }) {
   const [invAgg, retAgg, cnAgg] = await Promise.all([
     prisma.salesInvoice.aggregate({
       where: whereInv,
-      _sum: { grandTotal: true, taxableTotal: true },
+      _sum: { grandTotal: true, taxableTotal: true, receivedAmount: true },
       _count: { _all: true },
     }),
     prisma.salesReturn.aggregate({ where: whereRet, _sum: { totalAmount: true } }),
@@ -89,6 +89,8 @@ async function getTotalSales({ from, to, ownerUserId = null }) {
 
   const gross = new Decimal(invAgg._sum.grandTotal || 0);
   const taxable = new Decimal(invAgg._sum.taxableTotal || 0);
+  const received = new Decimal(invAgg._sum.receivedAmount || 0);
+  const unpaid = Decimal.max(0, gross.minus(received));
   const returns = new Decimal(retAgg._sum.totalAmount || 0);
   const creditNotes = new Decimal(cnAgg._sum.totalAmount || 0);
   const net = gross.minus(returns).minus(creditNotes);
@@ -96,12 +98,14 @@ async function getTotalSales({ from, to, ownerUserId = null }) {
   return {
     value: formatMoney(net),
     taxableValue: formatMoney(taxable),
+    receivedAmount: formatMoney(received),
+    unpaidAmount: formatMoney(unpaid),
     grossAmount: formatMoney(gross),
     returnsAmount: formatMoney(returns),
     creditNotesAmount: formatMoney(creditNotes),
     count: invAgg._count._all,
     unit: 'INR',
-    definition: 'Approved sales invoices (grand total) minus approved sales returns and sales credit notes in period.',
+    definition: 'Approved sales invoices minus returns and credit notes. receivedAmount reflects cash-basis income actually collected.',
     drilldown: { reportKey: 'sales', filters: { from, to } },
   };
 }
@@ -118,7 +122,10 @@ async function getCustomerOutstanding({ asOn, ownerUserId = null }) {
   const asOnDt = new Date(`${asOn}T00:00:00.000Z`);
   let total = new Decimal(0);
   let overdue = new Decimal(0);
+  let upcoming = new Decimal(0);
   let openCount = 0;
+  let overdueCount = 0;
+  let upcomingCount = 0;
   const customers = new Set();
 
   for (const inv of openInvoices) {
@@ -129,17 +136,24 @@ async function getCustomerOutstanding({ asOn, ownerUserId = null }) {
       customers.add(inv.customerId);
       if (inv.dueDate && new Date(inv.dueDate) < asOnDt) {
         overdue = overdue.plus(bal);
+        overdueCount += 1;
+      } else {
+        upcoming = upcoming.plus(bal);
+        upcomingCount += 1;
       }
     }
   }
 
   return {
     value: formatMoney(total),
+    upcomingAmount: formatMoney(upcoming),
+    upcomingCount,
     overdueAmount: formatMoney(overdue),
+    overdueCount,
     openCount,
     partyCount: customers.size,
     unit: 'INR',
-    definition: 'Total unpaid balance across approved sales invoices as on date (with overdue portion).',
+    definition: 'Total unpaid balance across approved sales invoices as on date, split into upcoming (not yet due) and overdue (past due date).',
     drilldown: { reportKey: 'outstanding', filters: { partyType: 'CUSTOMER', asOn } },
   };
 }
@@ -386,15 +400,40 @@ async function getSalesPurchaseTrend({ fyStartYear, ownerUserId = null, roleCode
 async function getMonthlyIncomeExpense({ fyStartYear }) {
   const startDt = new Date(`${fyStartYear}-04-01T00:00:00.000Z`);
   const endDt = new Date(`${fyStartYear + 1}-03-31T23:59:59.999Z`);
+  const todayStr = toDateOnlyStr(new Date());
+  const todayDt = new Date(`${todayStr}T00:00:00.000Z`);
   const [invoices, expenses] = await Promise.all([
-    prisma.salesInvoice.findMany({ where: { status: 'APPROVED', invoiceDate: { gte: startDt, lte: endDt } }, select: { invoiceDate: true, grandTotal: true } }),
-    prisma.expense.findMany({ where: { status: 'APPROVED', expenseDate: { gte: startDt, lte: endDt } }, select: { expenseDate: true, totalAmount: true } }),
+    prisma.salesInvoice.findMany({
+      where: { status: 'APPROVED', invoiceDate: { gte: startDt, lte: endDt } },
+      select: { invoiceDate: true, dueDate: true, grandTotal: true, receivedAmount: true },
+    }),
+    prisma.expense.findMany({
+      where: { status: 'APPROVED', expenseDate: { gte: startDt, lte: endDt } },
+      select: { expenseDate: true, totalAmount: true },
+    }),
   ]);
   const months = buildFyMonths(fyStartYear);
-  const buckets = new Map(months.map((m) => [m, { month: m, income: new Decimal(0), expense: new Decimal(0) }]));
+  const buckets = new Map(
+    months.map((m) => [
+      m,
+      { month: m, income: new Decimal(0), upcoming: new Decimal(0), due: new Decimal(0), expense: new Decimal(0) },
+    ])
+  );
   for (const inv of invoices) {
     const key = new Date(inv.invoiceDate).toISOString().slice(0, 7);
-    if (buckets.has(key)) buckets.get(key).income = buckets.get(key).income.plus(inv.grandTotal || 0);
+    if (!buckets.has(key)) continue;
+    const b = buckets.get(key);
+    const received = new Decimal(inv.receivedAmount || 0);
+    const unpaid = Decimal.max(0, new Decimal(inv.grandTotal || 0).minus(received));
+    // Only payments actually received from customers count as realized income/profit
+    b.income = b.income.plus(received);
+    if (unpaid.gt(0)) {
+      if (inv.dueDate && new Date(inv.dueDate) < todayDt) {
+        b.due = b.due.plus(unpaid);
+      } else {
+        b.upcoming = b.upcoming.plus(unpaid);
+      }
+    }
   }
   for (const exp of expenses) {
     const key = new Date(exp.expenseDate).toISOString().slice(0, 7);
@@ -405,6 +444,8 @@ async function getMonthlyIncomeExpense({ fyStartYear }) {
     return {
       month: m,
       income: formatMoney(b.income),
+      upcoming: formatMoney(b.upcoming),
+      due: formatMoney(b.due),
       expense: formatMoney(b.expense),
       net: formatMoney(b.income.minus(b.expense)),
     };

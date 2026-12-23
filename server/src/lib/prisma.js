@@ -54,7 +54,9 @@ async function testDbConnection() {
 }
 
 async function nextVoucherNumber(tx, code, date = new Date(), startMonth = 4) {
-  const fy = getFinancialYearLabel(date, startMonth);
+  const fy = typeof date === 'string' && /^\d{2}-\d{2}$/.test(date.trim())
+    ? date.trim()
+    : getFinancialYearLabel(date, startMonth);
   const rows = await tx.$queryRaw`SELECT next_voucher_number(${code}, ${fy}) AS voucher_number`;
   return rows[0].voucher_number;
 }

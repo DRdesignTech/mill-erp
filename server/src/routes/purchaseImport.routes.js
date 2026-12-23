@@ -185,6 +185,7 @@ router.post(
   purchaseImportController.reprocessFile
 );
 router.post('/files/:id/cancel', requirePermission('imports.purchases.review'), validate({ params: uuidParam('id') }), purchaseImportController.cancelFile);
+router.delete('/files/:id', validate({ params: uuidParam('id') }), purchaseImportController.deleteFile);
 router.get('/files/:id/groups', requirePermission('imports.purchases.view'), validate({ params: uuidParam('id') }), purchaseImportController.listGroups);
 router.post(
   '/files/:id/approve-bulk',

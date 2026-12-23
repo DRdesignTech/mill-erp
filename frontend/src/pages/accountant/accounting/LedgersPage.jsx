@@ -20,6 +20,11 @@ import { usePermission } from '@/hooks/usePermission';
 import { ACCOUNT_IDS } from '@/utils/accounting';
 import { TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
+import {
+  plainAccountName,
+  plainVoucherType,
+  plainSideLabel,
+} from '@/utils/plainAccounting';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
@@ -66,6 +71,9 @@ export default function LedgersPage() {
   const [vendorId, setVendorId] = useState(urlPartyId || '');
   const [customerId, setCustomerId] = useState(urlPartyId || '');
   const [accountId, setAccountId] = useState(urlAccountId || '');
+  const [purchaseAccountId, setPurchaseAccountId] = useState('ALL');
+  const [salesAccountId, setSalesAccountId] = useState('ALL');
+  const [expenseAccountId, setExpenseAccountId] = useState('ALL');
   const [livePage, setLivePage] = useState(1);
   const [livePageSize, setLivePageSize] = useState(25);
   const [includeClosing, setIncludeClosing] = useState(false);
@@ -105,37 +113,73 @@ export default function LedgersPage() {
     [customers]
   );
 
-  const activeVendorId = vendorId || uuidCreditors[0]?.id || '';
-  const activeCustomerId = customerId || uuidCustomers[0]?.id || '';
-  const activeAccountId =
-    accountId ||
-    ledgerAccounts.find((a) => a.code === '1001')?.id ||
-    ledgerAccounts[0]?.id ||
-    '';
+  const activeVendorId = vendorId || 'ALL';
+  const activeCustomerId = customerId || 'ALL';
+  const activeAccountId = accountId || 'ALL';
 
-  const purchaseAccount = useMemo(
-    () => ledgerAccounts.find((a) => a.code === '5001'),
+  const receivableAccount = useMemo(
+    () => ledgerAccounts.find((a) => a.code === '1100'),
     [ledgerAccounts]
   );
-  const salesAccount = useMemo(
-    () => ledgerAccounts.find((a) => a.code === '4001'),
+  const payableAccount = useMemo(
+    () => ledgerAccounts.find((a) => a.code === '2001'),
+    [ledgerAccounts]
+  );
+  const purchaseAccounts = useMemo(
+    () => ledgerAccounts.filter((a) => ['5001', '5002'].includes(a.code)),
+    [ledgerAccounts]
+  );
+  const salesAccounts = useMemo(
+    () => ledgerAccounts.filter((a) => ['4001', '4002'].includes(a.code)),
+    [ledgerAccounts]
+  );
+  const expenseAccounts = useMemo(
+    () =>
+      ledgerAccounts.filter(
+        (a) =>
+          (a.group?.nature === 'EXPENSE' || ['DIR_EXP', 'IND_EXP'].includes(a.group?.code) || String(a.code || '').startsWith('5') || String(a.code || '').startsWith('6')) &&
+          !['5001', '5002'].includes(a.code)
+      ),
     [ledgerAccounts]
   );
 
   const isLiveTab =
-    (tab === 'vendor' && UUID_REGEX.test(activeVendorId)) ||
-    (tab === 'customer' && UUID_REGEX.test(activeCustomerId)) ||
-    (tab === 'general' && UUID_REGEX.test(activeAccountId)) ||
-    (tab === 'purchase' && Boolean(purchaseAccount?.id)) ||
-    (tab === 'sales' && Boolean(salesAccount?.id));
+    (tab === 'vendor' && ((activeVendorId === 'ALL' && Boolean(payableAccount?.id)) || UUID_REGEX.test(activeVendorId))) ||
+    (tab === 'customer' && ((activeCustomerId === 'ALL' && Boolean(receivableAccount?.id)) || UUID_REGEX.test(activeCustomerId))) ||
+    (tab === 'general' && (activeAccountId === 'ALL' || UUID_REGEX.test(activeAccountId))) ||
+    (tab === 'purchase' && (UUID_REGEX.test(purchaseAccountId) || purchaseAccounts.length > 0)) ||
+    (tab === 'sales' && (UUID_REGEX.test(salesAccountId) || salesAccounts.length > 0)) ||
+    (tab === 'expense' && (UUID_REGEX.test(expenseAccountId) || expenseAccounts.length > 0));
 
   const fetchActiveReport = () => {
     if (!fromDate || !toDate || !isLiveTab) return;
     let thunkPromise = null;
-    if (tab === 'vendor' && UUID_REGEX.test(activeVendorId)) {
+    if (tab === 'vendor' && activeVendorId === 'ALL' && payableAccount?.id) {
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: payableAccount.id,
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (tab === 'vendor' && UUID_REGEX.test(activeVendorId)) {
       thunkPromise = dispatch(
         fetchPartyStatementThunk({
           partyId: activeVendorId,
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (tab === 'customer' && activeCustomerId === 'ALL' && receivableAccount?.id) {
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: receivableAccount.id,
           from: fromDate,
           to: toDate,
           includeClosing: includeClosing ? 'true' : 'false',
@@ -154,25 +198,56 @@ export default function LedgersPage() {
           pageSize: livePageSize,
         })
       );
-    } else {
-      const targetAccId =
-        tab === 'purchase'
-          ? purchaseAccount?.id
-          : tab === 'sales'
-            ? salesAccount?.id
-            : activeAccountId;
-      if (UUID_REGEX.test(targetAccId)) {
-        thunkPromise = dispatch(
-          fetchLedgerReportThunk({
-            accountId: targetAccId,
-            from: fromDate,
-            to: toDate,
-            includeClosing: includeClosing ? 'true' : 'false',
-            page: livePage,
-            pageSize: livePageSize,
-          })
-        );
-      }
+    } else if (tab === 'purchase') {
+      const isAll = purchaseAccountId === 'ALL';
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: isAll ? 'ALL' : purchaseAccountId,
+          ...(isAll ? { accountIds: purchaseAccounts.map((a) => a.id).join(',') } : {}),
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (tab === 'sales') {
+      const isAll = salesAccountId === 'ALL';
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: isAll ? 'ALL' : salesAccountId,
+          ...(isAll ? { accountIds: salesAccounts.map((a) => a.id).join(',') } : {}),
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (tab === 'expense') {
+      const isAll = expenseAccountId === 'ALL';
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: isAll ? 'ALL' : expenseAccountId,
+          ...(isAll ? { accountIds: expenseAccounts.map((a) => a.id).join(',') } : {}),
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
+    } else if (activeAccountId === 'ALL' || UUID_REGEX.test(activeAccountId)) {
+      thunkPromise = dispatch(
+        fetchLedgerReportThunk({
+          accountId: activeAccountId,
+          from: fromDate,
+          to: toDate,
+          includeClosing: includeClosing ? 'true' : 'false',
+          page: livePage,
+          pageSize: livePageSize,
+        })
+      );
     }
 
     if (thunkPromise) {
@@ -186,19 +261,53 @@ export default function LedgersPage() {
   useEffect(() => {
     fetchActiveReport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, activeVendorId, activeCustomerId, activeAccountId, purchaseAccount?.id, salesAccount?.id, fromDate, toDate, includeClosing, livePage, livePageSize]);
+  }, [
+    tab,
+    activeVendorId,
+    activeCustomerId,
+    activeAccountId,
+    purchaseAccountId,
+    salesAccountId,
+    expenseAccountId,
+    receivableAccount?.id,
+    payableAccount?.id,
+    purchaseAccounts.length,
+    salesAccounts.length,
+    expenseAccounts.length,
+    fromDate,
+    toDate,
+    includeClosing,
+    livePage,
+    livePageSize,
+  ]);
 
   // Legacy M2+ fallback data (e.g. Expense Ledger or before UUIDs load)
   const fallbackFiltered = useMemo(() => {
-    if (tab === 'vendor') return postings.filter((p) => p.partyType === 'vendor' && p.partyId === activeVendorId && p.accountId === ACCOUNT_IDS.PAYABLE);
-    if (tab === 'customer') return postings.filter((p) => p.partyType === 'customer' && p.partyId === activeCustomerId && p.accountId === ACCOUNT_IDS.RECEIVABLE);
+    if (tab === 'vendor') {
+      return postings.filter(
+        (p) =>
+          p.partyType === 'vendor' &&
+          p.accountId === ACCOUNT_IDS.PAYABLE &&
+          (activeVendorId === 'ALL' || p.partyId === activeVendorId)
+      );
+    }
+    if (tab === 'customer') {
+      return postings.filter(
+        (p) =>
+          p.partyType === 'customer' &&
+          p.accountId === ACCOUNT_IDS.RECEIVABLE &&
+          (activeCustomerId === 'ALL' || p.partyId === activeCustomerId)
+      );
+    }
     if (tab === 'purchase') return postings.filter((p) => p.accountId === ACCOUNT_IDS.PURCHASE || p.accountId === ACCOUNT_IDS.PURCHASE_RETURN);
     if (tab === 'sales') return postings.filter((p) => p.accountId === ACCOUNT_IDS.SALES || p.accountId === ACCOUNT_IDS.SALES_RETURN);
     if (tab === 'expense') return postings.filter((p) => p.accountId.startsWith('acc-exp-') || p.accountId === ACCOUNT_IDS.FREIGHT_MANDI);
-    return postings.filter((p) => p.accountId === activeAccountId);
+    return activeAccountId === 'ALL' ? postings : postings.filter((p) => p.accountId === activeAccountId);
   }, [postings, tab, activeVendorId, activeCustomerId, activeAccountId]);
 
   const ledgerCol = (col) => alignCol(col, COMPACT_COL_OPTS);
+
+  const sideCtx = tab === 'vendor' ? 'vendor' : tab === 'customer' ? 'customer' : 'general';
 
   const liveColumns = [
     ledgerCol({
@@ -209,7 +318,7 @@ export default function LedgersPage() {
     }),
     ledgerCol({
       key: 'entryNumber',
-      label: 'Entry #',
+      label: 'Bill / Ref #',
       render: (r) => (
         <div className="flex flex-col">
           <span className="font-bold tabular-nums-slashed text-main">{r.entryNumber}</span>
@@ -221,25 +330,34 @@ export default function LedgersPage() {
     }),
     ledgerCol({
       key: 'voucherType',
-      label: 'Type',
+      label: 'What',
       render: (r) => (
         <div className="flex items-center gap-1">
           <Badge tone={r.isReversal ? 'warning' : 'neutral'} className={COMPACT_BADGE}>
-            {r.voucherType}
+            {plainVoucherType(r.voucherType)}
           </Badge>
           {r.isReversed && (
-            <Badge tone="danger" className={COMPACT_BADGE}>Reversed</Badge>
+            <Badge tone="danger" className={COMPACT_BADGE}>Cancelled</Badge>
           )}
         </div>
       ),
     }),
     ledgerCol({
       key: 'narration',
-      label: 'Particulars',
+      label: 'Details',
       render: (r) => (
         <div>
           {renderTruncated(r.narration, 'max-w-[160px] xl:max-w-[260px] 2xl:max-w-[340px]')}
-          {r.partyName && tab === 'general' && (
+          {r.accountName &&
+            ((tab === 'general' && activeAccountId === 'ALL') ||
+              (tab === 'purchase' && purchaseAccountId === 'ALL') ||
+              (tab === 'sales' && salesAccountId === 'ALL') ||
+              (tab === 'expense' && expenseAccountId === 'ALL')) && (
+              <span className="block text-[11px] font-medium text-accent">
+                {plainAccountName(r.accountCode, r.accountName)}
+              </span>
+            )}
+          {r.partyName && (tab === 'general' || tab === 'purchase' || tab === 'sales' || tab === 'expense' || (tab === 'vendor' && activeVendorId === 'ALL') || (tab === 'customer' && activeCustomerId === 'ALL')) && (
             <span className="block text-[11px] text-muted">
               {r.partyCode ? `${r.partyCode} · ` : ''}{r.partyName}
             </span>
@@ -249,7 +367,7 @@ export default function LedgersPage() {
     }),
     ledgerCol({
       key: 'debit',
-      label: 'Debit (₹)',
+      label: tab === 'vendor' ? 'Paid to Vendor' : tab === 'customer' ? 'Bill Amount' : 'Money In / Cost',
       align: 'right',
       cellClassName: 'tabular-nums-slashed',
       render: (r) =>
@@ -257,7 +375,7 @@ export default function LedgersPage() {
     }),
     ledgerCol({
       key: 'credit',
-      label: 'Credit (₹)',
+      label: tab === 'vendor' ? 'Bill Amount' : tab === 'customer' ? 'Received' : 'Money Out / Income',
       align: 'right',
       cellClassName: 'tabular-nums-slashed',
       render: (r) =>
@@ -265,14 +383,14 @@ export default function LedgersPage() {
     }),
     ledgerCol({
       key: 'runningBalance',
-      label: 'Balance',
+      label: 'Balance Left',
       align: 'right',
       cellClassName: 'tabular-nums-slashed font-semibold',
       render: (r) =>
         r.runningBalance ? (
           <span>
             {formatINR(rupeesStringToPaise(r.runningBalance.amount))}{' '}
-            <span className="text-[11px] text-muted">{r.runningBalance.side}</span>
+            <span className="text-[11px] text-muted">({plainSideLabel(r.runningBalance.side, sideCtx)})</span>
           </span>
         ) : (
           '—'
@@ -293,12 +411,12 @@ export default function LedgersPage() {
   return (
     <div>
       <PageHeader
-        title="Accounting Ledgers & Party Statements"
-        subtitle="Account ledgers and party control statements with SQL-computed running balances"
+        title="Party & Account Statements"
+        subtitle="Simple history of money to pay vendors, money to collect from customers, purchases, sales, and expenses"
         actions={
           isLiveTab && (
             <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={fetchActiveReport} disabled={loading}>
-              Refresh Statement
+              Refresh
             </Button>
           )
         }
@@ -313,12 +431,12 @@ export default function LedgersPage() {
         }}
         className="mb-4"
         tabs={[
-          { key: 'vendor', label: 'Vendor / Transporter Statement' },
-          { key: 'customer', label: 'Customer Statement' },
-          { key: 'general', label: 'General Ledger' },
-          { key: 'purchase', label: 'Purchase Ledger' },
-          { key: 'sales', label: 'Sales Ledger' },
-          { key: 'expense', label: 'Expense Ledger' },
+          { key: 'vendor', label: 'Vendors (To Pay)' },
+          { key: 'customer', label: 'Customers (To Collect)' },
+          { key: 'general', label: 'All Accounts' },
+          { key: 'purchase', label: 'Purchases' },
+          { key: 'sales', label: 'Sales' },
+          { key: 'expense', label: 'Expenses' },
         ]}
       />
 
@@ -334,10 +452,13 @@ export default function LedgersPage() {
                   setVendorId(e.target.value);
                   setLivePage(1);
                 }}
-                options={uuidCreditors.map((v) => ({
-                  value: v.id,
-                  label: `${v.code ? `${v.code} · ` : ''}${v.name}${v.type === 'TRANSPORTER' ? ' [Transporter]' : ''}`,
-                }))}
+                options={[
+                  { value: 'ALL', label: 'All Vendors & Transporters' },
+                  ...uuidCreditors.map((v) => ({
+                    value: v.id,
+                    label: `${v.code ? `${v.code} · ` : ''}${v.name}${v.type === 'TRANSPORTER' ? ' [Transporter]' : ''}`,
+                  })),
+                ]}
               />
             </div>
           )}
@@ -350,10 +471,13 @@ export default function LedgersPage() {
                   setCustomerId(e.target.value);
                   setLivePage(1);
                 }}
-                options={uuidCustomers.map((c) => ({
-                  value: c.id,
-                  label: `${c.code ? `${c.code} · ` : ''}${c.name}`,
-                }))}
+                options={[
+                  { value: 'ALL', label: 'All Customers' },
+                  ...uuidCustomers.map((c) => ({
+                    value: c.id,
+                    label: `${c.code ? `${c.code} · ` : ''}${c.name}`,
+                  })),
+                ]}
               />
             </div>
           )}
@@ -366,20 +490,71 @@ export default function LedgersPage() {
                   setAccountId(e.target.value);
                   setLivePage(1);
                 }}
-                options={ledgerAccounts.map((a) => ({
-                  value: a.id,
-                  label: `${a.code} — ${a.name}`,
-                }))}
+                options={[
+                  { value: 'ALL', label: 'All Accounts' },
+                  ...ledgerAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${plainAccountName(a.code, a.name)} (${a.code})`,
+                  })),
+                ]}
               />
             </div>
           )}
-          {(tab === 'purchase' || tab === 'sales' || tab === 'expense') && (
-            <div className="lg:col-span-2 text-xs text-muted pb-2">
-              {tab === 'purchase' && purchaseAccount
-                ? `Account: ${purchaseAccount.code} — ${purchaseAccount.name}`
-                : tab === 'sales' && salesAccount
-                  ? `Account: ${salesAccount.code} — ${salesAccount.name}`
-                  : 'Showing expense transactions summary.'}
+          {tab === 'purchase' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Purchase Account"
+                value={purchaseAccountId}
+                onChange={(e) => {
+                  setPurchaseAccountId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Purchase Accounts (Bought & Returned)' },
+                  ...purchaseAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${plainAccountName(a.code, a.name)} (${a.code})`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
+          {tab === 'sales' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Sales Account"
+                value={salesAccountId}
+                onChange={(e) => {
+                  setSalesAccountId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Sales Accounts (Sold & Returned)' },
+                  ...salesAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${plainAccountName(a.code, a.name)} (${a.code})`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
+          {tab === 'expense' && (
+            <div className="lg:col-span-2">
+              <Select
+                label="Select Expense Account"
+                value={expenseAccountId}
+                onChange={(e) => {
+                  setExpenseAccountId(e.target.value);
+                  setLivePage(1);
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Expenses' },
+                  ...expenseAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${plainAccountName(a.code, a.name)} (${a.code})`,
+                  })),
+                ]}
+              />
             </div>
           )}
 
@@ -411,7 +586,7 @@ export default function LedgersPage() {
               }}
               className="h-4 w-4 accent-truffle"
             />
-            Include Year-End Closing Entries (M7)
+            Include Year-End Closing Entries
           </label>
         </div>
       </Card>
@@ -444,29 +619,33 @@ export default function LedgersPage() {
           {ledgerReport && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-xs">
               <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">Opening Balance (before {formatDate(ledgerReport.from)})</span>
+                <span className="text-muted block">Starting Balance (before {formatDate(ledgerReport.from)})</span>
                 <span className="text-base font-bold text-main num mt-0.5 block">
                   {formatINR(rupeesStringToPaise(ledgerReport.openingBalance?.amount))}{' '}
-                  <Badge tone="neutral">{ledgerReport.openingBalance?.side}</Badge>
+                  <Badge tone="neutral">{plainSideLabel(ledgerReport.openingBalance?.side, sideCtx)}</Badge>
                 </span>
               </div>
               <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">Period Debit</span>
+                <span className="text-muted block">
+                  {tab === 'vendor' ? 'Total Paid to Vendor' : tab === 'customer' ? 'Total Billed to Customer' : 'Total Added / Cost'}
+                </span>
                 <span className="text-base font-bold text-main num mt-0.5 block">
                   {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.debit))}
                 </span>
               </div>
               <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">Period Credit</span>
+                <span className="text-muted block">
+                  {tab === 'vendor' ? 'Total Vendor Bills' : tab === 'customer' ? 'Total Received' : 'Total Out / Income'}
+                </span>
                 <span className="text-base font-bold text-main num mt-0.5 block">
                   {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.credit))}
                 </span>
               </div>
               <div className="rounded-xl border border-border bg-surface-alt/50 p-3">
-                <span className="text-muted block">Closing Balance (as of {formatDate(ledgerReport.to)})</span>
+                <span className="text-muted block">Remaining Balance (as of {formatDate(ledgerReport.to)})</span>
                 <span className="text-base font-bold text-main num mt-0.5 block">
                   {formatINR(rupeesStringToPaise(ledgerReport.closingBalance?.amount))}{' '}
-                  <Badge tone="info">{ledgerReport.closingBalance?.side}</Badge>
+                  <Badge tone="info">{plainSideLabel(ledgerReport.closingBalance?.side, sideCtx)}</Badge>
                 </span>
               </div>
             </div>

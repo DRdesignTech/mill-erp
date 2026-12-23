@@ -283,12 +283,10 @@ async function postEntry(tx, payload, context = {}) {
     const opSetting = await tx.appSetting.findUnique({ where: { key: 'operations' } });
     fyStartMonth = opSetting?.value?.financialYearStartMonth || 4;
   }
-  const seriesFy = getFinancialYearLabel(parsedDate, fyStartMonth);
-
-  const entryNumber = await nextVoucherNumber(tx, 'JRN', seriesFy);
+  const entryNumber = await nextVoucherNumber(tx, 'JRN', parsedDate, fyStartMonth);
   let finalSourceNumber = sourceNumber;
   if (!finalSourceNumber && sourceSeriesCode) {
-    finalSourceNumber = await nextVoucherNumber(tx, sourceSeriesCode, seriesFy);
+    finalSourceNumber = await nextVoucherNumber(tx, sourceSeriesCode, parsedDate, fyStartMonth);
   }
 
   // 5. Insert entry and lines (DB constraint trigger validates balance on commit)

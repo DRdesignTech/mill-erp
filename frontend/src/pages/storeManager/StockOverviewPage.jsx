@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigate } from 'react-router';
+import { useNavigate, useLocation } from 'react-router';
 import {
   LuPackage,
   LuTriangleAlert,
@@ -50,6 +50,7 @@ import Modal from '@/components/ui/Modal';
 
 export default function StockOverviewPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const dispatch = useDispatch();
   const { can, canAny } = usePermission();
 
@@ -68,7 +69,18 @@ export default function StockOverviewPage() {
   const warehouses = useSelector(warehousesSelectors.selectAll);
   const products = useSelector(productsSelectors.selectAll);
 
-  const [tab, setTab] = useState('overview'); // 'overview' | 'byWarehouse' | 'alerts' | 'thresholds'
+  const getInitialTab = () => {
+    const params = new URLSearchParams(location.search);
+    const tabParam = params.get('tab');
+    if (tabParam && ['overview', 'byWarehouse', 'alerts', 'thresholds'].includes(tabParam)) {
+      return tabParam;
+    }
+    if (params.get('lowOnly') === 'LOW') {
+      return 'alerts';
+    }
+    return 'overview';
+  };
+  const [tab, setTab] = useState(getInitialTab); // 'overview' | 'byWarehouse' | 'alerts' | 'thresholds'
   const [selectedWarehouse, setSelectedWarehouse] = useState(null);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
@@ -133,12 +145,17 @@ export default function StockOverviewPage() {
   const filteredOverview = useMemo(() => {
     const q = (filters.q || '').toLowerCase();
     return stockOverview.filter((r) => {
+      if (filters.lowOnly === 'LOW' && !r.isLowStock) {
+        const minKg = Number(r.minStockKg || 0);
+        const curKg = Number(r.totalKg || 0);
+        if (!(minKg > 0 && curKg < minKg)) return false;
+      }
       if (q && !(r.productName || '').toLowerCase().includes(q) && !(r.productCode || '').toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [stockOverview, filters.q]);
+  }, [stockOverview, filters.q, filters.lowOnly]);
 
   const overviewColumns = [
     alignCol({ key: 'productCode', label: 'Code', cellClassName: 'tabular-nums-slashed font-medium' }),

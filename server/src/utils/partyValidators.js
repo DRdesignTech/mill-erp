@@ -130,9 +130,17 @@ const partyVehicleSchema = z.object({
 
 function serializeBankRecord(bank, canViewUnmasked = false) {
   const { accountNumberEnc, ...safe } = bank;
+  let accountNumber = maskAccountNumber(bank.accountLast4);
+  if (canViewUnmasked && accountNumberEnc) {
+    try {
+      accountNumber = decryptSecret(accountNumberEnc);
+    } catch {
+      accountNumber = maskAccountNumber(bank.accountLast4);
+    }
+  }
   return {
     ...safe,
-    accountNumber: canViewUnmasked ? decryptSecret(accountNumberEnc) : maskAccountNumber(bank.accountLast4),
+    accountNumber,
     upiId: canViewUnmasked ? bank.upiId : null,
   };
 }

@@ -230,6 +230,10 @@ async function readAttachmentForDelivery({
   ip = null,
   requestId = null,
 }) {
+  if (!token && !actorUserId) {
+    throw new AppError('UNAUTHENTICATED', 'Authentication or signed link token is required');
+  }
+
   if (token) {
     const payload = verifySignedPayload(token, env.SIGNED_URL_SECRET);
     if (!payload) {

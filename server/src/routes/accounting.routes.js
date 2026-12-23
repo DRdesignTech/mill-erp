@@ -122,7 +122,8 @@ const openingBalanceBodySchema = z.object({
 });
 
 const ledgerReportQuerySchema = z.object({
-  accountId: z.string().uuid('Valid accountId is required'),
+  accountId: z.union([z.string().uuid('Valid accountId is required'), z.literal('ALL')]).optional().default('ALL'),
+  accountIds: z.string().trim().optional(),
   from: z.string().trim().regex(isoDateRegex, 'from must be YYYY-MM-DD'),
   to: z.string().trim().regex(isoDateRegex, 'to must be YYYY-MM-DD'),
   partyId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),

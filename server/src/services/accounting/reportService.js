@@ -29,13 +29,44 @@ function normalizeReportDateRange({ from, to }) {
 /**
  * Account Ledger / Party Statement computed via PostgreSQL aggregates and window functions.
  */
-async function getAccountLedgerReport({ accountId, from, to, partyId = null, includeClosing = false, page = 1, pageSize = 50 }) {
-  const account = await prisma.account.findUnique({
-    where: { id: accountId },
-    include: { group: { select: { id: true, code: true, name: true, nature: true } } },
-  });
-  if (!account) {
-    throw new AppError('NOT_FOUND', 'Account not found');
+async function getAccountLedgerReport({ accountId, accountIds = null, from, to, partyId = null, includeClosing = false, page = 1, pageSize = 50 }) {
+  const parsedAccountIds = typeof accountIds === 'string' && accountIds.trim()
+    ? accountIds
+        .split(',')
+        .map((id) => id.trim())
+        .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+    : Array.isArray(accountIds)
+      ? accountIds.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+      : [];
+  const hasMultiAccounts = parsedAccountIds.length > 0;
+  const isAllAccounts = !hasMultiAccounts && (!accountId || accountId === 'ALL');
+  let account = null;
+  if (hasMultiAccounts) {
+    account = {
+      id: 'MULTI',
+      code: 'GROUP',
+      name: 'Selected Ledger Accounts',
+      normalSide: 'DEBIT',
+      controlType: 'NONE',
+      group: null,
+    };
+  } else if (isAllAccounts) {
+    account = {
+      id: 'ALL',
+      code: 'ALL',
+      name: 'All Ledger Accounts',
+      normalSide: 'DEBIT',
+      controlType: 'NONE',
+      group: null,
+    };
+  } else {
+    account = await prisma.account.findUnique({
+      where: { id: accountId },
+      include: { group: { select: { id: true, code: true, name: true, nature: true } } },
+    });
+    if (!account) {
+      throw new AppError('NOT_FOUND', 'Account not found');
+    }
   }
 
   let party = null;
@@ -54,6 +85,11 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
   const sizeNum = Math.min(200, Math.max(1, Number.parseInt(pageSize, 10) || 50));
   const offset = (pageNum - 1) * sizeNum;
 
+  const accountFilterSql = hasMultiAccounts
+    ? Prisma.sql`jl."account_id" IN (${Prisma.join(parsedAccountIds.map((id) => Prisma.sql`${id}::uuid`))})`
+    : isAllAccounts
+      ? Prisma.sql`TRUE`
+      : Prisma.sql`jl."account_id" = ${accountId}::uuid`;
   const partyFilterSql = partyId
     ? Prisma.sql`AND jl."party_id" = ${partyId}::uuid`
     : Prisma.empty;
@@ -70,7 +106,7 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
     JOIN "journal_entries" je ON je."id" = jl."entry_id"
     JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
     LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
-    WHERE jl."account_id" = ${accountId}::uuid
+    WHERE ${accountFilterSql}
       ${partyFilterSql}
       AND je."entry_date" < ${fromDate}::date
       ${closingFilterSql}
@@ -89,7 +125,7 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
     JOIN "journal_entries" je ON je."id" = jl."entry_id"
     JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
     LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
-    WHERE jl."account_id" = ${accountId}::uuid
+    WHERE ${accountFilterSql}
       ${partyFilterSql}
       AND je."entry_date" >= ${fromDate}::date
       AND je."entry_date" <= ${toDate}::date
@@ -110,6 +146,9 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
         jl."debit",
         jl."credit",
         jl."narration" AS line_narration,
+        jl."account_id",
+        acc."code" AS account_code,
+        acc."name" AS account_name,
         jl."party_id",
         p."code" AS party_code,
         p."name" AS party_name,
@@ -130,11 +169,12 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
       FROM "journal_lines" jl
       JOIN "journal_entries" je ON je."id" = jl."entry_id"
       JOIN "financial_years" fy_je ON fy_je."id" = je."financial_year_id"
+      JOIN "accounts" acc ON acc."id" = jl."account_id"
       LEFT JOIN "journal_entries" je_rev ON je_rev."id" = je."reverses_entry_id"
       LEFT JOIN "parties" p ON p."id" = jl."party_id"
       LEFT JOIN "journal_entries" rev_origin ON rev_origin."id" = je."reverses_entry_id"
       LEFT JOIN "journal_entries" rev_by ON rev_by."reverses_entry_id" = je."id"
-      WHERE jl."account_id" = ${accountId}::uuid
+      WHERE ${accountFilterSql}
         ${partyFilterSql}
         AND je."entry_date" >= ${fromDate}::date
         AND je."entry_date" <= ${toDate}::date
@@ -147,6 +187,9 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
       debit::text,
       credit::text,
       line_narration,
+      account_id,
+      account_code,
+      account_name,
       party_id,
       party_code,
       party_name,
@@ -178,6 +221,9 @@ async function getAccountLedgerReport({ accountId, from, to, partyId = null, inc
     sourceNumber: r.source_number,
     narration: r.line_narration || r.entry_narration,
     entryNarration: r.entry_narration,
+    accountId: r.account_id,
+    accountCode: r.account_code,
+    accountName: r.account_name,
     partyId: r.party_id,
     partyCode: r.party_code,
     partyName: r.party_name,

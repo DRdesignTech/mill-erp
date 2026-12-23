@@ -29,14 +29,15 @@ function invalidateDashboardCache(userId = null) {
 const ROLE_WIDGETS = {
   OW: [
     'totalPurchases', 'totalSales', 'todayPurchases', 'todaySales',
-    'customerOutstanding', 'vendorOutstanding', 'todayCash', 'todayBank',
+    'customerOutstanding', 'upcomingSalesAmount', 'dueSalesAmount', 'vendorOutstanding',
+    'todayCash', 'todayBank',
     'totalStock', 'lowStockCount', 'pendingPickups', 'pendingPurchaseApprovals',
     'myPendingApprovals', 'importsNeedingReview', 'unreconciledBankItems',
   ],
   AC: [
-    'totalPurchases', 'totalSales', 'customerOutstanding', 'vendorOutstanding',
-    'todayCash', 'todayBank', 'pendingPurchaseApprovals', 'myPendingApprovals',
-    'unreconciledBankItems', 'totalStock',
+    'totalPurchases', 'totalSales', 'customerOutstanding', 'upcomingSalesAmount', 'dueSalesAmount',
+    'vendorOutstanding', 'todayCash', 'todayBank', 'pendingPurchaseApprovals',
+    'myPendingApprovals', 'unreconciledBankItems', 'totalStock',
   ],
   PM: [
     'totalPurchases', 'todayPurchases', 'vendorOutstanding',
@@ -45,7 +46,7 @@ const ROLE_WIDGETS = {
   ],
   PE: ['totalPurchases', 'todayPurchases', 'pendingPickups', 'importsNeedingReview'],
   SM: ['totalStock', 'lowStockCount', 'pendingPickups', 'myPendingApprovals'],
-  SE: ['totalSales', 'todaySales', 'customerOutstanding', 'totalStock'],
+  SE: ['totalSales', 'todaySales', 'customerOutstanding', 'upcomingSalesAmount', 'dueSalesAmount', 'totalStock'],
 };
 
 const WIDGET_LABELS = {
@@ -54,6 +55,8 @@ const WIDGET_LABELS = {
   todayPurchases: "Today's Purchases",
   todaySales: "Today's Sales",
   customerOutstanding: 'Customer Outstanding',
+  upcomingSalesAmount: 'Upcoming Payment',
+  dueSalesAmount: 'Due Amount (Overdue)',
   vendorOutstanding: 'Vendor Payable',
   todayCash: "Today's Cash Flow",
   todayBank: "Today's Bank Flow",
@@ -101,8 +104,41 @@ async function computeWidget(key, user, bounds, shared = null) {
       return metrics.getTotalSales({ from: bounds.from, to: bounds.to, ownerUserId: isOwnSales ? user.id : null });
     case 'todaySales':
       return metrics.getTotalSales({ from: bounds.todayStr, to: bounds.todayStr, ownerUserId: isOwnSales ? user.id : null });
-    case 'customerOutstanding':
+    case 'customerOutstanding': {
+      if (shared) {
+        if (!shared.customerOutstanding) {
+          shared.customerOutstanding = metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null });
+        }
+        return shared.customerOutstanding;
+      }
       return metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null });
+    }
+    case 'upcomingSalesAmount': {
+      const cust = shared
+        ? (shared.customerOutstanding ||= metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null }))
+        : metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null });
+      const data = await cust;
+      return {
+        value: data.upcomingAmount,
+        count: data.upcomingCount,
+        unit: 'INR',
+        definition: 'Unpaid balance on approved sales invoices whose due date has not passed yet (not added to profit until received).',
+        drilldown: { reportKey: 'outstanding', filters: { partyType: 'CUSTOMER', asOn: bounds.asOn } },
+      };
+    }
+    case 'dueSalesAmount': {
+      const cust = shared
+        ? (shared.customerOutstanding ||= metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null }))
+        : metrics.getCustomerOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnSales ? user.id : null });
+      const data = await cust;
+      return {
+        value: data.overdueAmount,
+        count: data.overdueCount,
+        unit: 'INR',
+        definition: 'Unpaid balance on approved sales invoices past their due date (not added to profit until received).',
+        drilldown: { reportKey: 'outstanding', filters: { partyType: 'CUSTOMER', asOn: bounds.asOn } },
+      };
+    }
     case 'vendorOutstanding':
       return metrics.getVendorOutstanding({ asOn: bounds.asOn, ownerUserId: isOwnPurchases ? user.id : null });
     case 'todayCash': {

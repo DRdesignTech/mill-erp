@@ -157,7 +157,13 @@ export default function AttachmentViewer({
 
     const isPdf = name.toLowerCase().endsWith('.pdf') || mime.toLowerCase().includes('pdf');
     if (isPdf) {
-      setPreviewState({ attachment: att, name, url, isPdf: true, preview: null, error: null, loading: false });
+      setPreviewState({ attachment: att, name, url, isPdf: true, isImage: false, preview: null, error: null, loading: false });
+      return;
+    }
+
+    const isImage = String(mime).toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
+    if (isImage) {
+      setPreviewState({ attachment: att, name, url, isPdf: false, isImage: true, preview: null, error: null, loading: false });
       return;
     }
 
@@ -278,6 +284,16 @@ export default function AttachmentViewer({
                 title={previewState.name}
                 className="w-full h-[70vh] rounded-lg border border-border bg-white"
               />
+            )}
+
+            {previewState.isImage && previewState.url && (
+              <div className="flex items-center justify-center rounded-lg border border-border bg-surface-alt/40 p-3 min-h-[240px] max-h-[72vh] overflow-auto">
+                <img
+                  src={previewState.url}
+                  alt={previewState.name}
+                  className="max-h-[68vh] w-auto max-w-full object-contain rounded"
+                />
+              </div>
             )}
 
             {previewState.preview && (
