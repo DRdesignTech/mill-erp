@@ -78,6 +78,7 @@ const createPurchaseSchema = z.object({
   source: z.enum(['MANUAL', 'EXCEL_IMPORT']).optional(),
   importRowId: z.string().uuid().nullable().optional(),
   confirmDuplicate: z.boolean().optional(),
+  duplicateReason: z.string().trim().max(500).nullable().optional(),
   lines: z.array(lineSchema).min(1, 'At least one purchase line is required'),
   charges: z.array(chargeSchema).optional(),
   clientTotals: clientTotalsSchema,
@@ -91,6 +92,7 @@ const updatePurchaseSchema = z.object({
   billDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex, 'billDate must be YYYY-MM-DD').nullable().optional()),
   remarks: z.string().trim().max(1000).nullable().optional(),
   confirmDuplicate: z.boolean().optional(),
+  duplicateReason: z.string().trim().max(500).nullable().optional(),
   lines: z.array(lineSchema).min(1, 'At least one purchase line is required').optional(),
   charges: z.array(chargeSchema).optional(),
   clientTotals: clientTotalsSchema,
@@ -120,6 +122,7 @@ const summaryQuerySchema = z.object({
 
 const submitBodySchema = z.object({
   confirmDuplicate: z.boolean().optional(),
+  duplicateReason: z.string().trim().max(500).nullable().optional(),
   comment: z.string().trim().max(500).nullable().optional(),
 });
 
@@ -183,6 +186,7 @@ router.post(
       remarks: z.string().trim().max(500).nullable().optional(),
       acknowledgeWarnings: z.boolean().optional(),
       confirmDuplicate: z.boolean().optional(),
+  duplicateReason: z.string().trim().max(500).nullable().optional(),
       submit: z.boolean().optional(),
       comment: z.string().trim().max(500).nullable().optional(),
     }),

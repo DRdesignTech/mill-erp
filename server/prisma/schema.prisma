@@ -1565,6 +1565,7 @@ model SalesInvoice {
   igstTotal                 Decimal   @default(0) @map("igst_total") @db.Decimal(14, 2)
   transportCharges          Decimal   @default(0) @map("transport_charges") @db.Decimal(14, 2)
   loadingCharges            Decimal   @default(0) @map("loading_charges") @db.Decimal(14, 2)
+  juteBoriCharges           Decimal   @default(0) @map("jute_bori_charges") @db.Decimal(14, 2)
   otherCharges              Decimal   @default(0) @map("other_charges") @db.Decimal(14, 2)
   chargesTotal              Decimal   @default(0) @map("charges_total") @db.Decimal(14, 2)
   roundOff                  Decimal   @default(0) @map("round_off") @db.Decimal(14, 2)

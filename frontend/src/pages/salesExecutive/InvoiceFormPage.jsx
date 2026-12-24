@@ -71,6 +71,7 @@ export default function InvoiceFormPage() {
   );
   const [transportChargesPaise, setTransportChargesPaise] = useState(() => (isEdit && existing ? existing.transportChargesPaise || 0 : 0));
   const [loadingChargesPaise, setLoadingChargesPaise] = useState(() => (isEdit && existing ? existing.loadingChargesPaise || 0 : 0));
+  const [juteBoriChargesPaise, setJuteBoriChargesPaise] = useState(() => (isEdit && existing ? existing.juteBoriChargesPaise || 0 : 0));
   const [otherChargesPaise, setOtherChargesPaise] = useState(() => (isEdit && existing ? existing.otherChargesPaise || 0 : 0));
 
   const [outstandingInfo, setOutstandingInfo] = useState(null);
@@ -155,6 +156,7 @@ export default function InvoiceFormPage() {
           setRemarks(inv.remarks || '');
           setTransportChargesPaise(inv.transportChargesPaise || 0);
           setLoadingChargesPaise(inv.loadingChargesPaise || 0);
+          setJuteBoriChargesPaise(inv.juteBoriChargesPaise || 0);
           setOtherChargesPaise(inv.otherChargesPaise || 0);
           if (Array.isArray(inv.lines) && inv.lines.length > 0) {
             setLines(inv.lines.map((l) => ({ ...l, unit: API_UNIT_TO_UI[l.unit] || l.unit || 'Quintal' })));
@@ -177,10 +179,10 @@ export default function InvoiceFormPage() {
     const cgstPaise = isIntraState ? Math.round(rawGst / 2) : 0;
     const sgstPaise = isIntraState ? rawGst - cgstPaise : 0;
     const igstPaise = isIntraState ? 0 : rawGst;
-    const chargesPaise = (transportChargesPaise || 0) + (loadingChargesPaise || 0) + (otherChargesPaise || 0);
+    const chargesPaise = (transportChargesPaise || 0) + (loadingChargesPaise || 0) + (juteBoriChargesPaise || 0) + (otherChargesPaise || 0);
     const grandTotalPaise = taxableTotalPaise + cgstPaise + sgstPaise + igstPaise + chargesPaise;
     return { taxableTotalPaise, cgstPaise, sgstPaise, igstPaise, chargesPaise, grandTotalPaise };
-  }, [lines, isIntraState, transportChargesPaise, loadingChargesPaise, otherChargesPaise]);
+  }, [lines, isIntraState, transportChargesPaise, loadingChargesPaise, juteBoriChargesPaise, otherChargesPaise]);
 
   const displayedTotals = useMemo(() => {
     if (!serverTotals) return clientTotals;
@@ -214,6 +216,7 @@ export default function InvoiceFormPage() {
     placeOfSupplyState: gstin.trim().length >= 2 ? gstin.trim().slice(0, 2) : null,
     transportCharges: (transportChargesPaise / 100).toFixed(2),
     loadingCharges: (loadingChargesPaise / 100).toFixed(2),
+    juteBoriCharges: (juteBoriChargesPaise / 100).toFixed(2),
     otherCharges: (otherChargesPaise / 100).toFixed(2),
     vehicleNumber: vehicleNumber.trim() || null,
     remarks: remarks.trim() || null,
@@ -287,6 +290,9 @@ export default function InvoiceFormPage() {
           ...buildApiPayload(extra),
         })
       ).unwrap();
+      for (const w of saved?.warnings || []) {
+        dispatch(pushToast({ type: 'warning', title: 'Invoice Warning', message: w.message || String(w) }));
+      }
       setDirty(false);
       navigate(`/sales/invoices/${saved.id}`);
     } catch (err) {
@@ -396,6 +402,7 @@ export default function InvoiceFormPage() {
           <div className="space-y-3">
             <MoneyInput label="Transportation Charges" valuePaise={transportChargesPaise} onChangePaise={(v) => { setTransportChargesPaise(v); setServerTotals(null); }} />
             <MoneyInput label="Loading / Unloading" valuePaise={loadingChargesPaise} onChangePaise={(v) => { setLoadingChargesPaise(v); setServerTotals(null); }} />
+            <MoneyInput label="Jute / Bori Charge" valuePaise={juteBoriChargesPaise} onChangePaise={(v) => { setJuteBoriChargesPaise(v); setServerTotals(null); }} />
             <MoneyInput label="Other Charges" valuePaise={otherChargesPaise} onChangePaise={(v) => { setOtherChargesPaise(v); setServerTotals(null); }} />
             <dl className="space-y-1.5 border-t border-border pt-3 text-xs">
               <div className="flex justify-between"><dt className="text-muted">Taxable Value</dt><dd className="tabular-nums-slashed">{formatINR(displayedTotals.taxableTotalPaise)}</dd></div>

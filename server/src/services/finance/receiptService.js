@@ -19,6 +19,7 @@ const {
   validateAndNormalizePaymentDetails,
   resolveCashOrBankLedgerAccount,
 } = require('./paymentDetailsService');
+const { checkDailyCashLimitInTx } = require('../accounting/phase2aGuards');
 const financeAttachmentService = require('./financeAttachmentService');
 
 const TX_OPTS = { maxWait: 10000, timeout: 30000 };
@@ -326,7 +327,16 @@ async function createReceipt(data, { actorUserId, ip = null, requestId = null })
       ip,
       requestId,
     });
-    warnings = payDetails.warnings;
+    const legalCashWarn = await checkDailyCashLimitInTx(tx, {
+      mode: payDetails.paymentMode,
+      amount: amtD,
+      direction: 'IN',
+      partyId: customer.id,
+      partyType: customer.type,
+      voucherDate: data.receiptDate,
+      settings: settings.finance,
+    });
+    warnings = [...payDetails.warnings, ...(legalCashWarn ? [legalCashWarn] : [])];
 
     const pendingAllocations = await validateDraftAllocations(tx, {
       customerId: customer.id,
@@ -501,7 +511,17 @@ async function updateReceipt(id, data, { actorUserId, ip = null, requestId = nul
         requestId,
       }
     );
-    warnings = payDetails.warnings;
+    const legalCashWarn = await checkDailyCashLimitInTx(tx, {
+      mode: payDetails.paymentMode,
+      amount: nextAmt,
+      direction: 'IN',
+      partyId: existing.customerId,
+      partyType: 'CUSTOMER',
+      voucherDate: nextDateStr,
+      excludeId: id,
+      settings: settings.finance,
+    });
+    warnings = [...payDetails.warnings, ...(legalCashWarn ? [legalCashWarn] : [])];
 
     const pendingAllocations = data.allocations !== undefined
       ? await validateDraftAllocations(tx, {

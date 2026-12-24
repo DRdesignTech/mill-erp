@@ -197,9 +197,28 @@ router.post('/journal-entries/:id/reverse', requirePermission('accounting.journa
 router.post('/opening-balances/preview', requirePermission('accounting.openingbalances.post'), validate({ body: openingBalanceBodySchema }), accountingController.previewOpeningBalances);
 router.post('/opening-balances/post', idempotency, requirePermission('accounting.openingbalances.post'), validate({ body: openingBalanceBodySchema }), accountingController.postOpeningBalances);
 
+const fullPackQuerySchema = z.object({
+  from: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+  to: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+});
+
 // Reports
 router.get('/reports/ledger', requirePermission('accounting.reports.view'), validate({ query: ledgerReportQuerySchema }), accountingController.getAccountLedgerReport);
 router.get('/reports/party-statement', requirePermission('accounting.reports.view'), validate({ query: partyStatementQuerySchema }), guardPartyStatementPermission, accountingController.getPartyStatementReport);
 router.get('/reports/trial-balance', requirePermission('accounting.reports.view'), validate({ query: trialBalanceQuerySchema }), accountingController.getTrialBalanceReport);
+const asOnQuerySchema = z.object({
+  asOn: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+});
+const askBodySchema = z.object({
+  question: z.string().trim().min(2).max(500),
+  asOn: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
+});
+
+router.get('/reports/full-pack/pdf', requirePermission('accounting.reports.view'), validate({ query: fullPackQuerySchema }), accountingController.downloadFullAccountsPackPdf);
+router.get('/reports/full-pack/excel', requirePermission('accounting.reports.view'), validate({ query: fullPackQuerySchema }), accountingController.downloadFullAccountsPackExcel);
+router.get('/reports/ca-review', requirePermission('accounting.reports.view'), validate({ query: asOnQuerySchema }), accountingController.getCaReview);
+router.get('/reports/mill-intelligence', requirePermission('accounting.reports.view'), validate({ query: asOnQuerySchema }), accountingController.getMillIntelligenceReport);
+router.get('/reports/tally-export', requirePermission('accounting.reports.view'), validate({ query: fullPackQuerySchema }), accountingController.downloadTallyXml);
+router.post('/ask', requirePermission('accounting.reports.view'), validate({ body: askBodySchema }), accountingController.askAssistant);
 
 module.exports = router;

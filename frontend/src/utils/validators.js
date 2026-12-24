@@ -26,7 +26,16 @@ export function isValidIFSC(val) {
   return REGEX.IFSC.test(String(val).trim().toUpperCase());
 }
 
-export function isNotFutureDate(dateStr, todayIso = '2026-12-04') {
+export function getTodayIstIso() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function isNotFutureDate(dateStr, todayIso = getTodayIstIso()) {
   if (!dateStr) return false;
   return String(dateStr).slice(0, 10) <= todayIso;
 }

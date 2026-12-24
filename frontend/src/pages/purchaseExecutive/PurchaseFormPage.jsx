@@ -132,7 +132,7 @@ export default function PurchaseFormPage() {
     return linesTotalPaise + chargesTotalPaise;
   }, [calculatedTotals, linesTotalPaise, chargesTotalPaise]);
 
-  const handleSave = async (submitAfter = false, confirmDuplicate = false) => {
+  const handleSave = async (submitAfter = false, confirmDuplicate = false, duplicateReason = '') => {
     const errs = {};
     if (!vendorId) errs.vendorId = 'Select a vendor';
     if (!date) errs.date = 'Purchase date is required';
@@ -156,6 +156,7 @@ export default function PurchaseFormPage() {
         billDate: billDate || null,
         remarks: remarks.trim() || null,
         confirmDuplicate,
+        ...(duplicateReason ? { duplicateReason: String(duplicateReason).trim() } : {}),
         lines,
         loadingPaise,
         transportPaise,
@@ -179,10 +180,15 @@ export default function PurchaseFormPage() {
       setDirty(false);
       navigate(`/purchases/${saved.id}`);
     } catch (err) {
-      if (err?.code === 'DUPLICATE_PURCHASE' || err?.status === 409) {
+      if (
+        err?.code === 'DUPLICATE_PURCHASE_REASON_REQUIRED' ||
+        err?.code === 'DUPLICATE_PURCHASE' ||
+        err?.status === 409
+      ) {
         setDuplicatePrompt({
           message: err.message || 'Possible duplicate purchase detected for this vendor, bill or date/product.',
           submitAfter,
+          requireReason: err?.code === 'DUPLICATE_PURCHASE_REASON_REQUIRED' || true,
         });
         return;
       }
@@ -324,10 +330,13 @@ export default function PurchaseFormPage() {
       <ConfirmDialog
         open={Boolean(duplicatePrompt)}
         onClose={() => setDuplicatePrompt(null)}
-        onConfirm={() => {
+        requireReason={Boolean(duplicatePrompt?.requireReason)}
+        reasonLabel="Reason for saving possible duplicate"
+        reasonPlaceholder="Explain why this is a separate purchase (min 5 characters)..."
+        onConfirm={(reason) => {
           const submitAfter = Boolean(duplicatePrompt?.submitAfter);
           setDuplicatePrompt(null);
-          handleSave(submitAfter, true);
+          handleSave(submitAfter, true, reason || '');
         }}
         title="Possible Duplicate Purchase"
         message={duplicatePrompt?.message || 'A similar purchase already exists. Confirm saving anyway?'}

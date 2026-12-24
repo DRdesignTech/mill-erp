@@ -524,17 +524,27 @@ async function actOnApproval(
     throw new AppError('UNAUTHENTICATED', 'Actor account is inactive or not found');
   }
   const canSelfApprove = superAdminOnly && actor.role.code === 'OW';
+  const isSelfApprovalAction =
+    actorUserId === request.requestedById ||
+    (entityCreatorId && actorUserId === entityCreatorId);
 
-  // Maker-Checker rule (bypassed only for OW when Super Admin Only mode is enabled)
-  if (
-    !canSelfApprove &&
-    (actorUserId === request.requestedById ||
-      (entityCreatorId && actorUserId === entityCreatorId))
-  ) {
+  // Maker-Checker rule (bypassed only for OW when Super Admin Only mode is enabled, ALWAYS logged)
+  if (!canSelfApprove && isSelfApprovalAction) {
     throw new AppError(
       'MAKER_CHECKER_VIOLATION',
       'Maker-checker violation: creator or submitter cannot act on their own document approval'
     );
+  }
+  if (canSelfApprove && isSelfApprovalAction && normalizedAction === 'APPROVE') {
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'SELF_APPROVAL_SUPER_ADMIN_MODE',
+      entityType: entityType.toLowerCase(),
+      entityId: String(entityId),
+      after: { requestId: request.id, levelNo: currentStep.levelNo, note: 'Allowed under Super Admin Only mode and recorded in immutable audit log' },
+      ip: context.ip || null,
+      requestId: context.requestId || null,
+    });
   }
 
   // 2. Role + permission + Owner override check

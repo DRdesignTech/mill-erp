@@ -376,13 +376,14 @@ function calculateSalesDocument(input = {}, options = {}) {
 
   const transportD = parseStrictDecimal(input.transportCharges ?? 0, { allowZero: true, maxPlaces: 2 });
   const loadingD = parseStrictDecimal(input.loadingCharges ?? 0, { allowZero: true, maxPlaces: 2 });
+  const juteBoriD = parseStrictDecimal(input.juteBoriCharges ?? 0, { allowZero: true, maxPlaces: 2 });
   const otherD = parseStrictDecimal(input.otherCharges ?? 0, { allowZero: true, maxPlaces: 2 });
 
-  if (!transportD || !loadingD || !otherD) {
+  if (!transportD || !loadingD || !juteBoriD || !otherD) {
     throw new AppError('VALIDATION_ERROR', 'Charge amounts must be valid non-negative decimals');
   }
 
-  const chargesTotalD = transportD.plus(loadingD).plus(otherD).toDecimalPlaces(2);
+  const chargesTotalD = transportD.plus(loadingD).plus(juteBoriD).plus(otherD).toDecimalPlaces(2);
 
   if (chargesTaxable && !isBillOfSupply && chargesTotalD.gt(0) && maxGstRate.gt(0)) {
     if (supplyType === 'INTRA') {
@@ -415,6 +416,7 @@ function calculateSalesDocument(input = {}, options = {}) {
     taxTotal: formatMoney(taxTotalD),
     transportCharges: formatMoney(transportD),
     loadingCharges: formatMoney(loadingD),
+    juteBoriCharges: formatMoney(juteBoriD),
     otherCharges: formatMoney(otherD),
     chargesTotal: formatMoney(chargesTotalD),
     roundOff: roundOffD.toFixed(2),

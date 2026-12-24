@@ -289,7 +289,7 @@ export default function Topbar({ onOpenMobileMenu }) {
                 </button>
 
                 <div className="border-t border-border my-1 pt-1">
-                  <button
+                  {/* <button
                     type="button"
                     onClick={() => {
                       setUserOpen(false);
@@ -310,7 +310,7 @@ export default function Topbar({ onOpenMobileMenu }) {
                     className="w-full px-3.5 py-2 text-left text-xs text-warning hover:bg-surface-alt flex items-center gap-2 cursor-pointer transition-colors"
                   >
                     <LuRotateCcw className="h-3.5 w-3.5" /> Reset Demo Data
-                  </button>
+                  </button> */}
                   <button
                     type="button"
                     onClick={async () => {

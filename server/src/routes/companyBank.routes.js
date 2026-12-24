@@ -78,5 +78,6 @@ router.patch('/:id', requireAnyPermission(['bank.create', 'bank.approve']), vali
 router.post('/:id/make-default', requireAnyPermission(['bank.create', 'bank.approve']), validate({ params: idParamSchema }), companyBankController.makeDefaultCompanyBankAccount);
 router.post('/:id/deactivate', requireAnyPermission(['bank.create', 'bank.approve']), validate({ params: idParamSchema }), companyBankController.deactivateCompanyBankAccount);
 router.post('/:id/activate', requireAnyPermission(['bank.create', 'bank.approve']), validate({ params: idParamSchema }), companyBankController.activateCompanyBankAccount);
+router.delete('/:id', requireAnyPermission(['bank.create', 'bank.approve']), validate({ params: idParamSchema }), companyBankController.deleteCompanyBankAccount);
 
 module.exports = router;

@@ -58,7 +58,7 @@ function requirePermission(permissionKey) {
         return next(
           new AppError(
             'FORBIDDEN',
-            'Super Admin Only mode is enabled. All permissions and master handling are restricted to Super Admin / Owner.'
+            'Access is temporarily unavailable. Please try again later or contact your administrator.'
           )
         );
       }
@@ -92,7 +92,7 @@ function requireAnyPermission(permissionKeys) {
         return next(
           new AppError(
             'FORBIDDEN',
-            'Super Admin Only mode is enabled. All permissions and master handling are restricted to Super Admin / Owner.'
+            'Access is temporarily unavailable. Please try again later or contact your administrator.'
           )
         );
       }

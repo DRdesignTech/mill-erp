@@ -323,6 +323,9 @@ export const masterService = {
   activateCompanyBankAccount: (id) =>
     apiRequest(`${API_ENDPOINTS.COMPANY_BANKS}/${id}/activate`, { method: 'POST' }),
 
+  deleteCompanyBankAccount: (id) =>
+    apiRequest(`${API_ENDPOINTS.COMPANY_BANKS}/${id}`, { method: 'DELETE' }),
+
   // ---- Parties (Vendors / Customers / Transporters) ----
   async listParties(params = {}) {
     const res = await apiRequest(

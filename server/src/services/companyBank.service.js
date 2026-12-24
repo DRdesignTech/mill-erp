@@ -242,10 +242,92 @@ async function setCompanyBankActive(id, isActive, { actorUserId, ip = null, requ
   return serializeCompanyBank(updated);
 }
 
+async function deleteCompanyBankAccount(id, { actorUserId, ip = null, requestId = null }) {
+  const existing = await prisma.companyBankAccount.findUnique({
+    where: { id },
+    include: {
+      ledgerAccount: { select: { id: true, code: true, name: true } },
+    },
+  });
+  if (!existing) {
+    throw new AppError('NOT_FOUND', 'Company bank account not found');
+  }
+  if (existing.isActive) {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      'Deactivate this bank account before deleting it'
+    );
+  }
+  if (existing.isDefault) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'Cannot delete the default company bank account; make another account default first'
+    );
+  }
+  if (Number(existing.openingBalance || 0) !== 0) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'Cannot delete this bank account because it has a non-zero opening balance'
+    );
+  }
+
+  const [
+    receiptCount,
+    paymentCount,
+    expenseCount,
+    statementCount,
+    matchCount,
+    journalLineCount,
+  ] = await Promise.all([
+    prisma.receipt.count({ where: { companyBankAccountId: id } }),
+    prisma.payment.count({ where: { companyBankAccountId: id } }),
+    prisma.expense.count({ where: { companyBankAccountId: id } }),
+    prisma.bankStatement.count({ where: { companyBankAccountId: id } }),
+    prisma.bankMatch.count({ where: { companyBankAccountId: id } }),
+    existing.ledgerAccount?.id
+      ? prisma.journalLine.count({ where: { accountId: existing.ledgerAccount.id } })
+      : Promise.resolve(0),
+  ]);
+
+  const totalTx = receiptCount + paymentCount + expenseCount + statementCount + matchCount + journalLineCount;
+  if (totalTx > 0) {
+    throw new AppError(
+      'CONFLICT',
+      `Cannot delete "${existing.label}" because it has existing transactions or records (${receiptCount} receipt(s), ${paymentCount} payment(s), ${expenseCount} expense(s), ${statementCount} statement(s), ${journalLineCount} journal line(s)).`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (existing.ledgerAccount?.id) {
+      await tx.account.delete({ where: { id: existing.ledgerAccount.id } });
+    }
+    await tx.companyBankAccount.delete({ where: { id } });
+    await logActivity(tx, {
+      userId: actorUserId,
+      action: 'COMPANY_BANK_DELETED',
+      entityType: 'company_bank_account',
+      entityId: id,
+      before: {
+        label: existing.label,
+        bankName: existing.bankName,
+        accountLast4: existing.accountLast4,
+        ifsc: existing.ifsc,
+      },
+      after: null,
+      ip,
+      requestId,
+    });
+  });
+
+  invalidateAccountCache();
+  return { id, deleted: true };
+}
+
 module.exports = {
   listCompanyBankAccounts,
   createCompanyBankAccount,
   updateCompanyBankAccount,
   makeDefaultCompanyBankAccount,
   setCompanyBankActive,
+  deleteCompanyBankAccount,
 };

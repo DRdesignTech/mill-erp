@@ -1,4 +1,4 @@
-import { apiRequest, buildQueryString } from '@/services/apiClient';
+import { apiRequest, apiDownload, buildQueryString } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 export function rupeesStringToPaise(val) {
@@ -264,4 +264,16 @@ export const accountingService = {
     apiRequest(`${API_ENDPOINTS.GST.SUMMARY}${buildQueryString(params)}`, {
       method: 'GET',
     }),
+
+  downloadFullAccountsPackPdf: ({ from, to } = {}) =>
+    apiDownload(
+      `/accounting/reports/full-pack/pdf${buildQueryString({ from, to })}`,
+      `Accounts-Report-${from || 'FY'}-to-${to || 'today'}.pdf`
+    ),
+
+  downloadFullAccountsPackExcel: ({ from, to } = {}) =>
+    apiDownload(
+      `/accounting/reports/full-pack/excel${buildQueryString({ from, to })}`,
+      `Accounts-Report-${from || 'FY'}-to-${to || 'today'}.xlsx`
+    ),
 };

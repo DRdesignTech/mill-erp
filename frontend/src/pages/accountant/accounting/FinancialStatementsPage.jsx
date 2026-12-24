@@ -21,6 +21,7 @@ import { formatINR, formatDate } from '@/utils/formatters';
 import { usePermission } from '@/hooks/usePermission';
 import { pushToast } from '@/store/actions';
 import PageHeader from '@/components/shared/PageHeader';
+import FullAccountsPackButton from '@/components/shared/FullAccountsPackButton';
 import Tabs from '@/components/ui/Tabs';
 import PrintLayout from '@/components/shared/PrintLayout';
 import Badge from '@/components/ui/Badge';
@@ -173,9 +174,12 @@ export default function FinancialStatementsPage() {
             ) : null
           }
           actions={
-            <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadActiveTab} loading={loading}>
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadActiveTab} loading={loading}>
+                Refresh
+              </Button>
+              <FullAccountsPackButton size="sm" />
+            </div>
           }
         />
         <Tabs
@@ -435,7 +439,14 @@ export default function FinancialStatementsPage() {
       {tab === 'bs' && bsData && (
         <PrintLayout documentTitle="Balance Sheet" voucherNumber={`AS ON ${formatDate(bsData.asOnDate || asOnDate)}`}>
           {(bsData.warnings || []).map((w, idx) => (
-            <div key={idx} className="mb-3 rounded border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning flex items-center gap-2">
+            <div
+              key={idx}
+              className={`mb-3 rounded border px-3 py-2 text-xs flex items-center gap-2 ${
+                w.severity === 'error'
+                  ? 'border-danger/50 bg-danger-soft text-danger font-semibold'
+                  : 'border-warning/40 bg-warning-soft text-warning'
+              }`}
+            >
               <LuTriangleAlert className="h-4 w-4 shrink-0" />
               <span>{w.message}</span>
             </div>
@@ -448,13 +459,25 @@ export default function FinancialStatementsPage() {
                 {(bsData.liabilities?.otherCurrentLiabilities?.accounts || []).map((a) => (
                   <div key={a.accountId} className="flex justify-between"><dt>{a.code} · {a.name}</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(a.balance))}</dd></div>
                 ))}
+                {(bsData.liabilities?.negativeCashAndBank?.accounts || []).map((a) => (
+                  <div key={a.accountId} className="flex justify-between text-danger font-semibold">
+                    <dt>{a.name}</dt>
+                    <dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(a.balance))}</dd>
+                  </div>
+                ))}
                 <div className="flex justify-between border-t border-border pt-2 font-semibold"><dt>Total Liabilities</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(bsData.liabilities?.totalLiabilities))}</dd></div>
                 <div className="pt-2 border-t border-border/60 font-semibold text-main">Equity &amp; Reserves</div>
                 {(bsData.equity?.accounts || []).map((a) => (
                   <div key={a.accountId} className="flex justify-between"><dt>{a.code} · {a.name}</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(a.balance))}</dd></div>
                 ))}
                 <div className="flex justify-between"><dt className="text-muted">Prior Years Surplus</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(bsData.equity?.priorYearsSurplus))}</dd></div>
-                <div className="flex justify-between text-accent font-medium"><dt>Current Period Profit / (Loss)</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(bsData.equity?.currentPeriodProfit))}</dd></div>
+                <div className="flex justify-between text-accent font-medium">
+                  <dt>
+                    Current Period Profit / (Loss)
+                    {bsData.assets?.closingStock?.source !== 'VALUATION' ? ' (Provisional)' : ''}
+                  </dt>
+                  <dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(bsData.equity?.currentPeriodProfit))}</dd>
+                </div>
                 <div className="flex justify-between border-t-2 border-border pt-2 text-sm font-bold"><dt>Total Liabilities &amp; Equity</dt><dd className="tabular-nums-slashed">{formatINR(rupeesStringToPaise(bsData.totalLiabilitiesAndEquity))}</dd></div>
               </dl>
             </Card>

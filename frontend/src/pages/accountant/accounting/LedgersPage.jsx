@@ -9,7 +9,6 @@ import {
   fetchPartyStatementThunk,
 } from '@/store/slices/accountingSlice';
 import { fetchPartiesThunk } from '@/store/thunks/masterThunks';
-import { selectLedgerPostings } from '@/store/selectors/erpSelectors';
 import {
   vendorsSelectors,
   customersSelectors,
@@ -17,7 +16,6 @@ import {
 } from '@/store/slices/mastersSlice';
 import { rupeesStringToPaise } from '@/services/accountingService';
 import { usePermission } from '@/hooks/usePermission';
-import { ACCOUNT_IDS } from '@/utils/accounting';
 import { TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate } from '@/utils/formatters';
 import {
@@ -26,8 +24,8 @@ import {
   plainSideLabel,
 } from '@/utils/plainAccounting';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
-import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
+import FullAccountsPackButton from '@/components/shared/FullAccountsPackButton';
 import Tabs from '@/components/ui/Tabs';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
@@ -50,7 +48,6 @@ export default function LedgersPage() {
   const [searchParams] = useSearchParams();
   const { can } = usePermission();
 
-  const postings = useSelector(selectLedgerPostings);
   const ledgerAccounts = useSelector((state) => state.accounting.ledgerAccounts) ?? EMPTY_LIST;
   const financialYears = useSelector((state) => state.accounting.financialYears) ?? EMPTY_LIST;
   const ledgerReport = useSelector((state) => state.accounting.ledgerReport);
@@ -78,8 +75,6 @@ export default function LedgersPage() {
   const [livePageSize, setLivePageSize] = useState(25);
   const [includeClosing, setIncludeClosing] = useState(false);
   const [reportError, setReportError] = useState('');
-
-  const { filters, setFilter, setSort } = useTableFilters({ pageSize: 12 });
 
   const openFy = financialYears.find((fy) => !fy.isClosed) || financialYears[0];
   const fromDate =
@@ -281,30 +276,6 @@ export default function LedgersPage() {
     livePageSize,
   ]);
 
-  // Legacy M2+ fallback data (e.g. Expense Ledger or before UUIDs load)
-  const fallbackFiltered = useMemo(() => {
-    if (tab === 'vendor') {
-      return postings.filter(
-        (p) =>
-          p.partyType === 'vendor' &&
-          p.accountId === ACCOUNT_IDS.PAYABLE &&
-          (activeVendorId === 'ALL' || p.partyId === activeVendorId)
-      );
-    }
-    if (tab === 'customer') {
-      return postings.filter(
-        (p) =>
-          p.partyType === 'customer' &&
-          p.accountId === ACCOUNT_IDS.RECEIVABLE &&
-          (activeCustomerId === 'ALL' || p.partyId === activeCustomerId)
-      );
-    }
-    if (tab === 'purchase') return postings.filter((p) => p.accountId === ACCOUNT_IDS.PURCHASE || p.accountId === ACCOUNT_IDS.PURCHASE_RETURN);
-    if (tab === 'sales') return postings.filter((p) => p.accountId === ACCOUNT_IDS.SALES || p.accountId === ACCOUNT_IDS.SALES_RETURN);
-    if (tab === 'expense') return postings.filter((p) => p.accountId.startsWith('acc-exp-') || p.accountId === ACCOUNT_IDS.FREIGHT_MANDI);
-    return activeAccountId === 'ALL' ? postings : postings.filter((p) => p.accountId === activeAccountId);
-  }, [postings, tab, activeVendorId, activeCustomerId, activeAccountId]);
-
   const ledgerCol = (col) => alignCol(col, COMPACT_COL_OPTS);
 
   const sideCtx = tab === 'vendor' ? 'vendor' : tab === 'customer' ? 'customer' : 'general';
@@ -398,27 +369,20 @@ export default function LedgersPage() {
     }),
   ];
 
-  const fallbackColumns = [
-    ledgerCol({ key: 'date', label: 'Date', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.date) }),
-    ledgerCol({ key: 'voucherNumber', label: 'Voucher #', sortable: true, render: (r) => <span className="font-bold tabular-nums-slashed">{r.voucherNumber}</span> }),
-    ledgerCol({ key: 'voucherType', label: 'Type', render: (r) => renderTruncated(r.voucherType, 'max-w-[85px] xl:max-w-[130px]') }),
-    ledgerCol({ key: 'accountName', label: 'Account', render: (r) => renderTruncated(r.accountName, 'max-w-[110px] xl:max-w-[185px] 2xl:max-w-[240px]') }),
-    ledgerCol({ key: 'narration', label: 'Particulars', render: (r) => renderTruncated(r.narration, 'max-w-[125px] xl:max-w-[220px] 2xl:max-w-[300px]') }),
-    ledgerCol({ key: 'debitPaise', label: 'Debit (₹)', align: 'right', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => (r.debitPaise ? formatINR(r.debitPaise) : '—'), footer: (l) => formatINR(l.reduce((s, r) => s + r.debitPaise, 0)) }),
-    ledgerCol({ key: 'creditPaise', label: 'Credit (₹)', align: 'right', sortable: true, cellClassName: 'tabular-nums-slashed', render: (r) => (r.creditPaise ? formatINR(r.creditPaise) : '—'), footer: (l) => formatINR(l.reduce((s, r) => s + r.creditPaise, 0)) }),
-  ];
-
   return (
     <div>
       <PageHeader
         title="Party & Account Statements"
         subtitle="Simple history of money to pay vendors, money to collect from customers, purchases, sales, and expenses"
         actions={
-          isLiveTab && (
-            <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={fetchActiveReport} disabled={loading}>
-              Refresh
-            </Button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {isLiveTab && (
+              <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={fetchActiveReport} disabled={loading}>
+                Refresh
+              </Button>
+            )}
+            <FullAccountsPackButton size="sm" />
+          </div>
         }
       />
 
@@ -427,7 +391,6 @@ export default function LedgersPage() {
         onChange={(next) => {
           setTab(next);
           setLivePage(1);
-          setFilter('page', 1);
         }}
         className="mb-4"
         tabs={[
@@ -614,82 +577,60 @@ export default function LedgersPage() {
         );
       })()}
 
-      {isLiveTab ? (
-        <>
-          {ledgerReport && (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-xs">
-              <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">Starting Balance (before {formatDate(ledgerReport.from)})</span>
-                <span className="text-base font-bold text-main num mt-0.5 block">
-                  {formatINR(rupeesStringToPaise(ledgerReport.openingBalance?.amount))}{' '}
-                  <Badge tone="neutral">{plainSideLabel(ledgerReport.openingBalance?.side, sideCtx)}</Badge>
-                </span>
-              </div>
-              <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">
-                  {tab === 'vendor' ? 'Total Paid to Vendor' : tab === 'customer' ? 'Total Billed to Customer' : 'Total Added / Cost'}
-                </span>
-                <span className="text-base font-bold text-main num mt-0.5 block">
-                  {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.debit))}
-                </span>
-              </div>
-              <div className="rounded-xl border border-border bg-surface p-3">
-                <span className="text-muted block">
-                  {tab === 'vendor' ? 'Total Vendor Bills' : tab === 'customer' ? 'Total Received' : 'Total Out / Income'}
-                </span>
-                <span className="text-base font-bold text-main num mt-0.5 block">
-                  {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.credit))}
-                </span>
-              </div>
-              <div className="rounded-xl border border-border bg-surface-alt/50 p-3">
-                <span className="text-muted block">Remaining Balance (as of {formatDate(ledgerReport.to)})</span>
-                <span className="text-base font-bold text-main num mt-0.5 block">
-                  {formatINR(rupeesStringToPaise(ledgerReport.closingBalance?.amount))}{' '}
-                  <Badge tone="info">{plainSideLabel(ledgerReport.closingBalance?.side, sideCtx)}</Badge>
-                </span>
-              </div>
-            </div>
-          )}
-
-          <DataTable
-            columns={liveColumns}
-            data={ledgerReport?.lines || []}
-            serverSide
-            total={ledgerReportMeta?.total ?? (ledgerReport?.lines?.length || 0)}
-            page={livePage}
-            pageSize={livePageSize}
-            onPageChange={setLivePage}
-            onPageSizeChange={(size) => {
-              setLivePageSize(size);
-              setLivePage(1);
-            }}
-            pageSizeOptions={[15, 25, 50, 100]}
-            alwaysShowPagination
-            loading={loading}
-            itemLabel="entries"
-            scrollClassName="overflow-x-auto"
-            exportFileName={`mill-erp-${tab}-ledger`}
-          />
-        </>
-      ) : (
-        <DataTable
-          columns={fallbackColumns}
-          data={fallbackFiltered}
-          sortBy={filters.sortBy}
-          sortDir={filters.sortDir}
-          onSort={setSort}
-          page={filters.page}
-          pageSize={filters.pageSize}
-          onPageChange={(p) => setFilter('page', p)}
-          onPageSizeChange={(size) => setFilter('pageSize', size)}
-          pageSizeOptions={[8, 12, 20, 50]}
-          alwaysShowPagination
-          itemLabel="entries"
-          scrollClassName="overflow-x-auto"
-          showTotals
-          exportFileName={`mill-erp-${tab}-ledger`}
-        />
+      {isLiveTab && ledgerReport && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-xs">
+          <div className="rounded-xl border border-border bg-surface p-3">
+            <span className="text-muted block">Starting Balance (before {formatDate(ledgerReport.from)})</span>
+            <span className="text-base font-bold text-main num mt-0.5 block">
+              {formatINR(rupeesStringToPaise(ledgerReport.openingBalance?.amount))}{' '}
+              <Badge tone="neutral">{plainSideLabel(ledgerReport.openingBalance?.side, sideCtx)}</Badge>
+            </span>
+          </div>
+          <div className="rounded-xl border border-border bg-surface p-3">
+            <span className="text-muted block">
+              {tab === 'vendor' ? 'Total Paid to Vendor' : tab === 'customer' ? 'Total Billed to Customer' : 'Total Added / Cost'}
+            </span>
+            <span className="text-base font-bold text-main num mt-0.5 block">
+              {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.debit))}
+            </span>
+          </div>
+          <div className="rounded-xl border border-border bg-surface p-3">
+            <span className="text-muted block">
+              {tab === 'vendor' ? 'Total Vendor Bills' : tab === 'customer' ? 'Total Received' : 'Total Out / Income'}
+            </span>
+            <span className="text-base font-bold text-main num mt-0.5 block">
+              {formatINR(rupeesStringToPaise(ledgerReport.periodTotals?.credit))}
+            </span>
+          </div>
+          <div className="rounded-xl border border-border bg-surface-alt/50 p-3">
+            <span className="text-muted block">Remaining Balance (as of {formatDate(ledgerReport.to)})</span>
+            <span className="text-base font-bold text-main num mt-0.5 block">
+              {formatINR(rupeesStringToPaise(ledgerReport.closingBalance?.amount))}{' '}
+              <Badge tone="info">{plainSideLabel(ledgerReport.closingBalance?.side, sideCtx)}</Badge>
+            </span>
+          </div>
+        </div>
       )}
+
+      <DataTable
+        columns={liveColumns}
+        data={isLiveTab ? ledgerReport?.lines || [] : EMPTY_LIST}
+        serverSide
+        total={isLiveTab ? (ledgerReportMeta?.total ?? (ledgerReport?.lines?.length || 0)) : 0}
+        page={livePage}
+        pageSize={livePageSize}
+        onPageChange={setLivePage}
+        onPageSizeChange={(size) => {
+          setLivePageSize(size);
+          setLivePage(1);
+        }}
+        pageSizeOptions={[15, 25, 50, 100]}
+        alwaysShowPagination
+        loading={loading}
+        itemLabel="entries"
+        scrollClassName="overflow-x-auto"
+        exportFileName={`mill-erp-${tab}-ledger`}
+      />
     </div>
   );
 }

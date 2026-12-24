@@ -5,6 +5,7 @@ const { parseMoneyStrict, formatMoney, sumMoney } = require('../../utils/money')
 const { logActivity } = require('../activity.service');
 const { resolveAccountByCode, resolveAccountById } = require('./accountResolver');
 const { resolveOpenFinancialYearAndCheckLock } = require('./financialYearService');
+const { assertCashAndBankNotNegativeOnAnyDate } = require('./phase2aGuards');
 
 function normalizeLineFingerprint(line) {
   return `${line.accountId}|${line.partyId || ''}|${formatMoney(line.debit)}|${formatMoney(line.credit)}`;
@@ -275,6 +276,15 @@ async function postEntry(tx, payload, context = {}) {
     }
 
     return serializeJournalEntry(existing);
+  }
+
+  // Phase 2A Cash & Bank Guard: block any entry (incl. back-dated & reversals) making Cash negative
+  // or Bank below configured overdraft limit on ANY date.
+  if (voucherType !== 'OPENING_BALANCE' && !context.skipCashGuard) {
+    await assertCashAndBankNotNegativeOnAnyDate(tx, {
+      entryDate: dateStr,
+      resolvedLines,
+    });
   }
 
   // 4. Allocate sequential numbers inside caller tx

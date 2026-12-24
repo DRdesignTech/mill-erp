@@ -232,12 +232,14 @@ async function generateInvoicePdfBuffer(invoice, { pageSize = 'A4', watermarkDra
     const totalsX = margin + summaryW + 16;
     const totalsW = width - summaryW - 16;
     let fy = blockY;
+    const juteBoriVal = Number(invoice.juteBoriCharges || 0);
     const totalRows = [
       ['Taxable Value', formatMoneyINR(invoice.taxableTotal)],
       ['CGST Output', formatMoneyINR(invoice.cgstTotal)],
       ['SGST Output', formatMoneyINR(invoice.sgstTotal)],
       ['IGST Output', formatMoneyINR(invoice.igstTotal)],
-      ['Charges (Transport/Loading/Other)', formatMoneyINR(invoice.chargesTotal)],
+      ...(juteBoriVal > 0 ? [['Jute / Bori Charge', formatMoneyINR(juteBoriVal)]] : []),
+      ['Charges (Transport/Loading/Other)', formatMoneyINR(juteBoriVal > 0 ? Number(invoice.chargesTotal || 0) - juteBoriVal : invoice.chargesTotal)],
       ['Round Off', invoice.roundOff || '0.00'],
       ['Grand Total', formatMoneyINR(invoice.grandTotal)],
       ['Payments Received', formatMoneyINR(invoice.receivedAmount || 0)],
