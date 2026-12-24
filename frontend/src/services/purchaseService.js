@@ -260,6 +260,7 @@ export function buildPurchasePayload(data) {
     payload.source = data.source === 'Excel' || data.source === 'EXCEL_IMPORT' ? 'EXCEL_IMPORT' : 'MANUAL';
   }
   if (data.confirmDuplicate !== undefined) payload.confirmDuplicate = Boolean(data.confirmDuplicate);
+  if (data.duplicateReason) payload.duplicateReason = String(data.duplicateReason).trim();
   if (data.version !== undefined) payload.version = Number(data.version);
   if (data.clientTotals) payload.clientTotals = data.clientTotals;
 

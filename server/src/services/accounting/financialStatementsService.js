@@ -389,6 +389,7 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
   let ledger1200 = new Decimal(0);
 
   const cashBankItems = [];
+  const negativeCashBankItems = [];
   const otherAssetItems = [];
   const otherLiabilityItems = [];
   const equityItems = [];
@@ -414,11 +415,34 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
 
     if (r.group_nature === 'ASSET') {
       const bal = dr.minus(cr).toDecimalPlaces(2);
-      const item = { accountId: r.account_id, code: r.account_code, name: r.account_name, balance: formatMoney(bal) };
-      if (r.account_code === SYSTEM_ACCOUNT_CODES.CASH_IN_HAND || r.group_code === BANK_GROUP_CODE || r.company_bank_account_id) {
-        cashBankItems.push(item);
+      const isCashOrBank =
+        r.account_code === SYSTEM_ACCOUNT_CODES.CASH_IN_HAND ||
+        r.group_code === BANK_GROUP_CODE ||
+        r.company_bank_account_id;
+      if (isCashOrBank) {
+        if (bal.gt(0)) {
+          cashBankItems.push({
+            accountId: r.account_id,
+            code: r.account_code,
+            name: r.account_name,
+            balance: formatMoney(bal),
+            isCash: r.account_code === SYSTEM_ACCOUNT_CODES.CASH_IN_HAND,
+          });
+        } else if (bal.lt(0)) {
+          const isCash = r.account_code === SYSTEM_ACCOUNT_CODES.CASH_IN_HAND;
+          const shortName = String(r.account_name || '').replace(/\s*-\s*/g, ' ').replace(/\bBank\s+/i, '');
+          negativeCashBankItems.push({
+            accountId: r.account_id,
+            code: r.account_code,
+            name: isCash
+              ? 'Cash in Hand (negative - check entries)'
+              : `${shortName} (negative balance / overdraft)`,
+            balance: formatMoney(bal.abs()),
+            isCash,
+          });
+        }
       } else if (!bal.isZero()) {
-        otherAssetItems.push(item);
+        otherAssetItems.push({ accountId: r.account_id, code: r.account_code, name: r.account_name, balance: formatMoney(bal) });
       }
     } else if (r.group_nature === 'LIABILITY') {
       const bal = cr.minus(dr).toDecimalPlaces(2);
@@ -436,6 +460,20 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
   // Closing Stock from Valuation (or 1200 fallback)
   const latestValuation = await getLatestStockValuationAt(prisma, targetDate);
   const warnings = [];
+  if (negativeCashBankItems.some((i) => i.isCash)) {
+    warnings.push({
+      code: 'NEGATIVE_CASH_ALERT',
+      severity: 'error',
+      message: 'Cash in Hand is negative — check missing cash receipts or wrong payment entries immediately.',
+    });
+  }
+  if (negativeCashBankItems.some((i) => !i.isCash)) {
+    warnings.push({
+      code: 'NEGATIVE_BANK_ALERT',
+      severity: 'error',
+      message: 'One or more bank accounts have a negative balance / overdraft.',
+    });
+  }
   let closingStock = ledger1200;
   let closingStockSource = 'LEDGER_FALLBACK';
   if (latestValuation) {
@@ -444,7 +482,8 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
   } else {
     warnings.push({
       code: 'STOCK_NOT_VALUED',
-      message: `No finalized stock valuation found on or before ${asOnStr}; falling back to 1200 Stock in Hand ledger balance`,
+      severity: 'warning',
+      message: `Provisional - closing stock not updated (no finalized stock valuation on or before ${asOnStr}; using 1200 Stock in Hand ledger balance)`,
     });
   }
 
@@ -495,6 +534,7 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
     : ledger2050;
 
   const cashBankTotal = cashBankItems.reduce((acc, i) => acc.plus(i.balance), new Decimal(0));
+  const negativeCashBankTotal = negativeCashBankItems.reduce((acc, i) => acc.plus(i.balance), new Decimal(0));
   const otherAssetTotal = otherAssetItems.reduce((acc, i) => acc.plus(i.balance), new Decimal(0));
   const totalAssets = cashBankTotal
     .plus(tradeReceivables)
@@ -507,6 +547,7 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
   const totalLiabilities = tradePayables
     .plus(advancesFromCustomers)
     .plus(otherLiabTotal)
+    .plus(negativeCashBankTotal)
     .toDecimalPlaces(2);
 
   const baseEquityTotal = equityItems.reduce((acc, i) => acc.plus(i.balance), new Decimal(0));
@@ -542,6 +583,10 @@ async function computeBalanceSheetSnapshot({ targetDate, asOnStr, includeClosing
     liabilities: {
       tradePayables: formatMoney(tradePayables),
       advancesFromCustomers: formatMoney(advancesFromCustomers),
+      negativeCashAndBank: {
+        total: formatMoney(negativeCashBankTotal),
+        accounts: negativeCashBankItems,
+      },
       otherCurrentLiabilities: {
         total: formatMoney(otherLiabTotal),
         accounts: otherLiabilityItems,

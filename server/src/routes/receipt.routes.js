@@ -106,6 +106,18 @@ const deallocateBodySchema = z.object({
   reason: z.string().trim().min(3, 'Reason (min 3 chars) is required').max(500),
 });
 
+const allowSignedOrAuth = (req, res, next) => {
+  if (req.query?.token) return next();
+  return authenticate(req, res, (err) => {
+    if (err) return next(err);
+    return requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots', 'receipts.view'])(req, res, next);
+  });
+};
+
+// Signed-URL attachment preview/download (validated by HMAC token when ?token is supplied, else Bearer auth)
+router.get('/:id/attachments/:attId/preview', validate({ params: attParamSchema }), allowSignedOrAuth, receiptController.previewAttachment);
+router.get('/:id/attachments/:attId/download', validate({ params: attParamSchema }), allowSignedOrAuth, receiptController.downloadAttachment);
+
 router.use(authenticate);
 
 router.post('/', idempotency, requirePermission('receipts.create'), validate({ body: createReceiptSchema }), receiptController.createReceipt);
@@ -124,8 +136,6 @@ router.post('/:id/deallocate', requirePermission('receipts.allocate'), validate(
 router.get('/:id/pdf', requireAnyPermission(['receipts.view', 'receipts.view.all']), validate({ params: idParamSchema }), receiptController.downloadPdf);
 router.post('/:id/attachments', requireAnyPermission(['receipts.attachments.upload', 'receipts.screenshots', 'receipts.create']), validate({ params: idParamSchema }), upload.single('file'), receiptController.uploadAttachment);
 router.delete('/:id/attachments/:attId', requireAnyPermission(['receipts.attachments.upload', 'receipts.edit', 'receipts.create']), validate({ params: attParamSchema }), receiptController.deleteAttachment);
-router.get('/:id/attachments/:attId/url', requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots']), validate({ params: attParamSchema }), receiptController.getAttachmentUrls);
-router.get('/:id/attachments/:attId/preview', requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots']), validate({ params: attParamSchema }), receiptController.previewAttachment);
-router.get('/:id/attachments/:attId/download', requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots']), validate({ params: attParamSchema }), receiptController.downloadAttachment);
+router.get('/:id/attachments/:attId/url', requireAnyPermission(['receipts.attachments.view', 'receipts.screenshots', 'receipts.view']), validate({ params: attParamSchema }), receiptController.getAttachmentUrls);
 
 module.exports = router;

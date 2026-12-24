@@ -63,19 +63,55 @@ export default function InvoiceDetailPage() {
   const customersMap = useSelector(customersSelectors.selectEntities);
 
   const [linkedReceipts, setLinkedReceipts] = useState([]);
+  const [receiptAttachments, setReceiptAttachments] = useState([]);
   const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'return' | 'cancel' | 'override'
   const [payModal, setPayModal] = useState(false);
   const [payAmountPaise, setPayAmountPaise] = useState(0);
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [payDetails, setPayDetails] = useState({ mode: 'UPI', transactionId: '', rrn: '', utr: '', bankUpiDetails: '', remarks: '' });
+  const [payFiles, setPayFiles] = useState([]);
   const [shareModal, setShareModal] = useState(false);
   const [latestShareUrl, setLatestShareUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState(null); // 'pdf' | 'whatsapp' | 'email' | null
 
   const reloadPayments = () => {
     if (!id) return;
-    salesFinanceService.listInvoicePayments(id).then((list) => {
-      setLinkedReceipts(Array.isArray(list) ? list : []);
+    salesFinanceService.listInvoicePayments(id).then(async (list) => {
+      const rows = Array.isArray(list)
+        ? list
+        : Array.isArray(list?.settlements)
+          ? list.settlements
+          : [];
+      setLinkedReceipts(rows);
+
+      const uniqueReceiptIds = Array.from(
+        new Set(rows.map((s) => s.receipt?.id || s.sourceId).filter(Boolean))
+      );
+      if (uniqueReceiptIds.length === 0) {
+        setReceiptAttachments([]);
+        return;
+      }
+      const collected = [];
+      await Promise.all(
+        uniqueReceiptIds.map(async (rid) => {
+          try {
+            const rcpt = await salesFinanceService.fetchReceiptById(rid);
+            const atts = Array.isArray(rcpt?.attachments) ? rcpt.attachments : [];
+            atts.forEach((att) => {
+              collected.push({
+                ...att,
+                _receiptId: rid,
+                originalName: att.originalName || att.name || 'Payment Proof',
+                kind: att.kind || 'payment_screenshot',
+              });
+            });
+          } catch {
+            // Skip if user lacks permission or receipt detail unavailable
+          }
+        })
+      );
+      setReceiptAttachments(collected);
     }).catch(() => {});
   };
 
@@ -125,7 +161,7 @@ export default function InvoiceDetailPage() {
   const canShare = canAny(['sales.invoice.share', 'sales.invoice.view.all', 'sales.view']) && rawStatus === 'APPROVED';
 
   const handleDownloadPdf = async (size = 'A4') => {
-    setBusy(true);
+    setBusyAction('pdf');
     try {
       const { blob, filename } = await salesFinanceService.downloadSalesInvoicePdf(
         invoice.id,
@@ -136,7 +172,7 @@ export default function InvoiceDetailPage() {
     } catch (err) {
       dispatch(pushToast({ type: 'error', title: 'PDF Failed', message: err?.message || 'Unable to generate PDF' }));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -164,7 +200,7 @@ export default function InvoiceDetailPage() {
     if (!(payAmountPaise > 0)) return;
     setBusy(true);
     try {
-      await salesFinanceService.recordInvoicePayment(invoice.id, {
+      const createdReceipt = await salesFinanceService.recordInvoicePayment(invoice.id, {
         receiptDate: payDate,
         receivedAmount: (payAmountPaise / 100).toFixed(2),
         paymentMode: salesFinanceService.toApiMode(payDetails.mode),
@@ -179,6 +215,18 @@ export default function InvoiceDetailPage() {
         submit: true,
         ...extra,
       });
+      const receiptId = createdReceipt?.id || createdReceipt?.receipt?.id;
+      const isCash = String(payDetails.mode || '').toUpperCase() === 'CASH';
+      if (!isCash && receiptId && payFiles.length > 0) {
+        for (const f of payFiles) {
+          try {
+            await salesFinanceService.uploadReceiptAttachment(receiptId, f, 'payment_screenshot');
+          } catch {
+            dispatch(pushToast({ type: 'warning', title: 'Attachment Upload Failed', message: `Could not upload ${f.name}.` }));
+          }
+        }
+      }
+      setPayFiles([]);
       setPayModal(false);
       dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
       reloadPayments();
@@ -198,9 +246,59 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const shareText = encodeURIComponent(
-    `Tax Invoice ${invoice.invoiceNumber || ''} from Julfkar Rice & Pulses Mill\nDate: ${formatDate(invoice.date)}\nAmount: ${formatINR(invoice.grandTotalPaise)}\nBalance Due: ${formatINR(balancePaise)}${latestShareUrl ? `\nView PDF: ${latestShareUrl}` : ''}`
-  );
+  const buildShareMessage = (pdfUrl = '') => {
+    const linkLine = pdfUrl ? `\nView / Download Invoice PDF: ${pdfUrl}` : '';
+    return `Tax Invoice ${invoice.invoiceNumber || ''} from Julfkar Rice & Pulses Mill\nDate: ${formatDate(invoice.date)}\nAmount: ${formatINR(invoice.grandTotalPaise)}\nBalance Due: ${formatINR(balancePaise)}${linkLine}`;
+  };
+
+  const handleShareWithPdf = async (channel) => {
+    setBusyAction(channel);
+    let pdfUrl = latestShareUrl;
+    try {
+      // 1. Ensure a live public downloadable PDF link exists for approved invoices
+      if (canShare && !pdfUrl) {
+        try {
+          const res = await salesFinanceService.createInvoiceShareLink(invoice.id, { expiresInDays: 14 });
+          const rawUrl = res?.publicUrl || (res?.token ? `/api/v1/public/invoices/${res.token}` : '');
+          if (rawUrl) {
+            pdfUrl = resolveApiHostUrl(rawUrl);
+            setLatestShareUrl(pdfUrl);
+            navigator.clipboard?.writeText(pdfUrl).catch(() => {});
+          }
+        } catch {
+          // Proceed with local PDF download even if share link API fails
+        }
+      }
+
+      const encodedText = encodeURIComponent(buildShareMessage(pdfUrl));
+      if (channel === 'whatsapp') {
+        window.open(`https://wa.me/?text=${encodedText}`, '_blank', 'noopener,noreferrer');
+        dispatch(
+          pushToast({
+            type: 'success',
+            title: 'Opening WhatsApp',
+            message: pdfUrl
+              ? 'Direct invoice PDF download link included in message.'
+              : 'Invoice summary ready to send in WhatsApp.',
+          })
+        );
+      } else {
+        const subject = encodeURIComponent(`Invoice ${invoice.invoiceNumber || ''}`);
+        window.location.href = `mailto:${customer?.email || ''}?subject=${subject}&body=${encodedText}`;
+        dispatch(
+          pushToast({
+            type: 'success',
+            title: 'Opening Email',
+            message: pdfUrl
+              ? 'Direct invoice PDF download link included in email body.'
+              : 'Invoice summary ready to send in email.',
+          })
+        );
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -246,7 +344,7 @@ export default function InvoiceDetailPage() {
                 </Button>
               )}
               */}
-              <Button variant="outline" size="sm" icon={LuDownload} loading={busy} onClick={() => handleDownloadPdf('A4')}>PDF (A4)</Button>
+              <Button variant="outline" size="sm" icon={LuDownload} loading={busyAction === 'pdf'} onClick={() => handleDownloadPdf('A4')}>PDF (A4)</Button>
               {can('receipts.create') && rawStatus === 'APPROVED' && balancePaise > 0 && (
                 <Button
                   size="sm"
@@ -262,20 +360,24 @@ export default function InvoiceDetailPage() {
               {canShare && (
                 <Button variant="outline" size="sm" icon={LuLink} onClick={() => setShareModal(true)}>Share Link</Button>
               )}
-              <a
-                href={`https://wa.me/?text=${shareText}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-main hover:bg-surface-alt"
+              <Button
+                variant="outline"
+                size="sm"
+                icon={LuShare2}
+                loading={busyAction === 'whatsapp'}
+                onClick={() => handleShareWithPdf('whatsapp')}
               >
-                <LuShare2 className="h-3.5 w-3.5" /> WhatsApp
-              </a>
-              <a
-                href={`mailto:${customer?.email || ''}?subject=${encodeURIComponent(`Invoice ${invoice.invoiceNumber}`)}&body=${shareText}`}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-main hover:bg-surface-alt"
+                WhatsApp
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                icon={LuMail}
+                loading={busyAction === 'email'}
+                onClick={() => handleShareWithPdf('email')}
               >
-                <LuMail className="h-3.5 w-3.5" /> Email
-              </a>
+                Email
+              </Button>
               {canCancel && (
                 <Button variant="danger" size="sm" icon={LuBan} onClick={() => setDialog('cancel')}>Cancel</Button>
               )}
@@ -339,7 +441,15 @@ export default function InvoiceDetailPage() {
             ) : (
               <div className="flex justify-between"><dt className="text-muted">IGST</dt><dd className="tabular-nums-slashed">{formatINR(invoice.igstPaise)}</dd></div>
             )}
-            <div className="flex justify-between"><dt className="text-muted">Charges</dt><dd className="tabular-nums-slashed">{formatINR(invoice.chargesTotalPaise)}</dd></div>
+            {(invoice.juteBoriChargesPaise || 0) > 0 && (
+              <div className="flex justify-between"><dt className="text-muted">Jute / Bori Charge</dt><dd className="tabular-nums-slashed">{formatINR(invoice.juteBoriChargesPaise)}</dd></div>
+            )}
+            <div className="flex justify-between">
+              <dt className="text-muted">{(invoice.juteBoriChargesPaise || 0) > 0 ? 'Other Charges (Transport/Loading/Misc)' : 'Charges'}</dt>
+              <dd className="tabular-nums-slashed">
+                {formatINR(Math.max(0, (invoice.chargesTotalPaise || 0) - (invoice.juteBoriChargesPaise || 0)))}
+              </dd>
+            </div>
             <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold"><dt>Grand Total</dt><dd className="tabular-nums-slashed">{formatINR(invoice.grandTotalPaise)}</dd></div>
             <div className="flex justify-between text-success"><dt>Amount Received</dt><dd className="tabular-nums-slashed">{formatINR(receivedPaise)}</dd></div>
             <div className="flex justify-between font-bold text-accent"><dt>Balance Due</dt><dd className="tabular-nums-slashed">{formatINR(balancePaise)}</dd></div>
@@ -411,14 +521,23 @@ export default function InvoiceDetailPage() {
             }
           >
             <AttachmentViewer
-              attachments={invoice.attachments || []}
-              emptyText="No invoice attachments uploaded."
-              customGetUrl={(att) => salesFinanceService.getInvoiceAttachmentUrl(invoice.id, att.id)}
+              attachments={[...(invoice.attachments || []), ...receiptAttachments]}
+              emptyText="No invoice or payment proof attachments uploaded."
+              customGetUrl={(att) =>
+                att._receiptId
+                  ? salesFinanceService.getReceiptAttachmentUrl(att._receiptId, att.id)
+                  : salesFinanceService.getInvoiceAttachmentUrl(invoice.id, att.id)
+              }
               onDelete={
                 canEdit
                   ? async (att) => {
-                      await salesFinanceService.deleteInvoiceAttachment(invoice.id, att.id);
-                      dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+                      if (att._receiptId) {
+                        await salesFinanceService.deleteReceiptAttachment(att._receiptId, att.id);
+                        reloadPayments();
+                      } else {
+                        await salesFinanceService.deleteInvoiceAttachment(invoice.id, att.id);
+                        dispatch(fetchSalesInvoiceByIdThunk(invoice.id));
+                      }
                     }
                   : undefined
               }
@@ -438,7 +557,60 @@ export default function InvoiceDetailPage() {
             <Input label="Receipt Date" required type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
             <MoneyInput label="Received Amount" required valuePaise={payAmountPaise} onChangePaise={setPayAmountPaise} />
           </div>
-          <PaymentDetailsForm value={payDetails} onChange={setPayDetails} />
+          <PaymentDetailsForm
+            value={payDetails}
+            onChange={(next) => {
+              if (String(next?.mode || '').toUpperCase() === 'CASH') {
+                setPayFiles([]);
+              }
+              setPayDetails(next);
+            }}
+          />
+          {String(payDetails.mode || '').toUpperCase() !== 'CASH' && (
+            <div className="space-y-1.5 rounded-xl border border-dashed border-border bg-surface-alt/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-main">Payment Proof Attachment (PDF / Image)</p>
+                  <p className="text-[11px] text-muted">Optional — upload payment screenshot, bank receipt, or PDF (JPG, PNG, PDF)</p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-main hover:border-accent hover:text-accent transition-colors">
+                  <span>Choose File(s)</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      if (picked.length > 0) {
+                        setPayFiles((prev) => [...prev, ...picked]);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {payFiles.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {payFiles.map((f, idx) => (
+                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs">
+                      <span className="truncate font-medium text-main">{f.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10.5px] text-muted">{(f.size / 1024).toFixed(1)} KB</span>
+                        <button
+                          type="button"
+                          onClick={() => setPayFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-[11px] font-semibold text-danger hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setPayModal(false)}>Cancel</Button>
             <Button type="submit" loading={busy}>Record Receipt</Button>

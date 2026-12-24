@@ -6,7 +6,7 @@ const { sha256Hex, randomToken } = require('../utils/crypto');
 const { signAccessToken, issueRefreshToken } = require('../lib/tokens');
 const { sendPasswordResetEmail } = require('../lib/mailer');
 const { AppError } = require('../utils/errors');
-const { getPermissionsForRole } = require('../middlewares/requirePermission');
+const { getPermissionsForRole, isSuperAdminOnlyMode } = require('../middlewares/requirePermission');
 const { invalidateUserAuthCache } = require('../middlewares/authenticate');
 const { logActivity } = require('./activity.service');
 
@@ -98,6 +98,14 @@ async function login({ identifier, password, ip = null, userAgent = null, reques
     throw new AppError('UNAUTHENTICATED', 'Invalid credentials');
   }
 
+  const superAdminOnly = await isSuperAdminOnlyMode();
+  if (superAdminOnly && user.role?.code !== 'OW') {
+    throw new AppError(
+      'FORBIDDEN',
+      'Access is temporarily unavailable. Please try again later or contact your administrator.'
+    );
+  }
+
   const result = await prisma.$transaction(async (tx) => {
     const updatedUser = await tx.user.update({
       where: { id: user.id },
@@ -181,6 +189,14 @@ async function refresh({ rawRefreshToken, ip = null, userAgent = null, requestId
       data: { revokedAt: new Date() },
     });
     throw new AppError('UNAUTHENTICATED', 'Refresh token expired or user inactive');
+  }
+
+  const superAdminOnly = await isSuperAdminOnlyMode();
+  if (superAdminOnly && existing.user?.role?.code !== 'OW') {
+    throw new AppError(
+      'FORBIDDEN',
+      'Access is temporarily unavailable. Please try again later or contact your administrator.'
+    );
   }
 
   const rotated = await prisma.$transaction(async (tx) => {

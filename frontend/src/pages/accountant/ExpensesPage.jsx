@@ -24,7 +24,7 @@ import {
 } from '@/store/thunks/salesFinanceThunks';
 import * as salesFinanceService from '@/services/salesFinanceService';
 import { TODAY_ISO, GST_RATES } from '@/utils/constants';
-import { isNotFutureDate } from '@/utils/validators';
+import { isNotFutureDate, getTodayIstIso } from '@/utils/validators';
 import { formatINR, formatDate } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
@@ -45,8 +45,23 @@ import PrintLayout from '@/components/shared/PrintLayout';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
 
 function todayCalendarIso() {
-  return new Date().toISOString().slice(0, 10) || TODAY_ISO;
+  return getTodayIstIso() || TODAY_ISO;
 }
+
+const createEmptyExpenseForm = (defaultCategoryId = '') => ({
+  date: todayCalendarIso(),
+  categoryId: defaultCategoryId,
+  payeeName: '',
+  unitArea: '',
+  billRef: '',
+  description: '',
+  amountPaise: 0,
+  gstApplicable: false,
+  gstRate: 18,
+  isInterState: false,
+  submitNow: true,
+  payment: { mode: 'Cash', companyBankAccountId: null, bankAccountId: '', transactionId: '', rrn: '', utr: '', remarks: '' },
+});
 
 const UI_STATUS_TO_API = {
   Draft: 'DRAFT',
@@ -75,18 +90,8 @@ export default function ExpensesPage() {
   const [detailTarget, setDetailTarget] = useState(null);
   const [printVoucher, setPrintVoucher] = useState(null);
   const [actionDialog, setActionDialog] = useState(null);
-  const [form, setForm] = useState({
-    date: todayCalendarIso(),
-    categoryId: '',
-    payeeName: '',
-    description: '',
-    amountPaise: 500000,
-    gstApplicable: false,
-    gstRate: 18,
-    isInterState: false,
-    submitNow: true,
-    payment: { mode: 'Cash', companyBankAccountId: null, bankAccountId: '', transactionId: '', rrn: '', utr: '', remarks: '' },
-  });
+  const [form, setForm] = useState(() => createEmptyExpenseForm(''));
+  const [expenseFiles, setExpenseFiles] = useState([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -124,28 +129,34 @@ export default function ExpensesPage() {
   const submitSave = async (extra = {}) => {
     setError('');
     if (!form.categoryId) return setError('Select an expense category.');
-    if (!form.payeeName.trim()) return setError('Payee name is required.');
-    if (!isNotFutureDate(form.date)) return setError('Date cannot be in the future.');
-    if (!(form.amountPaise > 0)) return setError('Amount must be greater than 0.');
+    if (!form.payeeName.trim()) return setError('Paid To (person, staff, or shop name) is required.');
+    if (!isNotFutureDate(form.date)) return setError('Expense date cannot be in the future.');
+    if (!(form.amountPaise > 0)) return setError('Amount must be greater than ₹0.');
 
     const selectedCat = categories.find((c) => c.id === form.categoryId);
+    const metaParts = [];
+    if (form.unitArea.trim()) metaParts.push(`Area: ${form.unitArea.trim()}`);
+    if (form.billRef.trim()) metaParts.push(`Bill/Ref: ${form.billRef.trim()}`);
+    const baseDesc = form.description.trim() || `${selectedCat?.name || 'In-house'} expense — ${form.payeeName.trim()}`;
+    const fullDescription = metaParts.length > 0 ? `${baseDesc} (${metaParts.join(' • ')})` : baseDesc;
+    const isCash = String(form.payment.mode || '').toUpperCase() === 'CASH';
+
     setSaving(true);
     try {
-      await dispatch(
+      const saved = await dispatch(
         saveExpenseThunk({
           expenseDate: form.date,
           categoryId: form.categoryId,
           payeeName: form.payeeName.trim(),
-          description: form.description.trim() || `${selectedCat?.name || 'Operational'} expense — ${form.payeeName.trim()}`,
+          description: fullDescription,
           amount: (form.amountPaise / 100).toFixed(2),
           gstApplicable: form.gstApplicable,
           gstRate: form.gstApplicable ? Number(form.gstRate) || 0 : undefined,
           isInterState: form.isInterState,
           paymentMode: salesFinanceService.toApiMode(form.payment.mode),
-          companyBankAccountId:
-            form.payment.mode === 'Cash'
-              ? null
-              : form.payment.companyBankAccountId || form.payment.bankAccountId || null,
+          companyBankAccountId: isCash
+            ? null
+            : form.payment.companyBankAccountId || form.payment.bankAccountId || null,
           transactionId: form.payment.transactionId?.trim() || null,
           rrn: form.payment.rrn?.trim() || null,
           utr: form.payment.utr?.trim() || null,
@@ -157,6 +168,18 @@ export default function ExpensesPage() {
           ...extra,
         })
       ).unwrap();
+
+      if (!isCash && saved?.id && expenseFiles.length > 0) {
+        for (const f of expenseFiles) {
+          try {
+            await salesFinanceService.uploadExpenseAttachment(saved.id, f);
+          } catch {
+            dispatch(pushToast({ type: 'warning', title: 'Attachment Failed', message: `Could not upload ${f.name}.` }));
+          }
+        }
+      }
+
+      setExpenseFiles([]);
       setOpen(false);
     } catch (err) {
       if (err?.details?.requiresAcknowledgement && !extra.acknowledgeWarnings) {
@@ -304,7 +327,8 @@ export default function ExpensesPage() {
                 icon={LuPlus}
                 onClick={() => {
                   setError('');
-                  setForm((prev) => ({ ...prev, categoryId: prev.categoryId || categories[0]?.id || '' }));
+                  setExpenseFiles([]);
+                  setForm(createEmptyExpenseForm(categories[0]?.id || ''));
                   setOpen(true);
                 }}
               >
@@ -354,58 +378,197 @@ export default function ExpensesPage() {
         exportFileName="mill-erp-expenses"
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Record Operational Expense" size="lg">
+      <Modal open={open} onClose={() => setOpen(false)} title="Record In-House / Mill Expense" size="lg">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             submitSave();
           }}
-          className="space-y-3"
+          className="space-y-5"
         >
-          {error && <p className="text-xs text-danger">{error}</p>}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Select
-              label="Category"
-              required
-              options={categories.map((c) => ({ value: c.id, label: c.name }))}
-              value={form.categoryId}
-              onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+          {error && (
+            <div className="rounded-lg border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
+              {error}
+            </div>
+          )}
+
+          {/* 1. In-house Expense Details */}
+          <div className="space-y-4 rounded-xl border border-border bg-surface-alt/25 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">1. Expense Details</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+              <Select
+                label="Expense Category"
+                required
+                options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+              />
+              <Input
+                label="Paid To (Person / Staff)"
+                required
+                value={form.payeeName}
+                onChange={(e) => setForm({ ...form, payeeName: e.target.value })}
+                placeholder="e.g. Electrician, Labour Team, Shop"
+              />
+              <Input
+                label="Expense Date"
+                required
+                type="date"
+                max={todayCalendarIso()}
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+              <Input
+                label="Mill Unit / Area (Optional)"
+                value={form.unitArea}
+                onChange={(e) => setForm({ ...form, unitArea: e.target.value })}
+                placeholder="e.g. Main Mill, Boiler, Godown 2, Office"
+              />
+              <Input
+                label="Bill / Slip / Meter # (Optional)"
+                value={form.billRef}
+                onChange={(e) => setForm({ ...form, billRef: e.target.value })}
+                placeholder="e.g. EB-Dec-2026, Slip #42"
+              />
+            </div>
+            <Input
+              label="What was this expense for?"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="e.g. Monthly electricity bill, daily labour, diesel, machine belt repair, tea & snacks"
             />
-            <Input label="Payee / Vendor" required value={form.payeeName} onChange={(e) => setForm({ ...form, payeeName: e.target.value })} />
-            <Input label="Expense Date" required type="date" max={todayCalendarIso()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           </div>
-          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Nature of expense" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <MoneyInput label="Base Amount (Excl. GST)" required valuePaise={form.amountPaise} onChangePaise={(p) => setForm({ ...form, amountPaise: p })} />
-            <label className="flex items-center gap-2 text-xs text-main pb-2">
+
+          {/* 2. Amount & GST */}
+          <div className="space-y-4 rounded-xl border border-border bg-surface-alt/25 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">2. Amount &amp; Tax</p>
+            <div className={`grid grid-cols-1 ${form.gstApplicable ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 items-end`}>
+              <MoneyInput
+                label={form.gstApplicable ? 'Base Amount (Excl. GST)' : 'Amount (₹)'}
+                required
+                valuePaise={form.amountPaise}
+                onChangePaise={(p) => setForm({ ...form, amountPaise: p })}
+              />
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2.5 min-h-[42px]">
+                <label className="flex items-center gap-2 text-xs font-medium text-main cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.gstApplicable}
+                    onChange={(e) => setForm({ ...form, gstApplicable: e.target.checked })}
+                  />
+                  GST Applicable
+                </label>
+                {form.gstApplicable && (
+                  <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isInterState}
+                      onChange={(e) => setForm({ ...form, isInterState: e.target.checked })}
+                    />
+                    Inter-State (IGST)
+                  </label>
+                )}
+              </div>
+              {form.gstApplicable && (
+                <Select
+                  label="GST Rate (%)"
+                  options={GST_RATES.filter((r) => r > 0).map((r) => ({ value: String(r), label: `${r}%` }))}
+                  value={String(form.gstRate)}
+                  onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}
+                />
+              )}
+            </div>
+            {form.gstApplicable && form.amountPaise > 0 && (() => {
+              const gstPaise = Math.round((form.amountPaise * (Number(form.gstRate) || 0)) / 100);
+              const totalPaise = form.amountPaise + gstPaise;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs">
+                  <span className="text-muted">
+                    Base: <strong className="text-main">{formatINR(form.amountPaise)}</strong>
+                    {' • '}
+                    {form.isInterState ? `IGST (${form.gstRate}%)` : `CGST + SGST (${form.gstRate}%)`}:{' '}
+                    <strong className="text-main">{formatINR(gstPaise)}</strong>
+                  </span>
+                  <span className="font-bold text-main">
+                    Total Payable: {formatINR(totalPaise)}
+                  </span>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* 3. Payment Mode & Reference */}
+          <div className="space-y-3">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted px-1">3. Payment Mode &amp; Reference</p>
+            <PaymentDetailsForm
+              value={form.payment}
+              onChange={(v) => {
+                if (String(v?.mode || '').toUpperCase() === 'CASH') setExpenseFiles([]);
+                setForm({ ...form, payment: v });
+              }}
+            />
+          </div>
+
+          {/* 4. Bill / Receipt Attachment (hidden for Cash) */}
+          {String(form.payment.mode || '').toUpperCase() !== 'CASH' && (
+            <div className="space-y-2 rounded-xl border border-dashed border-border bg-surface-alt/30 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-main">4. Bill / Receipt Proof (PDF / Image)</p>
+                  <p className="text-[11px] text-muted mt-0.5">Optional — attach bill, payment screenshot, or voucher (JPG, PNG, PDF)</p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-main hover:border-accent hover:text-accent transition-colors">
+                  <span>Choose File(s)</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      if (picked.length > 0) setExpenseFiles((prev) => [...prev, ...picked]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {expenseFiles.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {expenseFiles.map((f, idx) => (
+                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+                      <span className="truncate font-medium text-main">{f.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10.5px] text-muted">{(f.size / 1024).toFixed(1)} KB</span>
+                        <button
+                          type="button"
+                          onClick={() => setExpenseFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-[11px] font-semibold text-danger hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
               <input
                 type="checkbox"
-                checked={form.gstApplicable}
-                onChange={(e) => setForm({ ...form, gstApplicable: e.target.checked })}
+                checked={form.submitNow}
+                onChange={(e) => setForm({ ...form, submitNow: e.target.checked })}
               />
-              GST Applicable (Input Credit)
+              Submit for approval immediately upon saving
             </label>
-            {form.gstApplicable && (
-              <Select
-                label="GST Rate (%)"
-                options={GST_RATES.filter((r) => r > 0).map((r) => ({ value: String(r), label: `${r}%` }))}
-                value={String(form.gstRate)}
-                onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}
-              />
-            )}
-          </div>
-          <PaymentDetailsForm value={form.payment} onChange={(v) => setForm({ ...form, payment: v })} />
-          <label className="flex items-center gap-2 text-xs text-muted">
-            <input
-              type="checkbox"
-              checked={form.submitNow}
-              onChange={(e) => setForm({ ...form, submitNow: e.target.checked })}
-            />
-            Submit for approval immediately upon saving
-          </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Expense</Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" loading={saving}>Save Expense</Button>
+            </div>
           </div>
         </form>
       </Modal>

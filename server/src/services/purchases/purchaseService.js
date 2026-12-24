@@ -1,4 +1,5 @@
 const { prisma, pool, nextVoucherNumber } = require('../../lib/prisma');
+const { checkDuplicatePurchaseGuard } = require('../accounting/phase2aGuards');
 const { AppError } = require('../../utils/errors');
 const { formatCalendarDate, parseCalendarDate } = require('../../utils/dates');
 const { Decimal, toDecimal, formatMoney } = require('../../utils/money');
@@ -487,6 +488,22 @@ async function createPurchaseInTx(tx, data, { actorUserId, ip = null, requestId 
     requestId,
   });
 
+  const dupReasonClean = String(data.duplicateReason || data.remarksIfDuplicate || '').trim();
+  const totalChargesD = toDecimal(calc.totals.chargesAdd || 0).minus(toDecimal(calc.totals.chargesDeduct || 0));
+  await checkDuplicatePurchaseGuard(tx, {
+    purchaseDate: data.purchaseDate,
+    netPayable: calc.totals.netPayable,
+    totalCharges: formatMoney(totalChargesD),
+    duplicateReason: dupReasonClean,
+  });
+
+  const combinedRemarks = [
+    data.remarks ? data.remarks.trim() : '',
+    dupReasonClean ? `[Duplicate Override Reason: ${dupReasonClean}]` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const created = await tx.purchase.create({
     data: {
       purchaseDate: parsedDate,
@@ -502,7 +519,7 @@ async function createPurchaseInTx(tx, data, { actorUserId, ip = null, requestId 
       roundOff: calc.totals.roundOff,
       netPayable: calc.totals.netPayable,
       paidAmount: '0.00',
-      remarks: data.remarks ? data.remarks.trim() : null,
+      remarks: combinedRemarks || null,
       source: data.source === 'EXCEL_IMPORT' ? 'EXCEL_IMPORT' : 'MANUAL',
       importRowId: data.importRowId || null,
       createdById: actorUserId,
@@ -936,7 +953,7 @@ async function submitPurchase(id, body = {}, ctx) {
 registerApprovalHandler('PURCHASE', {
   approvePermission: 'purchases.approve',
 
-  onApproved: async (tx, { entityId, actorUserId }, context) => {
+  onApproved: async (tx, { entityId, actorUserId, comment = '' }, context) => {
     const purchase = await tx.purchase.findUnique({
       where: { id: entityId },
       include: { lines: true, charges: true, vendor: true },
@@ -947,6 +964,17 @@ registerApprovalHandler('PURCHASE', {
     if (purchase.status !== 'PENDING_APPROVAL') {
       throw new AppError('INVALID_STATE_TRANSITION', `Cannot approve purchase in status ${purchase.status}`);
     }
+
+    // Phase 2B-1: Re-run duplicate purchase check at approval time.
+    // Shows matching bills to approver and requires a typed reason (min 5 chars).
+    const approvalChargesD = toDecimal(purchase.chargesAdd || 0).minus(toDecimal(purchase.chargesDeduct || 0));
+    await checkDuplicatePurchaseGuard(tx, {
+      purchaseDate: formatCalendarDate(purchase.purchaseDate),
+      netPayable: formatMoney(purchase.netPayable),
+      totalCharges: formatMoney(approvalChargesD),
+      excludePurchaseId: purchase.id,
+      duplicateReason: comment || '',
+    });
 
     const settings = await getPurchaseAndApprovalSettings(tx);
     const chargeAccountMap = settings.purchase.chargeAccountCodes || {};

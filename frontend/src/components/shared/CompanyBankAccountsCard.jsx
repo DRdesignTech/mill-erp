@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useDispatch } from 'react-redux';
-import { LuPlus, LuPencil, LuStar, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuStar, LuPower, LuPowerOff, LuTrash2 } from 'react-icons/lu';
 import { masterService } from '@/services/masterService';
 import { pushToast } from '@/store/actions';
 import { isValidIFSC } from '@/utils/validators';
 import { formatINR } from '@/utils/formatters';
 import Card from '@/components/ui/Card';
 import Modal from '@/components/ui/Modal';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
@@ -34,6 +35,8 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -159,6 +162,27 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await masterService.deleteCompanyBankAccount(deleteTarget.id);
+      dispatch(pushToast({ type: 'success', message: `"${deleteTarget.label}" deleted permanently.` }));
+      setDeleteTarget(null);
+      await loadAccounts();
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          message: err?.message || 'Cannot delete bank account with existing amount or transactions.',
+        })
+      );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="mt-4">
       <Card
@@ -222,9 +246,24 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
                         </Button>
                       </>
                     ) : (
-                      <Button type="button" size="xs" variant="outline" icon={LuPower} onClick={() => handleActivate(acc.id)}>
-                        Activate
-                      </Button>
+                      <>
+                        <Button type="button" size="xs" variant="outline" icon={LuPower} onClick={() => handleActivate(acc.id)}>
+                          Activate
+                        </Button>
+                        {!acc.isDefault && Number(acc.openingBalance || 0) === 0 && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            className="text-danger hover:bg-danger/10"
+                            icon={LuTrash2}
+                            title="Delete unused inactive bank account"
+                            onClick={() => setDeleteTarget(acc)}
+                          >
+                            Delete
+                          </Button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -299,6 +338,17 @@ export default function CompanyBankAccountsCard({ canEdit = false }) {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Delete Inactive Bank Account?"
+        message={`Permanently delete "${deleteTarget?.label || 'this bank account'}" (${deleteTarget?.bankName || ''} • ${deleteTarget?.ifsc || ''})? Deletion is only allowed if it has zero opening balance and no linked receipts, payments, expenses, statements, or journal entries.`}
+        confirmLabel="Delete Bank"
+        confirmVariant="danger"
+      />
     </div>
   );
 }

@@ -50,6 +50,15 @@ async function deactivateCompanyBankAccount(req, res) {
   return sendSuccess(res, updated);
 }
 
+async function deleteCompanyBankAccount(req, res) {
+  const result = await companyBankService.deleteCompanyBankAccount(req.params.id, {
+    actorUserId: req.user.id,
+    ip: req.ip,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, result);
+}
+
 module.exports = {
   listCompanyBankAccounts,
   createCompanyBankAccount,
@@ -57,4 +66,5 @@ module.exports = {
   makeDefaultCompanyBankAccount,
   activateCompanyBankAccount,
   deactivateCompanyBankAccount,
+  deleteCompanyBankAccount,
 };

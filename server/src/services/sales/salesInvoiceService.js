@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { prisma, nextVoucherNumber } = require('../../lib/prisma');
+const { checkFreightLoadingRatio, loadFinanceGuardSettings } = require('../accounting/phase2aGuards');
 const { DEFAULT_SETTINGS } = require('../../configs/constants');
 const { AppError } = require('../../utils/errors');
 const { sha256Hex } = require('../../utils/crypto');
@@ -119,6 +120,7 @@ function serializeSalesInvoice(inv, extra = {}) {
     taxTotal: formatMoney(toDecimal(inv.cgstTotal).plus(inv.sgstTotal).plus(inv.igstTotal)),
     transportCharges: formatMoney(inv.transportCharges),
     loadingCharges: formatMoney(inv.loadingCharges),
+    juteBoriCharges: formatMoney(inv.juteBoriCharges),
     otherCharges: formatMoney(inv.otherCharges),
     chargesTotal: formatMoney(inv.chargesTotal),
     roundOff: toDecimal(inv.roundOff).toFixed(2),
@@ -593,6 +595,7 @@ async function createSalesInvoice(data, { actorUserId, ip = null, requestId = nu
         igstTotal: calc.igstTotal,
         transportCharges: calc.transportCharges,
         loadingCharges: calc.loadingCharges,
+        juteBoriCharges: calc.juteBoriCharges,
         otherCharges: calc.otherCharges,
         chargesTotal: calc.chargesTotal,
         roundOff: calc.roundOff,
@@ -643,7 +646,15 @@ async function createSalesInvoice(data, { actorUserId, ip = null, requestId = nu
     return inv.id;
   }, TX_OPTS);
 
-  return fetchFullInvoice(prisma, createdId);
+  const inv = await fetchFullInvoice(prisma, createdId);
+  const finCfg = await loadFinanceGuardSettings(prisma);
+  const freightPlusLoading = toDecimal(inv.transportCharges || 0).plus(toDecimal(inv.loadingCharges || 0));
+  const flWarn = checkFreightLoadingRatio({
+    goodsSubtotal: inv.taxableTotal || inv.subtotal,
+    freightAndLoadingAmount: freightPlusLoading,
+    maxPercent: finCfg.freightLoadingWarningPercent ?? 20,
+  });
+  return flWarn ? { ...inv, warnings: [...(inv.warnings || []), flWarn] } : inv;
 }
 
 async function listSalesInvoices(query = {}, { actorUserId, canViewAll = true } = {}) {
@@ -752,6 +763,7 @@ async function updateSalesInvoice(id, data, { actorUserId, canViewAll = true, ip
       placeOfSupplyState: data.placeOfSupplyState !== undefined ? data.placeOfSupplyState : existing.placeOfSupplyState,
       transportCharges: data.transportCharges !== undefined ? data.transportCharges : String(existing.transportCharges),
       loadingCharges: data.loadingCharges !== undefined ? data.loadingCharges : String(existing.loadingCharges),
+      juteBoriCharges: data.juteBoriCharges !== undefined ? data.juteBoriCharges : String(existing.juteBoriCharges),
       otherCharges: data.otherCharges !== undefined ? data.otherCharges : String(existing.otherCharges),
       lines: data.lines || existing.lines.map((l) => ({
         productId: l.productId,
@@ -799,6 +811,7 @@ async function updateSalesInvoice(id, data, { actorUserId, canViewAll = true, ip
         igstTotal: calc.igstTotal,
         transportCharges: calc.transportCharges,
         loadingCharges: calc.loadingCharges,
+        juteBoriCharges: calc.juteBoriCharges,
         otherCharges: calc.otherCharges,
         chargesTotal: calc.chargesTotal,
         roundOff: calc.roundOff,
@@ -1321,6 +1334,7 @@ async function cloneSalesInvoice(id, { actorUserId, canViewAll = true, ip = null
       placeOfSupplyState: source.placeOfSupplyState,
       transportCharges: String(source.transportCharges),
       loadingCharges: String(source.loadingCharges),
+      juteBoriCharges: String(source.juteBoriCharges),
       otherCharges: String(source.otherCharges),
       vehicleNumber: source.vehicleNumber,
       remarks: source.remarks,

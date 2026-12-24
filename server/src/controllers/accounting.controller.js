@@ -128,6 +128,64 @@ async function reopenFinancialYear(req, res) {
   return sendSuccess(res, data);
 }
 
+const { buildAccountsPackData } = require('../services/accounting/accountsPackDataService');
+const { generateAccountsPackExcel, generateAccountsPackPdf } = require('../services/accounting/accountsPackExportService');
+const {
+  getCaReviewChecklist,
+  getMillIntelligence,
+  generateTallyXmlExport,
+  answerAccountingQuestion,
+} = require('../services/accounting/millIntelligenceService');
+
+async function getCaReview(req, res) {
+  const { asOn } = req.validatedQuery || req.query;
+  const data = await getCaReviewChecklist({ asOn });
+  return sendSuccess(res, data);
+}
+
+async function getMillIntelligenceReport(req, res) {
+  const { asOn } = req.validatedQuery || req.query;
+  const data = await getMillIntelligence({ asOn });
+  return sendSuccess(res, data);
+}
+
+async function downloadTallyXml(req, res) {
+  const { from, to } = req.validatedQuery || req.query;
+  const xml = await generateTallyXmlExport({ from, to });
+  const fileName = `Tally-Export-${from || 'FY'}-to-${to || 'today'}.xml`;
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  return res.status(200).send(xml);
+}
+
+async function askAssistant(req, res) {
+  const { question, asOn } = req.validatedBody || req.body || {};
+  const data = await answerAccountingQuestion(question, { asOn });
+  return sendSuccess(res, data);
+}
+
+async function downloadFullAccountsPackPdf(req, res) {
+  const { from, to } = req.validatedQuery || req.query;
+  const pack = await buildAccountsPackData({ from, to });
+  const buffer = await generateAccountsPackPdf(pack);
+  const fileName = `Accounts-Report-${pack.meta.fromStr}-to-${pack.meta.toStr}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(buffer);
+}
+
+async function downloadFullAccountsPackExcel(req, res) {
+  const { from, to } = req.validatedQuery || req.query;
+  const pack = await buildAccountsPackData({ from, to });
+  const buffer = await generateAccountsPackExcel(pack);
+  const fileName = `Accounts-Report-${pack.meta.fromStr}-to-${pack.meta.toStr}.xlsx`;
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(Buffer.from(buffer));
+}
+
 module.exports = {
   listGroups,
   listAccounts,
@@ -149,4 +207,10 @@ module.exports = {
   getAccountLedgerReport,
   getPartyStatementReport,
   getTrialBalanceReport,
+  downloadFullAccountsPackPdf,
+  downloadFullAccountsPackExcel,
+  getCaReview,
+  getMillIntelligenceReport,
+  downloadTallyXml,
+  askAssistant,
 };

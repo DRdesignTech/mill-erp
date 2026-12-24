@@ -78,6 +78,17 @@ async function authenticate(req, _res, next) {
       throw new AppError('UNAUTHENTICATED', 'User account is inactive or no longer exists');
     }
 
+    if (authUser.roleCode !== 'OW') {
+      const { getSettings } = require('../services/settings.service');
+      const settings = await getSettings().catch(() => null);
+      if (settings?.operations?.superAdminOnlyMode) {
+        throw new AppError(
+          'FORBIDDEN',
+          'Access is temporarily unavailable. Please try again later or contact your administrator.'
+        );
+      }
+    }
+
     req.user = authUser;
     return next();
   } catch (err) {

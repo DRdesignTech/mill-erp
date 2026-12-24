@@ -93,6 +93,7 @@ export function normalizeInvoice(inv) {
     taxTotalPaise: toPaise(inv.taxTotal),
     transportChargesPaise: toPaise(inv.transportCharges),
     loadingChargesPaise: toPaise(inv.loadingCharges),
+    juteBoriChargesPaise: toPaise(inv.juteBoriCharges),
     otherChargesPaise: toPaise(inv.otherCharges),
     chargesTotalPaise: toPaise(inv.chargesTotal),
     grandTotalPaise: toPaise(inv.grandTotal),
@@ -473,6 +474,10 @@ export async function getReceiptAttachmentUrl(receiptId, attId) {
   return apiRequest(`${API_ENDPOINTS.RECEIPTS}/${receiptId}/attachments/${attId}/url`, { method: 'GET' });
 }
 
+export async function downloadReceiptPdf(id, fallbackFilename = 'receipt.pdf') {
+  return apiDownload(`${API_ENDPOINTS.RECEIPTS}/${id}/pdf`, fallbackFilename);
+}
+
 // =========================================================================
 // VENDOR PAYMENTS & CUSTOMER REFUNDS
 // =========================================================================
@@ -553,6 +558,10 @@ export async function deletePaymentAttachment(paymentId, attId) {
 
 export async function getPaymentAttachmentUrl(paymentId, attId) {
   return apiRequest(`${API_ENDPOINTS.PAYMENTS}/${paymentId}/attachments/${attId}/url`, { method: 'GET' });
+}
+
+export async function downloadPaymentPdf(id, fallbackFilename = 'payment.pdf') {
+  return apiDownload(`${API_ENDPOINTS.PAYMENTS}/${id}/pdf`, fallbackFilename);
 }
 
 export async function listPurchasePayments(purchaseId) {

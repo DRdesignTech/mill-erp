@@ -1,8 +1,10 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { NavLink, useLocation } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LuChevronLeft, LuChevronDown, LuWheat } from 'react-icons/lu';
 import { NAV_GROUPS } from '@/components/layout/navConfig';
+import { fetchCompanySettingsThunk } from '@/store/slices/adminSlice';
 import { usePermission } from '@/hooks/usePermission';
 import { EASE_OUT, SPRING_SNAPPY } from '@/utils/motionConfig';
 
@@ -35,22 +37,33 @@ function isNavItemActive(to, pathname) {
 }
 
 export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
-  const { can, canAny } = usePermission();
+  const dispatch = useDispatch();
+  const { can, canAny, isOwner } = usePermission();
   const { pathname } = useLocation();
+  const companySettings = useSelector((state) => state.admin?.companySettings);
+  const superAdminOnlyMode = Boolean(companySettings?.operations?.superAdminOnlyMode);
   const desktopNavRef = useRef(null);
   const [closedGroups, setClosedGroups] = useState({});
+
+  useEffect(() => {
+    if (!companySettings && (isOwner || can('admin.settings'))) {
+      dispatch(fetchCompanySettingsThunk());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch, isOwner]);
 
   const visibleGroups = useMemo(
     () =>
       NAV_GROUPS.map((g) => ({
         ...g,
         items: g.items.filter((item) => {
+          if (superAdminOnlyMode && item.to === '/approvals') return false;
           if (item.perm) return can(item.perm);
           if (item.permsAny) return canAny(item.permsAny);
           return true;
         }),
       })).filter((g) => g.items.length > 0),
-    [can, canAny]
+    [can, canAny, superAdminOnlyMode]
   );
 
   // Ensure the group containing the active route stays open

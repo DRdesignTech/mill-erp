@@ -140,10 +140,9 @@ async function renderVoucherPdfBuffer({
 
 async function storeImmutableVoucherAttachment({ ownerType, ownerId, kind, documentType, fileName, buffer, actorUserId }) {
   const driver = getStorageDriver();
-  const stored = await driver.saveBuffer({
+  const stored = await driver.save({
     buffer,
-    originalName: fileName,
-    mimeType: 'application/pdf',
+    ext: 'pdf',
   });
   const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
 
@@ -172,7 +171,7 @@ async function getStoredAttachmentBuffer(ownerType, ownerId, kind) {
   if (!existing) return null;
   try {
     const driver = getStorageDriver();
-    const buffer = await driver.readBuffer(existing.storedKey);
+    const buffer = await driver.readBuffer(existing.storedKey, existing.mimeType || 'application/pdf');
     return { attachment: existing, buffer };
   } catch {
     return null;

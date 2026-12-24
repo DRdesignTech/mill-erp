@@ -21,6 +21,7 @@ import {
 } from '@/utils/plainAccounting';
 import { alignCol, renderTruncated, COMPACT_COL_OPTS } from '@/utils/tableColumns';
 import PageHeader from '@/components/shared/PageHeader';
+import FullAccountsPackButton from '@/components/shared/FullAccountsPackButton';
 import Tabs from '@/components/ui/Tabs';
 import Select from '@/components/ui/Select';
 import Input from '@/components/ui/Input';
@@ -200,9 +201,12 @@ export default function BooksPage() {
         title="Daily, Cash & Bank Books"
         subtitle="Simple view of money coming in, money going out, and every account balance"
         actions={
-          <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadBook}>
-            Refresh
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" icon={LuRefreshCw} loading={loading} onClick={loadBook}>
+              Refresh
+            </Button>
+            <FullAccountsPackButton size="sm" />
+          </div>
         }
       />
 

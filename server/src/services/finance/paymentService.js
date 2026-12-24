@@ -22,6 +22,7 @@ const {
   validateAndNormalizePaymentDetails,
   resolveCashOrBankLedgerAccount,
 } = require('./paymentDetailsService');
+const { checkDailyCashLimitInTx } = require('../accounting/phase2aGuards');
 const financeAttachmentService = require('./financeAttachmentService');
 
 const TX_OPTS = { maxWait: 10000, timeout: 30000 };
@@ -680,7 +681,20 @@ async function createPayment(data, { actorUserId, ip = null, requestId = null })
       await submitPaymentInTx(tx, p.id, { comment: data.comment || null, actorUserId, ip, requestId });
     }
 
-    const allWarnings = [...normalizedDetails.warnings, ...balanceWarnings];
+    const legalCashWarn = await checkDailyCashLimitInTx(tx, {
+      mode: normalizedDetails.paymentMode,
+      amount: amountD,
+      direction: 'OUT',
+      partyId: party.id,
+      partyType: party.type,
+      voucherDate: payDateStr,
+      settings: settings.finance,
+    });
+    const allWarnings = [
+      ...normalizedDetails.warnings,
+      ...balanceWarnings,
+      ...(legalCashWarn ? [legalCashWarn] : []),
+    ];
     return { id: p.id, warnings: allWarnings };
   }, TX_OPTS);
 
