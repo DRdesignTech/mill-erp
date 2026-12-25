@@ -21,6 +21,7 @@ const ApprovalsInboxPage = lazy(() => import('@/pages/common/ApprovalsInboxPage'
 const ReportsPage = lazy(() => import('@/pages/common/ReportsPage'));
 const NotificationsPage = lazy(() => import('@/pages/common/NotificationsPage'));
 const DocumentsPage = lazy(() => import('@/pages/common/DocumentsPage'));
+const UserGuidePage = lazy(() => import('@/pages/common/UserGuidePage'));
 
 const ROLE_ROUTE_CONFIGS = [
   ...ownerRouteConfigs,
@@ -44,6 +45,8 @@ export default function AppRoutes() {
           <Route element={<AuthLayout />}>
             <Route path="/session-expired" element={<SessionExpiredPage />} />
           </Route>
+
+          <Route path="/guide" element={<UserGuidePage />} />
 
           <Route
             element={

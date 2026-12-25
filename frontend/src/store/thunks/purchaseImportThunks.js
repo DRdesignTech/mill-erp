@@ -24,9 +24,11 @@ export const fetchImportLimitsThunk = createAsyncThunk(
 
 export const downloadSampleImportTemplateThunk = createAsyncThunk(
   'purchaseImports/downloadSampleTemplate',
-  async (_, { rejectWithValue }) => {
+  async (arg = {}, { rejectWithValue }) => {
     try {
-      await importService.downloadSampleImportTemplate();
+      const templateId = arg?.templateId || null;
+      const filename = arg?.filename || null;
+      await importService.downloadSampleImportTemplate(templateId, filename);
       return true;
     } catch (err) {
       return rejectError(rejectWithValue, err, 'Failed to download sample template');

@@ -13,10 +13,12 @@ import {
   LuLogOut,
   LuRotateCcw,
   LuClock,
+  LuBookOpen,
 } from 'react-icons/lu';
 import { toggleTheme, logoutUser, expireSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
 import { resetAllDemoData } from '@/store/thunks/demoThunks';
 import { usePermission } from '@/hooks/usePermission';
+import { getStoredSession } from '@/services/apiClient';
 import { EASE_OUT } from '@/utils/motionConfig';
 
 const DROPDOWN_MOTION = {
@@ -68,6 +70,19 @@ export default function Topbar({ onOpenMobileMenu }) {
       document.removeEventListener('mousedown', closeAll);
       window.removeEventListener('keydown', onShortcut);
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const channel = new BroadcastChannel('mill-erp-auth-sync');
+    channel.onmessage = (event) => {
+      if (event.data?.type !== 'MILL_ERP_REQUEST_SESSION') return;
+      const session = getStoredSession();
+      if (session?.accessToken && session?.currentUser) {
+        channel.postMessage({ type: 'MILL_ERP_SESSION_DATA', session });
+      }
+    };
+    return () => channel.close();
   }, []);
 
   const unreadCount = useMemo(
@@ -287,6 +302,16 @@ export default function Topbar({ onOpenMobileMenu }) {
                 >
                   <LuUser className="h-3.5 w-3.5" /> Profile &amp; Password
                 </button>
+
+                <a
+                  href="/guide"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setUserOpen(false)}
+                  className="w-full px-3.5 py-2 text-left text-xs text-main hover:bg-surface-alt flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <LuBookOpen className="h-3.5 w-3.5 text-accent" /> User Guide &amp; Manual
+                </a>
 
                 <div className="border-t border-border my-1 pt-1">
                   {/* <button

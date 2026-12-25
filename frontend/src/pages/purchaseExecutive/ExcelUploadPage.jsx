@@ -21,6 +21,42 @@ import Input from '@/components/ui/Input';
 import Badge from '@/components/ui/Badge';
 import FileUploader from '@/components/shared/FileUploader';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import Modal from '@/components/ui/Modal';
+
+const SAMPLE_COLUMN_ORDER = [
+  'date',
+  'billNumber',
+  'vendorName',
+  'productName',
+  'category',
+  'quantity',
+  'unit',
+  'weight',
+  'rate',
+  'rateUnit',
+  'amount',
+  'loading',
+  'transportation',
+  'labour',
+  'commission',
+  'otherExpenses',
+  'netAmount',
+  'remarks',
+];
+
+function sortTemplateColumnEntries(colMap) {
+  const entries = colMap && typeof colMap === 'object'
+    ? Object.entries(colMap).filter(([, h]) => h !== null && h !== undefined && String(h).trim() !== '')
+    : [];
+  const orderIdx = (key) => {
+    const idx = SAMPLE_COLUMN_ORDER.indexOf(key);
+    return idx === -1 ? SAMPLE_COLUMN_ORDER.length : idx;
+  };
+  return entries.sort(([a], [b]) => {
+    const diff = orderIdx(a) - orderIdx(b);
+    return diff !== 0 ? diff : String(a).localeCompare(String(b));
+  });
+}
 
 export default function ExcelUploadPage() {
   const dispatch = useDispatch();
@@ -72,13 +108,50 @@ export default function ExcelUploadPage() {
   const [note, setNote] = useState('');
   const [activeBatchId, setActiveBatchId] = useState(null);
   const [duplicatePrompt, setDuplicatePrompt] = useState(null);
+  const [sampleModalOpen, setSampleModalOpen] = useState(false);
+  const [downloadingTplMap, setDownloadingTplMap] = useState({});
   const pollRef = useRef(null);
 
   useEffect(() => {
     dispatch(fetchImportLimitsThunk());
-    dispatch(fetchImportTemplatesThunk());
+    dispatch(fetchImportTemplatesThunk({ pageSize: 100 }));
     dispatch(fetchPartiesThunk({ type: 'VENDOR', isActive: 'true', pageSize: 100 }));
   }, [dispatch]);
+
+  const openSampleModal = () => {
+    setSampleModalOpen(true);
+    dispatch(fetchImportTemplatesThunk({ pageSize: 100 }));
+  };
+
+  const handleDownloadSample = async (tpl = null) => {
+    const key = tpl?.id || 'default';
+    setDownloadingTplMap((prev) => ({ ...prev, [key]: true }));
+    try {
+      const slug = tpl
+        ? String(tpl.name || 'template').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60)
+        : null;
+      await dispatch(
+        downloadSampleImportTemplateThunk(
+          tpl ? { templateId: tpl.id, filename: `${slug || 'template'}_sample.xlsx` } : {}
+        )
+      ).unwrap();
+      dispatch(
+        pushToast({
+          title: 'Sample downloaded',
+          message: tpl ? `Downloaded sample for "${tpl.name}".` : 'Downloaded standard sample template.',
+          variant: 'success',
+        })
+      );
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to download sample template.' }));
+    } finally {
+      setDownloadingTplMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
 
   useEffect(() => {
     if (!activeBatchId) return undefined;
@@ -145,7 +218,7 @@ export default function ExcelUploadPage() {
               variant="outline"
               size="sm"
               icon={LuDownload}
-              onClick={() => dispatch(downloadSampleImportTemplateThunk())}
+              onClick={openSampleModal}
             >
               Download Sample Template
             </Button>
@@ -563,6 +636,112 @@ export default function ExcelUploadPage() {
           </Card>
         );
       })()}
+
+      <Modal
+        open={sampleModalOpen}
+        onClose={() => setSampleModalOpen(false)}
+        title="Download Sample Templates"
+        subtitle="Choose the standard Excel format or any saved mapping template from the database"
+        size="lg"
+        footer={
+          <Button variant="outline" size="sm" onClick={() => setSampleModalOpen(false)}>
+            Close
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {/* Standard built-in sample */}
+          <div className="rounded-xl border border-accent/35 bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <LuFileSpreadsheet className="h-4 w-4 text-accent shrink-0" />
+                <p className="text-sm font-bold text-main">Default Standard Template</p>
+                <Badge tone="success">Built-in</Badge>
+              </div>
+              <p className="text-xs text-muted">
+                Standard Mill ERP layout with Bill Date, Party Name, Bill No, Item Name, Quantity, Unit, Rate, Amount, charges &amp; Instructions sheet.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              icon={LuDownload}
+              loading={Boolean(downloadingTplMap.default)}
+              onClick={() => handleDownloadSample(null)}
+              className="shrink-0"
+            >
+              Download
+            </Button>
+          </div>
+
+          {/* Database mapping templates */}
+          <div className="pt-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2">
+              Saved Database Templates ({templates.length})
+            </p>
+            {templates.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-xs text-muted">
+                No custom mapping templates saved in the database yet. You can download the Default Standard Template above.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1">
+                {templates.map((tpl) => {
+                  const colEntries = sortTemplateColumnEntries(tpl.columnMap);
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="rounded-xl border border-border bg-surface p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <LuFileSpreadsheet className="h-4 w-4 text-truffle shrink-0" />
+                          <p className="text-sm font-bold text-main break-words">{tpl.name}</p>
+                          <Badge tone={tpl.isActive === false ? 'neutral' : 'info'}>
+                            {tpl.isActive === false ? 'Inactive' : 'Active'}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted">
+                          Vendor: <span className="font-semibold text-main">{tpl.vendor ? `${tpl.vendor.name} (${tpl.vendor.code})` : 'Any Vendor'}</span>
+                          {' • '}Header Row: <span className="font-semibold text-main">{tpl.headerRow || 1}</span>
+                          {' • '}Date: <span className="font-semibold text-main">{tpl.dateFormat || 'DMY'}</span>
+                          {' • '}Grouping: <span className="font-semibold text-main">{tpl.groupingMode || 'PER_ROW'}</span>
+                        </p>
+                        {colEntries.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {colEntries.slice(0, 12).map(([fieldKey, header]) => (
+                              <span
+                                key={fieldKey}
+                                className="inline-flex items-center rounded border border-border bg-surface-alt px-1.5 py-0.5 text-[10px] text-main"
+                                title={`ERP field: ${fieldKey}`}
+                              >
+                                {String(header)}
+                              </span>
+                            ))}
+                            {colEntries.length > 12 && (
+                              <span className="inline-flex items-center rounded border border-border bg-surface-alt px-1.5 py-0.5 text-[10px] text-muted">
+                                +{colEntries.length - 12} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={LuDownload}
+                        loading={Boolean(downloadingTplMap[tpl.id])}
+                        onClick={() => handleDownloadSample(tpl)}
+                        className="shrink-0 self-start sm:self-center"
+                      >
+                        Download
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(duplicatePrompt)}

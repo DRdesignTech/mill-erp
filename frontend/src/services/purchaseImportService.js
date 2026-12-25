@@ -1,4 +1,4 @@
-import { apiDownload, apiRequest, buildQueryString, generateId } from '@/services/apiClient';
+import { apiDownload, apiRequest, buildQueryString, generateId, triggerBlobDownload } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
 
 const FILE_STATUS_DISPLAY = {
@@ -56,8 +56,14 @@ export async function fetchImportLimits() {
   return apiRequest(API_ENDPOINTS.PURCHASE_IMPORTS.LIMITS);
 }
 
-export async function downloadSampleImportTemplate() {
-  return apiDownload(API_ENDPOINTS.PURCHASE_IMPORTS.SAMPLE_TEMPLATE, 'purchase_import_sample.xlsx');
+export async function downloadSampleImportTemplate(templateId = null, filename = null) {
+  const qs = templateId ? buildQueryString({ templateId }) : '';
+  const { blob, filename: serverFilename } = await apiDownload(
+    `${API_ENDPOINTS.PURCHASE_IMPORTS.SAMPLE_TEMPLATE}${qs}`,
+    filename || 'purchase_import_sample.xlsx'
+  );
+  triggerBlobDownload(blob, filename || serverFilename || 'purchase_import_sample.xlsx');
+  return { filename: filename || serverFilename || 'purchase_import_sample.xlsx' };
 }
 
 export async function uploadPurchaseImportBatch(
@@ -222,10 +228,12 @@ export async function getImportFileOriginalDownloadUrl(id) {
 }
 
 export async function downloadImportFileErrorReport(id, filename) {
-  return apiDownload(
+  const { blob, filename: serverFilename } = await apiDownload(
     `${API_ENDPOINTS.PURCHASE_IMPORTS.FILES}/${id}/error-report`,
     filename || 'import-error-report.xlsx'
   );
+  triggerBlobDownload(blob, filename || serverFilename || 'import-error-report.xlsx');
+  return { filename: filename || serverFilename || 'import-error-report.xlsx' };
 }
 
 export async function fetchImportTemplates(params = {}) {

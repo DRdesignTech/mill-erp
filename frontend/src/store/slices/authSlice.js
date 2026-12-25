@@ -183,6 +183,15 @@ const authSlice = createSlice({
         state.currentUser = { ...state.currentUser, ...action.payload };
       }
     },
+    setHydratedSession(state, action) {
+      const payload = action.payload || {};
+      state.currentUser = payload.currentUser || null;
+      state.accessToken = payload.accessToken || null;
+      state.permissions = Array.isArray(payload.permissions) ? payload.permissions : [];
+      state.sessionExpired = false;
+      state.error = null;
+      state.errorFields = [];
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -291,7 +300,7 @@ const authSlice = createSlice({
   },
 });
 
-export const { logout, expireSession, clearAuthError, toggleTheme, updateOwnProfile } = authSlice.actions;
+export const { logout, expireSession, clearAuthError, toggleTheme, updateOwnProfile, setHydratedSession } = authSlice.actions;
 
 export const selectCurrentRoleObj = (state) => {
   const code = state.auth.currentUser?.roleCode;
