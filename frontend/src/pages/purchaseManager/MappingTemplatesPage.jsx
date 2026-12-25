@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { LuTrash2, LuPlus, LuRefreshCw, LuFileText } from 'react-icons/lu';
+import { useNavigate } from 'react-router';
+import { LuTrash2, LuPlus, LuRefreshCw } from 'react-icons/lu';
 import { vendorsSelectors, productsSelectors, fetchPartiesThunk, fetchProductsThunk } from '@/store/slices/mastersSlice';
 import {
   fetchImportTemplatesThunk,
-  saveImportTemplateThunk,
   deleteImportTemplateThunk,
   fetchVendorAliasesThunk,
   createVendorAliasThunk,
@@ -16,7 +16,6 @@ import {
   createImportSynonymThunk,
   deleteImportSynonymThunk,
 } from '@/store/thunks/purchaseImportThunks';
-import { pushToast } from '@/store/actions';
 import { formatDate } from '@/utils/formatters';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -24,7 +23,6 @@ import Button from '@/components/ui/Button';
 import Tabs from '@/components/ui/Tabs';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
-import Modal from '@/components/ui/Modal';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 const SYNONYM_FIELDS = [
@@ -50,6 +48,7 @@ const SYNONYM_FIELDS = [
 
 export default function MappingTemplatesPage() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const templates = useSelector((state) => state.purchaseImports.templates);
   const vendorAliases = useSelector((state) => state.purchaseImports.vendorAliases);
   const productAliases = useSelector((state) => state.purchaseImports.productAliases);
@@ -59,9 +58,6 @@ export default function MappingTemplatesPage() {
 
   const [tab, setTab] = useState('templates');
   const [confirmDelete, setConfirmDelete] = useState(null); // { kind, id, label }
-  const [tplModal, setTplModal] = useState(false);
-  const [editingTpl, setEditingTpl] = useState(null);
-  const [tplForm, setTplForm] = useState({ name: '', vendorId: '', headerRow: 1, groupingMode: 'BY_VENDOR_DATE', dateFormat: 'DMY', columnMapJson: '{"vendorName":"Party Name","date":"Date","productName":"Variety","quantity":"Qty","rate":"Rate","amount":"Amount"}' });
 
   const [vAliasForm, setVAliasForm] = useState({ alias: '', vendorId: '' });
   const [pAliasForm, setPAliasForm] = useState({ alias: '', productId: '' });
@@ -80,54 +76,6 @@ export default function MappingTemplatesPage() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
-
-  const openTemplateModal = (tpl = null) => {
-    if (tpl) {
-      setEditingTpl(tpl);
-      setTplForm({
-        name: tpl.name || '',
-        vendorId: tpl.vendorId || '',
-        headerRow: tpl.headerRow || 1,
-        groupingMode: tpl.groupingMode || 'BY_VENDOR_DATE',
-        dateFormat: tpl.dateFormat || 'DMY',
-        columnMapJson: JSON.stringify(tpl.columnMap || {}, null, 2),
-      });
-    } else {
-      setEditingTpl(null);
-      setTplForm({
-        name: '',
-        vendorId: '',
-        headerRow: 1,
-        groupingMode: 'BY_VENDOR_DATE',
-        dateFormat: 'DMY',
-        columnMapJson: '{"vendorName":"Party Name","date":"Date","productName":"Variety","quantity":"Qty","rate":"Rate","amount":"Amount"}',
-      });
-    }
-    setTplModal(true);
-  };
-
-  const handleSaveTemplate = async (e) => {
-    e.preventDefault();
-    try {
-      const columnMap = JSON.parse(tplForm.columnMapJson || '{}');
-      await dispatch(
-        saveImportTemplateThunk({
-          isEdit: Boolean(editingTpl),
-          id: editingTpl?.id,
-          version: editingTpl?.version,
-          name: tplForm.name.trim(),
-          vendorId: tplForm.vendorId || null,
-          headerRow: Number(tplForm.headerRow) || 1,
-          groupingMode: tplForm.groupingMode,
-          dateFormat: tplForm.dateFormat,
-          columnMap,
-        })
-      ).unwrap();
-      setTplModal(false);
-    } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Invalid JSON or failed to save template.' }));
-    }
-  };
 
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
@@ -148,7 +96,7 @@ export default function MappingTemplatesPage() {
           <div className="flex gap-2">
             <Button size="sm" variant="outline" icon={LuRefreshCw} onClick={loadAll}>Refresh</Button>
             {tab === 'templates' && (
-              <Button size="sm" icon={LuPlus} onClick={() => openTemplateModal(null)}>New Template</Button>
+              <Button size="sm" icon={LuPlus} onClick={() => navigate('/purchase-imports/templates/new')}>New Template</Button>
             )}
           </div>
         }
@@ -175,7 +123,7 @@ export default function MappingTemplatesPage() {
               subtitle={`Header Row ${t.headerRow || 1} • ${t.groupingMode || 'BY_BILL_NUMBER'} • ${formatDate(t.createdAt)}`}
               action={
                 <div className="flex items-center gap-1">
-                  <Button size="xs" variant="ghost" onClick={() => openTemplateModal(t)}>Edit</Button>
+                  <Button size="xs" variant="ghost" onClick={() => navigate(`/purchase-imports/templates/${t.id}/edit`)}>Edit</Button>
                   <Button
                     size="xs"
                     variant="ghost"
@@ -304,35 +252,6 @@ export default function MappingTemplatesPage() {
           </Card>
         </div>
       )}
-
-      <Modal open={tplModal} onClose={() => setTplModal(false)} title={editingTpl ? `Edit ${editingTpl.name}` : 'Create Mapping Template'} size="md">
-        <form onSubmit={handleSaveTemplate} className="space-y-3">
-          <Input label="Template Name" required value={tplForm.name} onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })} />
-          <Select label="Vendor (optional)" placeholder="Any vendor" value={tplForm.vendorId} onChange={(e) => setTplForm({ ...tplForm, vendorId: e.target.value })} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
-          <div className="grid grid-cols-3 gap-2">
-            <Input label="Header Row #" type="number" min="1" value={tplForm.headerRow} onChange={(e) => setTplForm({ ...tplForm, headerRow: e.target.value })} />
-            <Select label="Grouping" value={tplForm.groupingMode} onChange={(e) => setTplForm({ ...tplForm, groupingMode: e.target.value })} options={[{ value: 'BY_VENDOR_DATE', label: 'Vendor+Date' }, { value: 'BY_BILL_NUMBER', label: 'Bill #' }, { value: 'PER_ROW', label: 'Per Row' }]} />
-            <Select label="Date Format" value={tplForm.dateFormat} onChange={(e) => setTplForm({ ...tplForm, dateFormat: e.target.value })} options={[{ value: 'DMY', label: 'DMY' }, { value: 'MDY', label: 'MDY' }, { value: 'ISO', label: 'ISO' }]} />
-          </div>
-          <div>
-            <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-main">
-              <LuFileText className="h-3.5 w-3.5 shrink-0 text-truffle" aria-hidden="true" />
-              Column Map (JSON)
-            </label>
-            <textarea
-              rows={4}
-              value={tplForm.columnMapJson}
-              onChange={(e) => setTplForm({ ...tplForm, columnMapJson: e.target.value })}
-              placeholder='{"vendorName":"Vendor Name","quantity":"Qty"}'
-              className="w-full rounded border border-border bg-surface p-2 text-xs font-mono text-main"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setTplModal(false)}>Cancel</Button>
-            <Button type="submit">Save Template</Button>
-          </div>
-        </form>
-      </Modal>
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}

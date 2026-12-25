@@ -102,15 +102,185 @@ async function getLimits() {
   };
 }
 
-async function generateSampleTemplateXlsx() {
+function formatSampleDate(isoDate, dateFormat = 'DMY') {
+  const [y, m, d] = isoDate.split('-');
+  if (dateFormat === 'MDY') return `${m}/${d}/${y}`;
+  if (dateFormat === 'ISO') return `${y}-${m}-${d}`;
+  return `${d}/${m}/${y}`;
+}
+
+function sampleValueForField(fieldKey, rowIdx, tpl) {
+  const dateFmt = tpl?.dateFormat || 'DMY';
+  const unit = tpl?.defaultUnit || 'QUINTAL';
+  const rateUnit = tpl?.rateUnitDefault || unit;
+  const vendorFallback = tpl?.vendor?.name || (rowIdx === 0 ? 'Shree Ganesh Agro Industries' : 'Narmada Arhatiya Kendra');
+  const map = {
+    date: rowIdx === 0 ? formatSampleDate('2026-12-15', dateFmt) : formatSampleDate('2026-12-16', dateFmt),
+    vendorName: vendorFallback,
+    billNumber: rowIdx === 0 ? 'SG-101' : 'NA-204',
+    productName: rowIdx === 0 ? 'HMT Paddy' : '1121 Basmati Paddy',
+    category: 'Paddy',
+    quantity: rowIdx === 0 ? 25 : 40,
+    unit,
+    weight: rowIdx === 0 ? 2500 : 4000,
+    rate: rowIdx === 0 ? 2450 : 3850,
+    rateUnit,
+    amount: rowIdx === 0 ? 61250 : 154000,
+    loading: rowIdx === 0 ? 500 : 800,
+    transportation: rowIdx === 0 ? 1200 : 2000,
+    labour: rowIdx === 0 ? 0 : 400,
+    commission: 0,
+    otherExpenses: 0,
+    netAmount: rowIdx === 0 ? 62950 : 157200,
+    remarks: rowIdx === 0 ? 'Sample mandi purchase' : 'Sample Lot 2',
+  };
+  return map[fieldKey] !== undefined ? map[fieldKey] : '';
+}
+
+const SAMPLE_COLUMN_ORDER = [
+  'date',
+  'billNumber',
+  'vendorName',
+  'productName',
+  'category',
+  'quantity',
+  'unit',
+  'weight',
+  'rate',
+  'rateUnit',
+  'amount',
+  'loading',
+  'transportation',
+  'labour',
+  'commission',
+  'otherExpenses',
+  'netAmount',
+  'remarks',
+];
+
+function sortColumnMapEntries(colMap) {
+  const entries = colMap && typeof colMap === 'object'
+    ? Object.entries(colMap).filter(([, header]) => header !== null && header !== undefined && String(header).trim() !== '')
+    : [];
+  const orderIdx = (key) => {
+    const idx = SAMPLE_COLUMN_ORDER.indexOf(key);
+    return idx === -1 ? SAMPLE_COLUMN_ORDER.length : idx;
+  };
+  return entries.sort(([keyA], [keyB]) => {
+    const diff = orderIdx(keyA) - orderIdx(keyB);
+    return diff !== 0 ? diff : String(keyA).localeCompare(String(keyB));
+  });
+}
+
+function styleSampleHeaderRow(row) {
+  row.font = { bold: true, color: { argb: 'FF1F2937' } };
+  row.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFEDEAE0' },
+  };
+  row.alignment = { vertical: 'middle', horizontal: 'left' };
+  row.height = 24;
+  row.eachCell((cell) => {
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFD1CCC0' } },
+      bottom: { style: 'medium', color: { argb: 'FF303B2E' } },
+      left: { style: 'thin', color: { argb: 'FFD1CCC0' } },
+      right: { style: 'thin', color: { argb: 'FFD1CCC0' } },
+    };
+  });
+}
+
+function slugifyFilename(name) {
+  return String(name || 'template')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || 'template';
+}
+
+async function generateSampleTemplateXlsx({ templateId = null } = {}) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mill ERP';
+
+  if (templateId) {
+    const tpl = await prisma.importMappingTemplate.findUnique({
+      where: { id: templateId },
+      include: { vendor: { select: { name: true, code: true } } },
+    });
+    if (!tpl) {
+      throw new AppError('NOT_FOUND', 'Mapping template not found');
+    }
+
+    const entries = sortColumnMapEntries(tpl.columnMap);
+    const headerRowNum = Math.max(1, Number(tpl.headerRow) || 1);
+    const ws = wb.addWorksheet(tpl.sheetNamePattern && tpl.sheetNamePattern.length <= 31 ? tpl.sheetNamePattern.replace(/[*?:\\/[\]]/g, '_') : 'Purchases');
+
+    // Add blank/title rows if template header starts below row 1
+    for (let r = 1; r < headerRowNum; r += 1) {
+      if (r === 1 && tpl.vendor?.name) {
+        ws.addRow([`Vendor: ${tpl.vendor.name}`]);
+      } else {
+        ws.addRow([]);
+      }
+    }
+
+    const headers = entries.length > 0
+      ? entries.map(([, header]) => String(header).trim())
+      : ['Bill Date', 'Bill No', 'Party Name', 'Item Name', 'Quantity', 'Unit', 'Rate', 'Amount', 'Net Amount'];
+    const fieldKeys = entries.length > 0
+      ? entries.map(([fieldKey]) => fieldKey)
+      : ['date', 'billNumber', 'vendorName', 'productName', 'quantity', 'unit', 'rate', 'amount', 'netAmount'];
+
+    ws.addRow(headers);
+    styleSampleHeaderRow(ws.getRow(headerRowNum));
+    ws.views = [{ state: 'frozen', ySplit: headerRowNum }];
+
+    // Add 2 sample rows aligned with the template's mapped fields
+    ws.addRow(fieldKeys.map((fk) => sampleValueForField(fk, 0, tpl)));
+    ws.addRow(fieldKeys.map((fk) => sampleValueForField(fk, 1, tpl)));
+
+    // Auto-size columns to fit both header and sample values cleanly
+    ws.columns = headers.map((h, i) => {
+      const sampleLen = Math.max(
+        String(sampleValueForField(fieldKeys[i], 0, tpl) ?? '').length,
+        String(sampleValueForField(fieldKeys[i], 1, tpl) ?? '').length
+      );
+      return { width: Math.max(14, Math.min(36, Math.max(h.length, sampleLen) + 5)) };
+    });
+
+    const guide = wb.addWorksheet('Template Info');
+    guide.addRow(['Property', 'Value']);
+    styleSampleHeaderRow(guide.getRow(1));
+    guide.addRow(['Template Name', tpl.name]);
+    guide.addRow(['Vendor', tpl.vendor ? `${tpl.vendor.name} (${tpl.vendor.code})` : 'Any Vendor']);
+    guide.addRow(['Header Row', headerRowNum]);
+    guide.addRow(['Date Format', tpl.dateFormat || 'DMY']);
+    guide.addRow(['Grouping Mode', tpl.groupingMode || 'PER_ROW']);
+    guide.addRow(['Default Unit', tpl.defaultUnit || 'Product default']);
+    guide.addRow(['Rate Unit Default', tpl.rateUnitDefault || 'Same as quantity unit']);
+    guide.addRow([]);
+    guide.addRow(['Column #', 'Excel Header', 'ERP Field', 'Sample Value']);
+    styleSampleHeaderRow(guide.getRow(10));
+    headers.forEach((h, i) => {
+      guide.addRow([i + 1, h, fieldKeys[i], sampleValueForField(fieldKeys[i], 0, tpl)]);
+    });
+    guide.columns = [{ width: 10 }, { width: 26 }, { width: 24 }, { width: 32 }];
+
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    return {
+      buffer: buf,
+      filename: `${slugifyFilename(tpl.name)}_sample.xlsx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+  }
+
   const ws = wb.addWorksheet('Purchases');
 
   const headers = [
     'Bill Date',
-    'Party Name',
     'Bill No',
+    'Party Name',
     'Item Name',
     'Quantity',
     'Unit',
@@ -124,14 +294,13 @@ async function generateSampleTemplateXlsx() {
     'Remarks',
   ];
   ws.addRow(headers);
-  const headerRow = ws.getRow(1);
-  headerRow.font = { bold: true };
+  styleSampleHeaderRow(ws.getRow(1));
   ws.views = [{ state: 'frozen', ySplit: 1 }];
 
-  ws.addRow([
+  const row1 = [
     '15/12/2026',
-    'Shree Ganesh Agro Industries',
     'SG-101',
+    'Shree Ganesh Agro Industries',
     'HMT Paddy',
     25,
     'QUINTAL',
@@ -143,11 +312,11 @@ async function generateSampleTemplateXlsx() {
     0,
     62950,
     'Sample mandi purchase',
-  ]);
-  ws.addRow([
-    '15/12/2026',
-    'Narmada Arhatiya Kendra',
+  ];
+  const row2 = [
+    '16/12/2026',
     'NA-204',
+    'Narmada Arhatiya Kendra',
     '1121 Basmati Paddy',
     40,
     'QUINTAL',
@@ -159,17 +328,24 @@ async function generateSampleTemplateXlsx() {
     0,
     157200,
     'Sample Lot 2',
-  ]);
+  ];
+  ws.addRow(row1);
+  ws.addRow(row2);
+  ws.columns = headers.map((h, i) => ({
+    width: Math.max(13, Math.min(34, Math.max(h.length, String(row1[i]).length, String(row2[i]).length) + 4)),
+  }));
 
   const guide = wb.addWorksheet('Instructions');
   guide.addRow(['Field', 'Required', 'Accepted Values / Format']);
-  guide.getRow(1).font = { bold: true };
+  styleSampleHeaderRow(guide.getRow(1));
   guide.addRow(['Bill Date', 'Yes', 'DD/MM/YYYY, DD-MMM-YYYY, or YYYY-MM-DD (or select date at upload)']);
+  guide.addRow(['Bill No', 'Optional', 'Vendor bill/invoice/parchi number (used for grouping & duplicate checks)']);
   guide.addRow(['Party Name', 'Yes (unless chosen at upload)', 'Exact vendor name or saved alias']);
   guide.addRow(['Item Name', 'Yes', 'Exact product/variety name or saved alias']);
   guide.addRow(['Quantity', 'Yes (or Weight)', 'Positive number']);
   guide.addRow(['Unit', 'Yes (or product default)', 'KG, QUINTAL, TON, or BAG']);
   guide.addRow(['Rate', 'Yes (or Amount)', 'Positive number per line unit']);
+  guide.columns = [{ width: 20 }, { width: 28 }, { width: 62 }];
 
   const buf = Buffer.from(await wb.xlsx.writeBuffer());
   return {

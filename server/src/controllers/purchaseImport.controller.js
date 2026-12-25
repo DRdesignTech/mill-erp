@@ -23,7 +23,10 @@ async function getLimits(req, res) {
 }
 
 async function downloadSampleTemplate(req, res) {
-  const { buffer, filename, mimeType } = await purchaseImportService.generateSampleTemplateXlsx();
+  const templateId = typeof req.query.templateId === 'string' && req.query.templateId.trim()
+    ? req.query.templateId.trim()
+    : null;
+  const { buffer, filename, mimeType } = await purchaseImportService.generateSampleTemplateXlsx({ templateId });
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', String(buffer.length));
