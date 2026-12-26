@@ -22,6 +22,7 @@ import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
+import ModalLoader from '@/components/ui/ModalLoader';
 
 const ERP_FIELDS = [
   { key: 'date', label: 'Bill Date', defaultHeader: 'Bill Date', hint: 'Purchase / invoice date' },
@@ -630,7 +631,7 @@ export default function MappingTemplateFormPage() {
 
       {isEdit && !existingTpl ? (
         <Card>
-          <p className="text-sm text-muted py-6 text-center">Loading template details…</p>
+          <ModalLoader title="Loading mapping template..." subtitle="Fetching saved column headers and settings" />
         </Card>
       ) : (
         <MappingTemplateFormInner

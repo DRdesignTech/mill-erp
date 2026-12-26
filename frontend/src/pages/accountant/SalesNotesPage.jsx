@@ -301,21 +301,14 @@ export default function SalesNotesPage() {
               onClick={() => {
                 setError('');
                 if (tab === 'returns') {
-                  const firstInv = invoices[0];
-                  setReturnForm((prev) => ({
-                    ...prev,
-                    invoiceId: firstInv?.id || '',
-                    invoiceLineId: firstInv?.lines?.[0]?.id || '',
-                    warehouseId: firstInv?.warehouseId || warehouses[0]?.id || '',
-                    reason: '',
-                  }));
-                } else {
-                  setNoteForm((prev) => ({
-                    ...prev,
-                    partyId: prev.partyId || customers[0]?.id || '',
-                    reason: '',
-                  }));
+                  navigate('/sales/returns/new');
+                  return;
                 }
+                setNoteForm((prev) => ({
+                  ...prev,
+                  partyId: prev.partyId || customers[0]?.id || '',
+                  reason: '',
+                }));
                 setOpen(true);
               }}
             >

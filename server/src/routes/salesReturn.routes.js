@@ -60,8 +60,16 @@ const cancelBodySchema = z.object({
   reversalDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex).optional()),
 });
 
+const invoiceIdParamSchema = z.object({ invoiceId: z.string().uuid('Invalid invoiceId') });
+
 router.use(authenticate);
 
+router.get(
+  '/returnable/:invoiceId',
+  requireAnyPermission(['sales.return.create', 'sales.create', 'sales.return.view', 'sales.view', 'sales.invoice.view']),
+  validate({ params: invoiceIdParamSchema }),
+  salesReturnController.getReturnableInvoiceDetails
+);
 router.post('/', idempotency, requireAnyPermission(['sales.return.create', 'sales.create']), validate({ body: createReturnSchema }), salesReturnController.createSalesReturn);
 router.get('/', requireAnyPermission(['sales.return.view', 'sales.view', 'sales.invoice.view']), validate({ query: listQuerySchema }), salesReturnController.listSalesReturns);
 router.get('/:id', requireAnyPermission(['sales.return.view', 'sales.view', 'sales.invoice.view']), validate({ params: idParamSchema }), salesReturnController.getSalesReturn);

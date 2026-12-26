@@ -380,22 +380,23 @@ export default function PurchaseDetailPage() {
               </thead>
               <tbody className="divide-y divide-border/60">
                 {(() => {
-                  const lines = purchase.lines || [];
-                  const subtotalPaise = lines.reduce((s, l) => s + Number(l.amountPaise || 0), 0);
+                  const allLines = purchase.lines || [];
+                  const activeLines = allLines.filter((l) => !l.isFullyReturned);
+                  const subtotalPaise = activeLines.reduce((s, l) => s + Number(l.effectiveAmountPaise ?? l.amountPaise ?? 0), 0);
                   const voucherPaidPaise = Number(
                     purchase.paidPaise ?? (purchase.paidAmount ? Math.round(Number(purchase.paidAmount) * 100) : 0)
                   );
                   const isFullyPaid = purchase.paymentStatus === 'Paid' || purchase.rawPaymentStatus === 'PAID';
                   const cappedPaid = Math.min(voucherPaidPaise, subtotalPaise);
-                  const allocatedRows = lines.reduce(
+                  const allocatedRows = activeLines.reduce(
                     (acc, l, idx) => {
-                      const lineAmtPaise = Number(l.amountPaise || 0);
+                      const lineAmtPaise = Number(l.effectiveAmountPaise ?? l.amountPaise ?? 0);
                       let linePaidPaise = 0;
                       if (isFullyPaid) {
                         linePaidPaise = lineAmtPaise;
                       } else if (cappedPaid > 0 && subtotalPaise > 0) {
                         linePaidPaise =
-                          idx === lines.length - 1
+                          idx === activeLines.length - 1
                             ? Math.max(0, Math.min(lineAmtPaise, cappedPaid - acc.allocated))
                             : Math.min(lineAmtPaise, Math.round((cappedPaid * lineAmtPaise) / subtotalPaise));
                       }
@@ -406,16 +407,36 @@ export default function PurchaseDetailPage() {
                     { items: [], allocated: 0 }
                   ).items;
 
+                  if (allocatedRows.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={11} className="p-6 text-center text-muted">
+                          All products on this purchase have been returned. Nothing left to pay.
+                        </td>
+                      </tr>
+                    );
+                  }
+
                   return allocatedRows.map(({ line: l, lineAmtPaise, linePaidPaise, lineBalPaise }) => {
                     const rl = (receiptSummary?.lines || []).find((r) => r.purchaseLineId === l.id);
                     const deliveredKg = rl ? Number(rl.deliveredActualWeightKg || 0).toFixed(3) : '—';
                     const remainingKg = rl ? Number(rl.remainingToPickWeightKg || 0).toFixed(3) : '—';
+                    const hasPartialReturn = Number(l.returnedQuantity || 0) > 0;
+                    const effQty = l.effectiveQuantity ?? l.quantity;
+                    const effWtKg = l.effectiveWeightKg ?? l.weightKg;
                     return (
                       <tr key={l.id} className="hover:bg-surface-alt/40">
-                        <td className="p-2.5 font-medium whitespace-nowrap">{l.product?.name || l.productName}</td>
+                        <td className="p-2.5 font-medium whitespace-nowrap">
+                          {l.product?.name || l.productName}
+                          {hasPartialReturn && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-warning">
+                              (Returned {l.returnedQuantity} {l.unit})
+                            </span>
+                          )}
+                        </td>
                         <td className="p-2.5 text-muted whitespace-nowrap">{l.product?.category?.name || l.category || '—'}</td>
-                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{l.quantity} {l.unit}</td>
-                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{Number(l.weightKg).toFixed(3)} KG</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{effQty} {l.unit}</td>
+                        <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{Number(effWtKg).toFixed(3)} KG</td>
                         <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{deliveredKg === '—' ? '—' : `${deliveredKg} KG`}</td>
                         <td className="p-2.5 text-right font-semibold tabular-nums-slashed whitespace-nowrap">{remainingKg === '—' ? '—' : `${remainingKg} KG`}</td>
                         <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{formatINR(l.ratePaise)}</td>
@@ -428,12 +449,17 @@ export default function PurchaseDetailPage() {
                   });
                 })()}
               </tbody>
-              {(purchase.lines || []).length > 0 && (() => {
-                const lines = purchase.lines || [];
-                const totalOrderedKg = lines.reduce((s, l) => s + Number(l.weightKg || 0), 0);
-                const totalDeliveredKg = (receiptSummary?.lines || []).reduce((s, r) => s + Number(r.deliveredActualWeightKg || 0), 0);
-                const totalRemainingKg = (receiptSummary?.lines || []).reduce((s, r) => s + Number(r.remainingToPickWeightKg || 0), 0);
-                const totalAmtPaise = lines.reduce((s, l) => s + Number(l.amountPaise || 0), 0);
+              {(purchase.lines || []).filter((l) => !l.isFullyReturned).length > 0 && (() => {
+                const activeLines = (purchase.lines || []).filter((l) => !l.isFullyReturned);
+                const activeIds = new Set(activeLines.map((l) => l.id));
+                const totalOrderedKg = activeLines.reduce((s, l) => s + Number(l.effectiveWeightKg ?? l.weightKg ?? 0), 0);
+                const totalDeliveredKg = (receiptSummary?.lines || [])
+                  .filter((r) => activeIds.has(r.purchaseLineId))
+                  .reduce((s, r) => s + Number(r.deliveredActualWeightKg || 0), 0);
+                const totalRemainingKg = (receiptSummary?.lines || [])
+                  .filter((r) => activeIds.has(r.purchaseLineId))
+                  .reduce((s, r) => s + Number(r.remainingToPickWeightKg || 0), 0);
+                const totalAmtPaise = activeLines.reduce((s, l) => s + Number(l.effectiveAmountPaise ?? l.amountPaise ?? 0), 0);
                 const voucherPaidPaise = Number(
                   purchase.paidPaise ?? (purchase.paidAmount ? Math.round(Number(purchase.paidAmount) * 100) : 0)
                 );
@@ -443,7 +469,7 @@ export default function PurchaseDetailPage() {
                 return (
                   <tfoot>
                     <tr className="border-t-2 border-border bg-surface-alt/70 font-bold">
-                      <td className="p-2.5" colSpan={3}>Total ({lines.length} line{lines.length === 1 ? '' : 's'})</td>
+                      <td className="p-2.5" colSpan={3}>Total ({activeLines.length} active line{activeLines.length === 1 ? '' : 's'})</td>
                       <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{totalOrderedKg.toFixed(3)} KG</td>
                       <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{receiptSummary ? `${totalDeliveredKg.toFixed(3)} KG` : '—'}</td>
                       <td className="p-2.5 text-right tabular-nums-slashed whitespace-nowrap">{receiptSummary ? `${totalRemainingKg.toFixed(3)} KG` : '—'}</td>
@@ -459,6 +485,36 @@ export default function PurchaseDetailPage() {
             </table>
           </div>
 
+          {(() => {
+            const returnedLines = (purchase.lines || []).filter((l) => Number(l.returnedQuantity || 0) > 0);
+            if (returnedLines.length === 0) return null;
+            return (
+              <div className="mt-3 rounded-lg border border-warning/35 bg-warning/5 px-3 py-2.5 text-xs">
+                <p className="font-bold text-main mb-1.5">
+                  Returned Products (Removed from Payable)
+                </p>
+                <div className="space-y-1">
+                  {returnedLines.map((l) => (
+                    <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 text-muted">
+                      <span>
+                        <span className="font-medium text-main line-through">{l.product?.name || l.productName}</span>
+                        {' — '}Returned {l.returnedQuantity} {l.unit} ({Number(l.returnedWeightKg || 0).toFixed(3)} KG)
+                        {l.returnVouchers?.length > 0 && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-accent">
+                            [{l.returnVouchers.join(', ')}]
+                          </span>
+                        )}
+                      </span>
+                      <span className="tabular-nums-slashed font-semibold text-warning">
+                        −{formatINR(l.returnedAmountPaise)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs">
             <div className="flex flex-wrap gap-x-5 gap-y-1.5">
               <div><span className="text-muted">Loading:</span> <span className="tabular-nums-slashed font-medium">{formatINR(purchase.loadingPaise)}</span></div>
@@ -469,14 +525,22 @@ export default function PurchaseDetailPage() {
             </div>
             {(() => {
               const netTotalPaise = Number(purchase.finalAmountPaise || 0);
+              const returnedTotalPaise = Number(purchase.returnedAmountPaise || 0);
               const paidTotalPaise = Number(purchase.paidPaise ?? Math.round(Number(purchase.paidAmount || 0) * 100));
-              const balanceDuePaise = Math.max(0, netTotalPaise - paidTotalPaise);
+              const effectiveTotalPaise = Math.max(0, netTotalPaise - returnedTotalPaise);
+              const balanceDuePaise = Math.max(0, effectiveTotalPaise - paidTotalPaise);
               return (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-bold text-sm">
                   <div>
                     <span className="text-muted mr-1.5 text-xs font-medium">Total Bill:</span>
                     <span className="tabular-nums-slashed text-main">{formatINR(netTotalPaise)}</span>
                   </div>
+                  {returnedTotalPaise > 0 && (
+                    <div>
+                      <span className="text-muted mr-1.5 text-xs font-medium">Returned:</span>
+                      <span className="tabular-nums-slashed text-warning">−{formatINR(returnedTotalPaise)}</span>
+                    </div>
+                  )}
                   <div>
                     <span className="text-muted mr-1.5 text-xs font-medium">Paid:</span>
                     <span className="tabular-nums-slashed text-success">{formatINR(paidTotalPaise)}</span>

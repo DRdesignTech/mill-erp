@@ -86,12 +86,22 @@ export function normalizePurchaseLine(line) {
     rawUnit: line.unit,
     qty: Number(line.quantity ?? line.qty ?? 0),
     quantity: Number(line.quantity ?? line.qty ?? 0),
+    returnedQuantity: Number(line.returnedQuantity ?? 0),
+    effectiveQuantity: line.effectiveQuantity !== undefined ? Number(line.effectiveQuantity) : Number(line.quantity ?? line.qty ?? 0),
     bagWeightKg: line.bagWeightKg !== null && line.bagWeightKg !== undefined ? Number(line.bagWeightKg) : null,
     weightKg: Number(line.weightKg ?? 0),
+    returnedWeightKg: Number(line.returnedWeightKg ?? 0),
+    effectiveWeightKg: line.effectiveWeightKg !== undefined ? Number(line.effectiveWeightKg) : Number(line.weightKg ?? 0),
     rate: rupeeString(line.rate),
     ratePaise: toPaise(line.rate),
     amount: rupeeString(line.amount),
     amountPaise: toPaise(line.amount),
+    returnedAmount: rupeeString(line.returnedAmount || 0),
+    returnedAmountPaise: toPaise(line.returnedAmount || 0),
+    effectiveAmount: line.effectiveAmount !== undefined ? rupeeString(line.effectiveAmount) : rupeeString(line.amount),
+    effectiveAmountPaise: line.effectiveAmount !== undefined ? toPaise(line.effectiveAmount) : toPaise(line.amount),
+    isFullyReturned: Boolean(line.isFullyReturned),
+    returnVouchers: Array.isArray(line.returnVouchers) ? line.returnVouchers : [],
     taxRate: rupeeString(line.taxRate),
     taxAmount: rupeeString(line.taxAmount),
     taxAmountPaise: toPaise(line.taxAmount),
@@ -107,11 +117,16 @@ export function normalizePurchase(p) {
       .reduce((acc, c) => acc + toPaise(c.amount) * (c.direction === 'DEDUCT' ? -1 : 1), 0);
 
   const netPayablePaise = toPaise(p.netPayable ?? p.finalAmountPaise / 100);
+  const returnedAmountPaise = toPaise(p.returnedAmount || 0);
+  const effectivePayablePaise =
+    p.effectivePayable !== undefined && p.effectivePayable !== null
+      ? toPaise(p.effectivePayable)
+      : Math.max(0, netPayablePaise - returnedAmountPaise);
   const paidAmountPaise = toPaise(p.paidAmount);
   const balancePayablePaise =
     p.balancePayable !== undefined && p.balancePayable !== null
       ? toPaise(p.balancePayable)
-      : Math.max(0, netPayablePaise - paidAmountPaise);
+      : Math.max(0, effectivePayablePaise - paidAmountPaise);
 
   return {
     ...p,
@@ -144,6 +159,10 @@ export function normalizePurchase(p) {
     roundOffPaise: toPaise(p.roundOff),
     netPayable: rupeeString(p.netPayable),
     finalAmountPaise: netPayablePaise,
+    returnedAmount: paiseToRupeeString(returnedAmountPaise),
+    returnedAmountPaise,
+    effectivePayable: paiseToRupeeString(effectivePayablePaise),
+    effectivePayablePaise,
     paidAmount: rupeeString(p.paidAmount),
     paidAmountPaise,
     balancePayable: paiseToRupeeString(balancePayablePaise),
@@ -488,6 +507,11 @@ export async function cancelPurchaseReturn(id, { reason, reversalDate } = {}) {
     },
   });
   return normalizePurchaseReturn(res);
+}
+
+export async function fetchReturnablePurchaseDetails(purchaseId, excludeReturnId = null) {
+  const qs = excludeReturnId ? buildQueryString({ excludeReturnId }) : '';
+  return apiRequest(`${API_ENDPOINTS.PURCHASE_RETURNS}/returnable/${purchaseId}${qs}`);
 }
 
 export async function fetchVendorPurchaseHistory(vendorId, params = {}) {

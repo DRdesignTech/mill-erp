@@ -416,19 +416,71 @@ export default function InvoiceDetailPage() {
             </tr>
           </thead>
           <tbody>
-            {(invoice.lines || []).map((l) => (
-              <tr key={l.id}>
-                <td className="border border-border p-2 font-medium">{l.productName}</td>
-                <td className="border border-border p-2 tabular-nums-slashed">{l.hsn}</td>
-                <td className="border border-border p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
-                <td className="border border-border p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
-                <td className="border border-border p-2 text-right tabular-nums-slashed">{formatINR(l.taxablePaise)}</td>
-                <td className="border border-border p-2 text-right tabular-nums-slashed">{l.gstRate}%</td>
-                <td className="border border-border p-2 text-right font-bold tabular-nums-slashed">{formatINR(l.lineTotalPaise)}</td>
-              </tr>
-            ))}
+            {(() => {
+              const activeLines = (invoice.lines || []).filter((l) => !l.isFullyReturned);
+              if (activeLines.length === 0) {
+                return (
+                  <tr>
+                    <td colSpan={7} className="border border-border p-4 text-center text-muted">
+                      All products on this invoice have been returned. Nothing left to collect.
+                    </td>
+                  </tr>
+                );
+              }
+              return activeLines.map((l) => {
+                const hasPartial = Number(l.returnedQuantity || 0) > 0;
+                const effQty = l.effectiveQuantity ?? l.quantity;
+                const effTotal = l.effectiveLineTotalPaise ?? l.lineTotalPaise;
+                return (
+                  <tr key={l.id}>
+                    <td className="border border-border p-2 font-medium">
+                      {l.productName}
+                      {hasPartial && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-warning">
+                          (Returned {l.returnedQuantity} {l.unit})
+                        </span>
+                      )}
+                    </td>
+                    <td className="border border-border p-2 tabular-nums-slashed">{l.hsn}</td>
+                    <td className="border border-border p-2 text-right tabular-nums-slashed">{effQty} {l.unit}</td>
+                    <td className="border border-border p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
+                    <td className="border border-border p-2 text-right tabular-nums-slashed">{formatINR(l.taxablePaise)}</td>
+                    <td className="border border-border p-2 text-right tabular-nums-slashed">{l.gstRate}%</td>
+                    <td className="border border-border p-2 text-right font-bold tabular-nums-slashed">{formatINR(effTotal)}</td>
+                  </tr>
+                );
+              });
+            })()}
           </tbody>
         </table>
+
+        {(() => {
+          const returnedLines = (invoice.lines || []).filter((l) => Number(l.returnedQuantity || 0) > 0);
+          if (returnedLines.length === 0) return null;
+          return (
+            <div className="mb-4 rounded-lg border border-warning/35 bg-warning/5 px-3 py-2.5 text-xs">
+              <p className="font-bold text-main mb-1.5">Returned Products (Removed from Payable)</p>
+              <div className="space-y-1">
+                {returnedLines.map((l) => (
+                  <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 text-muted">
+                    <span>
+                      <span className="font-medium text-main line-through">{l.productName}</span>
+                      {' — '}Returned {l.returnedQuantity} {l.unit}
+                      {l.returnVouchers?.length > 0 && (
+                        <span className="ml-1.5 text-[11px] font-semibold text-accent">
+                          [{l.returnVouchers.join(', ')}]
+                        </span>
+                      )}
+                    </span>
+                    <span className="tabular-nums-slashed font-semibold text-warning">
+                      −{formatINR(l.returnedAmountPaise)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="flex justify-end">
           <dl className="w-full sm:w-72 space-y-1.5 text-xs">
@@ -451,6 +503,9 @@ export default function InvoiceDetailPage() {
               </dd>
             </div>
             <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold"><dt>Grand Total</dt><dd className="tabular-nums-slashed">{formatINR(invoice.grandTotalPaise)}</dd></div>
+            {(invoice.returnedAmountPaise || 0) > 0 && (
+              <div className="flex justify-between text-warning font-semibold"><dt>Sales Returns</dt><dd className="tabular-nums-slashed">−{formatINR(invoice.returnedAmountPaise)}</dd></div>
+            )}
             <div className="flex justify-between text-success"><dt>Amount Received</dt><dd className="tabular-nums-slashed">{formatINR(receivedPaise)}</dd></div>
             <div className="flex justify-between font-bold text-accent"><dt>Balance Due</dt><dd className="tabular-nums-slashed">{formatINR(balancePaise)}</dd></div>
           </dl>

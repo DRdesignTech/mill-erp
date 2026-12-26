@@ -602,6 +602,9 @@ async function createSalesReturn(data, { actorUserId, ip = null, requestId = nul
     if (invoice.status !== 'APPROVED') {
       throw new AppError('INVALID_STATE_TRANSITION', 'Sales returns can only be created against APPROVED invoices');
     }
+    if (String(invoice.paymentStatus || '').toUpperCase() === 'PAID') {
+      throw new AppError('INVALID_STATE_TRANSITION', 'Sales returns cannot be created against a fully PAID sales invoice');
+    }
     if (data.customerId && data.customerId !== invoice.customerId) {
       throw new AppError('PARTY_MISMATCH', 'customerId does not match the sales invoice customer');
     }
@@ -842,7 +845,100 @@ async function cancelSalesReturn(id, { reason, reversalDate = null }, { actorUse
   return fetchFullSalesReturn(prisma, id);
 }
 
+async function getReturnableInvoiceDetails(invoiceId) {
+  const invoice = await prisma.salesInvoice.findUnique({
+    where: { id: invoiceId },
+    include: {
+      customer: { select: { id: true, code: true, name: true, state: true, gstin: true } },
+      lines: {
+        orderBy: { lineNo: 'asc' },
+        include: {
+          product: { select: { id: true, code: true, name: true, unit: true, hsnCode: true, gstRate: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
+        },
+      },
+    },
+  });
+  if (!invoice) {
+    throw new AppError('NOT_FOUND', 'Sales invoice not found');
+  }
+  if (invoice.status !== 'APPROVED') {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      `Sales returns can only be created against APPROVED invoices (current status: ${invoice.status})`
+    );
+  }
+  if (String(invoice.paymentStatus || '').toUpperCase() === 'PAID') {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      'Sales returns cannot be created against a fully PAID sales invoice.'
+    );
+  }
+
+  const lineIds = invoice.lines.map((l) => l.id);
+  const existingReturnLines = lineIds.length > 0
+    ? await prisma.salesReturnLine.findMany({
+        where: {
+          invoiceLineId: { in: lineIds },
+          salesReturn: {
+            invoiceId,
+            status: { in: ['APPROVED', 'PENDING_APPROVAL'] },
+          },
+        },
+        select: { invoiceLineId: true, quantity: true, weightKg: true },
+      })
+    : [];
+
+  const usedQtyByLine = new Map();
+  const usedWtByLine = new Map();
+  for (const rl of existingReturnLines) {
+    usedQtyByLine.set(rl.invoiceLineId, (usedQtyByLine.get(rl.invoiceLineId) || new Decimal(0)).plus(toDecimal(rl.quantity || 0)));
+    usedWtByLine.set(rl.invoiceLineId, (usedWtByLine.get(rl.invoiceLineId) || new Decimal(0)).plus(toDecimal(rl.weightKg || 0)));
+  }
+
+  return {
+    invoice: {
+      id: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      invoiceDate: formatCalendarDate(invoice.invoiceDate),
+      grandTotal: formatMoney(invoice.grandTotal),
+      receivedAmount: formatMoney(invoice.receivedAmount || 0),
+      balanceAmount: formatMoney(invoice.balanceAmount || 0),
+      customerId: invoice.customerId,
+      customer: invoice.customer || null,
+    },
+    lines: invoice.lines.map((l) => {
+      const soldQty = toDecimal(l.quantity || 0);
+      const alreadyReturnedQty = usedQtyByLine.get(l.id) || new Decimal(0);
+      const returnableQty = Decimal.max(0, soldQty.minus(alreadyReturnedQty));
+      const soldWt = toDecimal(l.quantityKg || 0);
+      const alreadyReturnedWt = usedWtByLine.get(l.id) || new Decimal(0);
+      const returnableWt = Decimal.max(0, soldWt.minus(alreadyReturnedWt));
+      return {
+        id: l.id,
+        lineNo: l.lineNo,
+        productId: l.productId,
+        product: l.product || null,
+        productName: l.productName,
+        warehouseId: l.warehouseId,
+        warehouse: l.warehouse || null,
+        unit: l.unit,
+        bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? formatQty(l.bagWeightKg) : null,
+        soldQty: formatQty(soldQty),
+        alreadyReturnedQty: formatQty(alreadyReturnedQty),
+        returnableQty: formatQty(returnableQty),
+        soldWeightKg: formatQty(soldWt),
+        returnableWeightKg: formatQty(returnableWt),
+        rate: formatMoney(l.rate),
+        gstRate: formatMoney(l.gstRate || 0),
+        lineTotal: formatMoney(l.lineTotal),
+      };
+    }),
+  };
+}
+
 module.exports = {
+  getReturnableInvoiceDetails,
   createSalesReturn,
   listSalesReturns,
   getSalesReturnById,

@@ -78,8 +78,16 @@ const cancelBodySchema = z.object({
   reversalDate: z.preprocess(emptyToUndefined, z.string().trim().regex(isoDateRegex, 'reversalDate must be YYYY-MM-DD').optional()),
 });
 
+const purchaseIdParamSchema = z.object({ purchaseId: z.string().uuid('Invalid purchaseId') });
+
 router.use(authenticate);
 
+router.get(
+  '/returnable/:purchaseId',
+  requireAnyPermission(['purchases.return.create', 'purchases.return.view']),
+  validate({ params: purchaseIdParamSchema }),
+  purchaseReturnController.getReturnablePurchaseDetails
+);
 router.post('/', idempotency, requirePermission('purchases.return.create'), validate({ body: createReturnSchema }), purchaseReturnController.createPurchaseReturn);
 router.get('/', requirePermission('purchases.return.view'), validate({ query: listQuerySchema }), purchaseReturnController.listPurchaseReturns);
 router.get('/:id', requirePermission('purchases.return.view'), validate({ params: idParamSchema }), purchaseReturnController.getPurchaseReturn);

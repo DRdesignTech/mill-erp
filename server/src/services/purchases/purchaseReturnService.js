@@ -151,6 +151,12 @@ async function validateAndBuildReturnLines(tx, { purchaseId, rawLines, excludeRe
       `Purchase returns can only be created against APPROVED purchases (current status: ${purchase.status})`
     );
   }
+  if (!excludeReturnId && String(purchase.paymentStatus || '').toUpperCase() === 'PAID') {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      'Purchase returns cannot be created against a fully PAID purchase.'
+    );
+  }
 
   const pLineMap = new Map(purchase.lines.map((l) => [l.id, l]));
   const existingReturnLines = await tx.purchaseReturnLine.findMany({
@@ -247,6 +253,171 @@ async function computeVendorBalanceWarnings(tx, purchase, netReturnAmount) {
     });
   }
   return warnings;
+}
+
+async function getReturnablePurchaseDetails(purchaseId, { excludeReturnId = null } = {}) {
+  const purchase = await prisma.purchase.findUnique({
+    where: { id: purchaseId },
+    include: {
+      vendor: { select: { id: true, code: true, name: true, state: true, gstin: true } },
+      lines: {
+        orderBy: { lineNo: 'asc' },
+        include: {
+          product: { select: { id: true, code: true, name: true, unit: true, category: { select: { name: true } } } },
+        },
+      },
+    },
+  });
+  if (!purchase) {
+    throw new AppError('NOT_FOUND', 'Purchase voucher not found');
+  }
+  if (purchase.status !== 'APPROVED') {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      `Purchase returns can only be created against APPROVED purchases (current status: ${purchase.status})`
+    );
+  }
+  if (!excludeReturnId && String(purchase.paymentStatus || '').toUpperCase() === 'PAID') {
+    throw new AppError(
+      'INVALID_STATE_TRANSITION',
+      'Purchase returns cannot be created against a fully PAID purchase.'
+    );
+  }
+
+  const lineIds = purchase.lines.map((l) => l.id);
+
+  // Prior approved or pending return lines
+  const existingReturnLines = lineIds.length > 0
+    ? await prisma.purchaseReturnLine.findMany({
+        where: {
+          purchaseLineId: { in: lineIds },
+          purchaseReturn: {
+            purchaseId,
+            status: { in: ['APPROVED', 'PENDING_APPROVAL'] },
+            ...(excludeReturnId ? { id: { not: excludeReturnId } } : {}),
+          },
+        },
+        select: { id: true, purchaseLineId: true, quantity: true, weightKg: true, purchaseReturn: { select: { status: true } } },
+      })
+    : [];
+
+  const usedQtyByLine = new Map();
+  const approvedReturnLineIds = [];
+  const approvedReturnLineToPurchaseLine = new Map();
+  for (const rl of existingReturnLines) {
+    const prev = usedQtyByLine.get(rl.purchaseLineId) || new Decimal(0);
+    usedQtyByLine.set(rl.purchaseLineId, prev.plus(toDecimal(rl.quantity)));
+    if (rl.purchaseReturn.status === 'APPROVED') {
+      approvedReturnLineIds.push(rl.id);
+      approvedReturnLineToPurchaseLine.set(rl.id, rl.purchaseLineId);
+    }
+  }
+
+  // Delivered pickup lines (shows actual received stock & which godown received it)
+  const deliveredPickupLines = lineIds.length > 0
+    ? await prisma.pickupLine.findMany({
+        where: {
+          purchaseLineId: { in: lineIds },
+          pickup: { status: 'DELIVERED' },
+        },
+        select: {
+          purchaseLineId: true,
+          actualWeightKg: true,
+          pickup: {
+            select: {
+              warehouseId: true,
+              warehouse: { select: { id: true, code: true, name: true } },
+            },
+          },
+        },
+      })
+    : [];
+
+  const receivedKgByLine = new Map();
+  const warehousesByLine = new Map();
+  for (const pl of deliveredPickupLines) {
+    const wt = toDecimal(pl.actualWeightKg || 0);
+    receivedKgByLine.set(pl.purchaseLineId, (receivedKgByLine.get(pl.purchaseLineId) || new Decimal(0)).plus(wt));
+    const whId = pl.pickup?.warehouseId;
+    const whObj = pl.pickup?.warehouse;
+    if (whId && wt.gt(0)) {
+      if (!warehousesByLine.has(pl.purchaseLineId)) warehousesByLine.set(pl.purchaseLineId, new Map());
+      const wm = warehousesByLine.get(pl.purchaseLineId);
+      const cur = wm.get(whId) || {
+        warehouseId: whId,
+        warehouseCode: whObj?.code || '',
+        warehouseName: whObj?.name || 'Godown',
+        receivedKg: new Decimal(0),
+      };
+      cur.receivedKg = cur.receivedKg.plus(wt);
+      wm.set(whId, cur);
+    }
+  }
+
+  // Subtract already-deducted stock from earlier approved purchase returns
+  const returnedFromStockByLine = new Map();
+  if (approvedReturnLineIds.length > 0) {
+    const movs = await prisma.stockMovement.findMany({
+      where: {
+        sourceType: 'PURCHASE_RETURN',
+        sourceLineId: { in: approvedReturnLineIds },
+        reversedBy: null,
+      },
+      select: { sourceLineId: true, quantityKg: true },
+    });
+    for (const m of movs) {
+      const pLineId = approvedReturnLineToPurchaseLine.get(m.sourceLineId);
+      if (!pLineId) continue;
+      const prev = returnedFromStockByLine.get(pLineId) || new Decimal(0);
+      returnedFromStockByLine.set(pLineId, prev.plus(toDecimal(m.quantityKg).abs()));
+    }
+  }
+
+  return {
+    purchase: {
+      id: purchase.id,
+      voucherNumber: purchase.voucherNumber,
+      purchaseDate: formatCalendarDate(purchase.purchaseDate),
+      billNumber: purchase.billNumber,
+      netPayable: formatMoney(purchase.netPayable),
+      paidAmount: formatMoney(purchase.paidAmount || 0),
+      vendorId: purchase.vendorId,
+      vendor: purchase.vendor || null,
+    },
+    lines: purchase.lines.map((l) => {
+      const purchasedQty = toDecimal(l.quantity);
+      const alreadyReturnedQty = usedQtyByLine.get(l.id) || new Decimal(0);
+      const returnableQty = Decimal.max(0, purchasedQty.minus(alreadyReturnedQty));
+      const receivedKg = receivedKgByLine.get(l.id) || new Decimal(0);
+      const alreadyDeductedKg = returnedFromStockByLine.get(l.id) || new Decimal(0);
+      const receivedNotYetReturnedKg = Decimal.max(0, receivedKg.minus(alreadyDeductedKg));
+      const whList = warehousesByLine.has(l.id)
+        ? Array.from(warehousesByLine.get(l.id).values()).map((w) => ({
+            ...w,
+            receivedKg: formatQty(w.receivedKg),
+          }))
+        : [];
+      return {
+        id: l.id,
+        lineNo: l.lineNo,
+        productId: l.productId,
+        product: l.product || null,
+        unit: l.unit,
+        bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? formatQty(l.bagWeightKg) : null,
+        purchasedQty: formatQty(purchasedQty),
+        alreadyReturnedQty: formatQty(alreadyReturnedQty),
+        returnableQty: formatQty(returnableQty),
+        weightKg: formatQty(l.weightKg),
+        rate: formatMoney(l.rate),
+        taxRate: formatMoney(l.taxRate || 0),
+        amount: formatMoney(l.amount),
+        receivedKg: formatQty(receivedKg),
+        receivedNotYetReturnedKg: formatQty(receivedNotYetReturnedKg),
+        defaultWarehouseId: whList[0]?.warehouseId || null,
+        receivedByWarehouse: whList,
+      };
+    }),
+  };
 }
 
 async function createPurchaseReturn(data, { actorUserId, ip = null, requestId = null }) {
@@ -397,6 +568,7 @@ async function updatePurchaseReturn(id, data, { actorUserId, canViewAll = true, 
 
     const rawLines = data.lines || existing.lines.map((l) => ({
       purchaseLineId: l.purchaseLineId,
+      warehouseId: l.warehouseId || null,
       quantity: String(l.quantity),
       rate: String(l.rate),
       remarks: l.remarks,
@@ -823,6 +995,7 @@ async function cancelPurchaseReturn(
 module.exports = {
   registerPurchaseReturnSubmitHook,
   registerPurchaseReturnCancelledHook,
+  getReturnablePurchaseDetails,
   createPurchaseReturn,
   listPurchaseReturns,
   getPurchaseReturnById,

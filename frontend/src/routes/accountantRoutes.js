@@ -2,6 +2,7 @@ import { lazy } from 'react';
 
 export const accountantRouteConfigs = [
   { path: '/sales/returns', permission: 'sales.notes', Component: lazy(() => import('@/pages/accountant/SalesNotesPage')) },
+  { path: '/sales/returns/new', permission: 'sales.notes', Component: lazy(() => import('@/pages/accountant/SalesReturnFormPage')) },
   { path: '/sales/notes', permission: 'sales.notes', Component: lazy(() => import('@/pages/accountant/SalesNotesPage')) },
   { path: '/receipts', permission: 'receipts.view', Component: lazy(() => import('@/pages/accountant/receipts/ReceiptListPage')) },
   { path: '/receipts/new', permission: 'receipts.create', Component: lazy(() => import('@/pages/accountant/receipts/ReceiptFormPage')) },

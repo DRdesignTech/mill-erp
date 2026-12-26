@@ -32,6 +32,10 @@ const INVOICE_LIST_INCLUDE = {
   customer: { select: { id: true, code: true, name: true, state: true, stateCode: true, gstin: true } },
   createdBy: { select: { id: true, userCode: true, name: true } },
   approvedBy: { select: { id: true, userCode: true, name: true } },
+  salesReturns: {
+    where: { status: 'APPROVED' },
+    select: { id: true, status: true, totalAmount: true },
+  },
 };
 
 const INVOICE_DETAIL_INCLUDE = {
@@ -66,6 +70,31 @@ const INVOICE_DETAIL_INCLUDE = {
       warehouse: { select: { id: true, code: true, name: true } },
     },
   },
+  salesReturns: {
+    where: { status: 'APPROVED' },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      returnNumber: true,
+      returnDate: true,
+      status: true,
+      totalAmount: true,
+      reason: true,
+      lines: {
+        orderBy: { lineNo: 'asc' },
+        select: {
+          id: true,
+          invoiceLineId: true,
+          productId: true,
+          quantity: true,
+          unit: true,
+          weightKg: true,
+          lineTotal: true,
+          product: { select: { id: true, code: true, name: true } },
+        },
+      },
+    },
+  },
   shareLinks: {
     orderBy: { createdAt: 'desc' },
     select: {
@@ -90,6 +119,35 @@ function addCalendarDays(dateStr, days) {
 
 function serializeSalesInvoice(inv, extra = {}) {
   if (!inv) return null;
+  const approvedReturns = (inv.salesReturns || []).filter((r) => r.status === 'APPROVED');
+  const returnedTotalD = approvedReturns.reduce(
+    (sum, r) => sum.plus(toDecimal(r.totalAmount || 0)),
+    new Decimal(0)
+  );
+
+  const retQtyByLine = new Map();
+  const retWtByLine = new Map();
+  const retTotalByLine = new Map();
+  const retRefsByLine = new Map();
+
+  for (const r of approvedReturns) {
+    for (const rl of r.lines || []) {
+      const key = rl.invoiceLineId;
+      retQtyByLine.set(key, (retQtyByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.quantity || 0)));
+      retWtByLine.set(key, (retWtByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.weightKg || 0)));
+      retTotalByLine.set(key, (retTotalByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.lineTotal || 0)));
+      if (!retRefsByLine.has(key)) retRefsByLine.set(key, []);
+      if (r.returnNumber && !retRefsByLine.get(key).includes(r.returnNumber)) {
+        retRefsByLine.get(key).push(r.returnNumber);
+      }
+    }
+  }
+
+  const grandD = toDecimal(inv.grandTotal || 0);
+  const receivedD = toDecimal(inv.receivedAmount || 0);
+  const effectiveTotalD = Decimal.max(0, grandD.minus(returnedTotalD)).toDecimalPlaces(2);
+  const effectiveBalanceD = Decimal.max(0, effectiveTotalD.minus(receivedD)).toDecimalPlaces(2);
+
   return {
     id: inv.id,
     invoiceNumber: inv.invoiceNumber,
@@ -125,9 +183,11 @@ function serializeSalesInvoice(inv, extra = {}) {
     chargesTotal: formatMoney(inv.chargesTotal),
     roundOff: toDecimal(inv.roundOff).toFixed(2),
     grandTotal: formatMoney(inv.grandTotal),
+    returnedAmount: formatMoney(returnedTotalD),
+    effectiveTotal: formatMoney(effectiveTotalD),
     amountInWords: amountInWordsIndia(inv.grandTotal),
     receivedAmount: formatMoney(inv.receivedAmount),
-    balanceAmount: formatMoney(inv.balanceAmount),
+    balanceAmount: formatMoney(effectiveBalanceD),
     paymentStatus: inv.paymentStatus,
     vehicleNumber: inv.vehicleNumber,
     remarks: inv.remarks,
@@ -165,30 +225,49 @@ function serializeSalesInvoice(inv, extra = {}) {
     updatedAt: inv.updatedAt,
     ...(inv.lines !== undefined
       ? {
-          lines: (inv.lines || []).map((l) => ({
-            id: l.id,
-            lineNo: l.lineNo,
-            productId: l.productId,
-            product: l.product || null,
-            productName: l.productName,
-            hsnCode: l.hsnCode,
-            warehouseId: l.warehouseId,
-            warehouse: l.warehouse || null,
-            quantity: String(l.quantity),
-            unit: l.unit,
-            bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? String(l.bagWeightKg) : null,
-            quantityKg: String(l.quantityKg),
-            rate: formatMoney(l.rate),
-            discountPercent: toDecimal(l.discountPercent).toFixed(2),
-            discountAmount: formatMoney(l.discountAmount),
-            taxableAmount: formatMoney(l.taxableAmount),
-            gstRate: toDecimal(l.gstRate).toFixed(2),
-            cgstAmount: formatMoney(l.cgstAmount),
-            sgstAmount: formatMoney(l.sgstAmount),
-            igstAmount: formatMoney(l.igstAmount),
-            lineTotal: formatMoney(l.lineTotal),
-            remarks: l.remarks,
-          })),
+          lines: (inv.lines || []).map((l) => {
+            const origQty = toDecimal(l.quantity || 0);
+            const origWt = toDecimal(l.quantityKg || 0);
+            const origTotal = toDecimal(l.lineTotal || 0);
+            const retQty = retQtyByLine.get(l.id) || new Decimal(0);
+            const retWt = retWtByLine.get(l.id) || new Decimal(0);
+            const retTotal = retTotalByLine.get(l.id) || new Decimal(0);
+            const effQty = Decimal.max(0, origQty.minus(retQty));
+            const effWt = Decimal.max(0, origWt.minus(retWt));
+            const effTotal = Decimal.max(0, origTotal.minus(retTotal));
+            return {
+              id: l.id,
+              lineNo: l.lineNo,
+              productId: l.productId,
+              product: l.product || null,
+              productName: l.productName,
+              hsnCode: l.hsnCode,
+              warehouseId: l.warehouseId,
+              warehouse: l.warehouse || null,
+              quantity: String(l.quantity),
+              returnedQuantity: String(retQty),
+              effectiveQuantity: String(effQty),
+              unit: l.unit,
+              bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? String(l.bagWeightKg) : null,
+              quantityKg: String(l.quantityKg),
+              returnedWeightKg: String(retWt),
+              effectiveWeightKg: String(effWt),
+              rate: formatMoney(l.rate),
+              discountPercent: toDecimal(l.discountPercent).toFixed(2),
+              discountAmount: formatMoney(l.discountAmount),
+              taxableAmount: formatMoney(l.taxableAmount),
+              gstRate: toDecimal(l.gstRate).toFixed(2),
+              cgstAmount: formatMoney(l.cgstAmount),
+              sgstAmount: formatMoney(l.sgstAmount),
+              igstAmount: formatMoney(l.igstAmount),
+              lineTotal: formatMoney(l.lineTotal),
+              returnedAmount: formatMoney(retTotal),
+              effectiveLineTotal: formatMoney(effTotal),
+              isFullyReturned: retQty.gt(0) && effQty.lte(0),
+              returnVouchers: retRefsByLine.get(l.id) || [],
+              remarks: l.remarks,
+            };
+          }),
         }
       : {}),
     ...(inv.shareLinks !== undefined ? { shareLinks: inv.shareLinks } : {}),
