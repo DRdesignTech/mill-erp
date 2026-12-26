@@ -11,6 +11,11 @@ function sendList(res, result) {
   });
 }
 
+async function getReturnableInvoiceDetails(req, res) {
+  const data = await salesReturnService.getReturnableInvoiceDetails(req.params.invoiceId);
+  return sendSuccess(res, data);
+}
+
 async function createSalesReturn(req, res) {
   const created = await salesReturnService.createSalesReturn(req.body, {
     actorUserId: req.user.id,
@@ -71,6 +76,7 @@ async function cancelSalesReturn(req, res) {
 }
 
 module.exports = {
+  getReturnableInvoiceDetails,
   createSalesReturn,
   listSalesReturns,
   getSalesReturn,

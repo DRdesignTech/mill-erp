@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router';
 import {
   LuPlus,
   LuEye,
@@ -13,15 +14,11 @@ import {
 } from 'react-icons/lu';
 import {
   vendorsSelectors,
-  warehousesSelectors,
   fetchPartiesThunk,
-  fetchWarehousesThunk,
 } from '@/store/slices/mastersSlice';
 import {
   fetchPurchaseReturnsThunk,
   fetchPurchaseReturnByIdThunk,
-  fetchPurchasesThunk,
-  savePurchaseReturnThunk,
   submitPurchaseReturnThunk,
   approvePurchaseReturnThunk,
   rejectPurchaseReturnThunk,
@@ -29,7 +26,6 @@ import {
   cancelPurchaseReturnThunk,
 } from '@/store/thunks/purchaseThunks';
 import { pushToast } from '@/store/actions';
-import { TODAY_ISO } from '@/utils/constants';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated } from '@/utils/tableColumns';
 import { usePermission } from '@/hooks/usePermission';
@@ -37,158 +33,46 @@ import { useTableFilters } from '@/hooks/useTableFilters';
 import PageHeader from '@/components/shared/PageHeader';
 import DataTable from '@/components/shared/DataTable';
 import Modal from '@/components/ui/Modal';
-import Select from '@/components/ui/Select';
-import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import ApprovalTimeline from '@/components/shared/ApprovalTimeline';
+import ModalLoader from '@/components/ui/ModalLoader';
 
 export default function PurchaseReturnsPage() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const { canAny } = usePermission();
   const returns = useSelector((state) => state.purchases.purchaseReturns);
   const selectedReturn = useSelector((state) => state.purchases.selectedPurchaseReturn);
   const loading = useSelector((state) => state.purchases.loading);
-  const approvedPurchases = useSelector((state) =>
-    state.purchases.purchases.filter((p) => p.status === 'Approved')
-  );
   const vendorsMap = useSelector(vendorsSelectors.selectEntities);
-  const warehouses = useSelector(warehousesSelectors.selectAll);
   const { filters, setFilter } = useTableFilters({ pageSize: 10 });
 
-  const [formOpen, setFormOpen] = useState(false);
-  const [editReturn, setEditReturn] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [purchaseId, setPurchaseId] = useState('');
-  const [returnDate, setReturnDate] = useState(TODAY_ISO);
-  const [lineQtyMap, setLineQtyMap] = useState({});
-  const [lineWhMap, setLineWhMap] = useState({});
-  const [reason, setReason] = useState('');
+  const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionDialog, setActionDialog] = useState(null); // { action: 'submit'|'approve'|'reject'|'return'|'cancel', item }
 
   const loadData = () => {
     dispatch(fetchPurchaseReturnsThunk({ pageSize: 100 }));
-    dispatch(fetchPurchasesThunk({ status: 'APPROVED', pageSize: 100 }));
   };
 
   useEffect(() => {
     dispatch(fetchPartiesThunk({ type: 'VENDOR', pageSize: 100 }));
-    dispatch(fetchWarehousesThunk());
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
 
-  const selectedPurchase = useMemo(
-    () => approvedPurchases.find((p) => p.id === purchaseId) || null,
-    [approvedPurchases, purchaseId]
-  );
-
-  const openCreateModal = () => {
-    const first = approvedPurchases[0] || null;
-    setEditReturn(null);
-    setPurchaseId(first?.id || '');
-    setReturnDate(TODAY_ISO);
-    setReason('');
-    if (first?.lines?.length) {
-      const map = {};
-      first.lines.forEach((l, idx) => {
-        map[l.id] = idx === 0 ? String(Math.min(1, Number(l.quantity) || 1)) : '0';
-      });
-      setLineQtyMap(map);
-    } else {
-      setLineQtyMap({});
-    }
-    setFormOpen(true);
-  };
-
-  const openEditModal = async (ret) => {
-    const full = await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
-    setEditReturn(full);
-    setPurchaseId(full.purchaseId);
-    setReturnDate(full.returnDate || TODAY_ISO);
-    setReason(full.reason || '');
-    const map = {};
-    const whMap = {};
-    (full.lines || []).forEach((l) => {
-      map[l.purchaseLineId] = String(l.quantity);
-      if (l.warehouseId) whMap[l.purchaseLineId] = l.warehouseId;
-    });
-    setLineQtyMap(map);
-    setLineWhMap(whMap);
-    setFormOpen(true);
-  };
-
   const openDetail = async (ret) => {
-    await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
     setDetailOpen(true);
-  };
-
-  const handlePurchaseSelect = (nextPurchaseId) => {
-    setPurchaseId(nextPurchaseId);
-    const pur = approvedPurchases.find((p) => p.id === nextPurchaseId);
-    const map = {};
-    (pur?.lines || []).forEach((l, idx) => {
-      map[l.id] = idx === 0 ? String(Math.min(1, Number(l.quantity) || 1)) : '0';
-    });
-    setLineQtyMap(map);
-  };
-
-  const estimatedPaise = useMemo(() => {
-    const linesSource = editReturn ? selectedPurchase?.lines || [] : selectedPurchase?.lines || [];
-    return linesSource.reduce((acc, l) => {
-      const q = Number(lineQtyMap[l.id]) || 0;
-      if (q <= 0) return acc;
-      return acc + Math.round(q * (Number(l.ratePaise) || 0));
-    }, 0);
-  }, [selectedPurchase, lineQtyMap, editReturn]);
-
-  const handleSave = async (submitAfter) => {
-    if (!purchaseId || !reason.trim()) return;
-    const baseLines = selectedPurchase?.lines || editReturn?.lines?.map((l) => ({ id: l.purchaseLineId, ratePaise: l.ratePaise, taxRate: l.taxRate })) || [];
-    const lines = baseLines
-      .map((l) => {
-        const q = Number(lineQtyMap[l.id]) || 0;
-        if (q <= 0) return null;
-        return {
-          purchaseLineId: l.id,
-          warehouseId: lineWhMap[l.id] || warehouses.find((w) => w.isDefault)?.id || null,
-          quantity: q,
-          rate: ((Number(l.ratePaise) || 0) / 100).toFixed(2),
-          taxRate: Number(l.taxRate) || 0,
-        };
-      })
-      .filter(Boolean);
-
-    if (!lines.length) {
-      dispatch(pushToast({ type: 'error', message: 'Enter return quantity > 0 on at least one line.' }));
-      return;
-    }
-
-    setSaving(true);
+    setDetailLoading(true);
     try {
-      const saved = await dispatch(
-        savePurchaseReturnThunk({
-          isEdit: Boolean(editReturn),
-          id: editReturn?.id,
-          version: editReturn?.version,
-          purchaseId,
-          returnDate,
-          reason: reason.trim(),
-          lines,
-        })
-      ).unwrap();
-
-      if (submitAfter) {
-        await dispatch(submitPurchaseReturnThunk({ id: saved.id })).unwrap();
-      }
-      setFormOpen(false);
-      loadData();
+      await dispatch(fetchPurchaseReturnByIdThunk(ret.id)).unwrap();
     } catch (err) {
-      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to save purchase return.' }));
+      dispatch(pushToast({ type: 'error', message: err?.message || 'Failed to load return details.' }));
     } finally {
-      setSaving(false);
+      setDetailLoading(false);
     }
   };
 
@@ -238,7 +122,7 @@ export default function PurchaseReturnsPage() {
           <Button size="xs" variant="ghost" className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuEye} title="View" onClick={() => openDetail(r)} />
           {canAny(['purchases.return.create', 'purchases.edit']) && (r.status === 'Draft' || r.status === 'Returned') && (
             <>
-              <Button size="xs" variant="ghost" className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} title="Edit" onClick={() => openEditModal(r)} />
+              <Button size="xs" variant="ghost" className="!h-6 !w-6 !p-0 [&>svg]:h-3.5 [&>svg]:w-3.5" icon={LuPencil} title="Edit" onClick={() => navigate(`/purchase-returns/${r.id}/edit`)} />
               <Button size="xs" variant="outline" className="!h-6 !px-1.5 !text-[11px]" icon={LuSend} onClick={() => setActionDialog({ action: 'submit', item: r })}>
                 Submit
               </Button>
@@ -268,7 +152,7 @@ export default function PurchaseReturnsPage() {
           <div className="flex gap-2">
             <Button size="sm" variant="outline" icon={LuRefreshCw} loading={loading} onClick={loadData}>Refresh</Button>
             {canAny(['purchases.return.create', 'purchases.edit']) && (
-              <Button size="sm" icon={LuPlus} onClick={openCreateModal}>New Purchase Return</Button>
+              <Button size="sm" icon={LuPlus} onClick={() => navigate('/purchase-returns/new')}>New Purchase Return</Button>
             )}
           </div>
         }
@@ -277,6 +161,7 @@ export default function PurchaseReturnsPage() {
       <DataTable
         columns={columns}
         data={returns}
+        loading={loading}
         page={filters.page}
         pageSize={filters.pageSize}
         onPageChange={(p) => setFilter('page', p)}
@@ -288,91 +173,10 @@ export default function PurchaseReturnsPage() {
         exportFileName="mill-erp-purchase-returns"
       />
 
-      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editReturn ? `Edit ${editReturn.returnNumber}` : 'Create Purchase Return'} size="lg">
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
-              label="Approved Purchase Voucher"
-              required
-              disabled={Boolean(editReturn)}
-              value={purchaseId}
-              onChange={(e) => handlePurchaseSelect(e.target.value)}
-              options={approvedPurchases.map((p) => ({
-                value: p.id,
-                label: `${p.voucherNumber} — ${p.vendor?.name || vendorsMap[p.vendorId]?.name || ''}`,
-              }))}
-            />
-            <Input label="Return Date" required type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
-          </div>
-
-          <Input
-            label="Reason for Return"
-            required
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Excess moisture or quality mismatch"
-          />
-
-          {selectedPurchase?.lines?.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-xs">
-                <thead className="bg-surface-alt border-b border-border">
-                  <tr>
-                    <th className="p-2 text-left">Product</th>
-                    <th className="p-2 text-right">Purchased Qty</th>
-                    <th className="p-2 text-left w-40">Return From Godown</th>
-                    <th className="p-2 text-right">Rate</th>
-                    <th className="p-2 text-right w-36">Return Qty</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {selectedPurchase.lines.map((l) => (
-                    <tr key={l.id}>
-                      <td className="p-2 font-medium">{l.product?.name || l.productName}</td>
-                      <td className="p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
-                      <td className="p-2">
-                        <select
-                          value={lineWhMap[l.id] ?? warehouses.find((w) => w.isDefault)?.id ?? ''}
-                          onChange={(e) => setLineWhMap((prev) => ({ ...prev, [l.id]: e.target.value }))}
-                          className="h-7 w-full rounded border border-border bg-surface px-1.5 text-xs"
-                        >
-                          <option value="">None (Unreceived)</option>
-                          {warehouses.map((w) => (
-                            <option key={w.id} value={w.id}>{w.name}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>
-                      <td className="p-2 text-right">
-                        <input
-                          type="number"
-                          step="0.001"
-                          min="0"
-                          max={l.quantity}
-                          value={lineQtyMap[l.id] ?? '0'}
-                          onChange={(e) => setLineQtyMap((prev) => ({ ...prev, [l.id]: e.target.value }))}
-                          className="h-7 w-28 rounded border border-border bg-surface px-2 text-right text-xs tabular-nums-slashed"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <p className="text-xs text-muted">Estimated Return Adjustment: <span className="font-bold text-main">{formatINR(estimatedPaise)}</span></p>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setFormOpen(false)}>Cancel</Button>
-            <Button variant="secondary" loading={saving} onClick={() => handleSave(false)}>Save Draft</Button>
-            <Button loading={saving} icon={LuSend} onClick={() => handleSave(true)}>Save &amp; Submit</Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal open={detailOpen} onClose={() => setDetailOpen(false)} title={selectedReturn?.returnNumber || 'Purchase Return'} size="lg">
-        {selectedReturn && (
+      <Modal open={detailOpen} onClose={() => setDetailOpen(false)} title={detailLoading ? 'Loading Return...' : (selectedReturn?.returnNumber || 'Purchase Return')} size="lg">
+        {detailLoading ? (
+          <ModalLoader title="Loading purchase return..." subtitle="Fetching returned lines and approval history" />
+        ) : selectedReturn && (
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -386,7 +190,8 @@ export default function PurchaseReturnsPage() {
               <table className="w-full text-xs">
                 <thead className="bg-surface-alt border-b border-border">
                   <tr>
-                    <th className="p-2 text-left">Line</th>
+                    <th className="p-2 text-left">Product</th>
+                    <th className="p-2 text-left">Godown</th>
                     <th className="p-2 text-right">Qty</th>
                     <th className="p-2 text-right">Weight (KG)</th>
                     <th className="p-2 text-right">Rate</th>
@@ -396,7 +201,8 @@ export default function PurchaseReturnsPage() {
                 <tbody className="divide-y divide-border/60">
                   {(selectedReturn.lines || []).map((l) => (
                     <tr key={l.id}>
-                      <td className="p-2 font-medium">{l.purchaseLine?.product?.name || l.productName || l.purchaseLineId}</td>
+                      <td className="p-2 font-medium">{l.product?.name || l.purchaseLine?.product?.name || l.productName || l.purchaseLineId}</td>
+                      <td className="p-2 text-muted">{l.warehouse?.name || '—'}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{l.quantity} {l.unit}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{Number(l.weightKg).toFixed(3)}</td>
                       <td className="p-2 text-right tabular-nums-slashed">{formatINR(l.ratePaise)}</td>

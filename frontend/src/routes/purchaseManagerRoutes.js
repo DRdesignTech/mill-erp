@@ -12,4 +12,6 @@ export const purchaseManagerRouteConfigs = [
   { path: '/purchase-imports/templates/new', permissionsAny: ['imports.approve', 'imports.templates.manage'], Component: lazy(() => import('@/pages/purchaseManager/MappingTemplateFormPage')) },
   { path: '/purchase-imports/templates/:id/edit', permissionsAny: ['imports.approve', 'imports.templates.manage'], Component: lazy(() => import('@/pages/purchaseManager/MappingTemplateFormPage')) },
   { path: '/purchase-returns', permissionsAny: ['purchases.edit', 'purchases.return.view'], Component: lazy(() => import('@/pages/purchaseManager/PurchaseReturnsPage')) },
+  { path: '/purchase-returns/new', permissionsAny: ['purchases.edit', 'purchases.return.create'], Component: lazy(() => import('@/pages/purchaseManager/PurchaseReturnFormPage')) },
+  { path: '/purchase-returns/:id/edit', permissionsAny: ['purchases.edit', 'purchases.return.create'], Component: lazy(() => import('@/pages/purchaseManager/PurchaseReturnFormPage')) },
 ];

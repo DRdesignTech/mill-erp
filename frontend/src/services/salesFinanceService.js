@@ -97,13 +97,20 @@ export function normalizeInvoice(inv) {
     otherChargesPaise: toPaise(inv.otherCharges),
     chargesTotalPaise: toPaise(inv.chargesTotal),
     grandTotalPaise: toPaise(inv.grandTotal),
+    returnedAmount: inv.returnedAmount || '0.00',
+    returnedAmountPaise: toPaise(inv.returnedAmount || 0),
+    effectiveTotalPaise: inv.effectiveTotal !== undefined ? toPaise(inv.effectiveTotal) : toPaise(inv.grandTotal),
     receivedPaise: toPaise(inv.receivedAmount),
     balancePaise: toPaise(inv.balanceAmount),
     lines: (inv.lines || []).map((l) => ({
       ...l,
       hsn: l.hsnCode || l.hsn || '',
-      weightKg: Number(l.weightKg) || 0,
+      weightKg: Number(l.weightKg ?? l.quantityKg) || 0,
       quantity: Number(l.quantity) || 0,
+      returnedQuantity: Number(l.returnedQuantity ?? 0),
+      effectiveQuantity: l.effectiveQuantity !== undefined ? Number(l.effectiveQuantity) : (Number(l.quantity) || 0),
+      returnedWeightKg: Number(l.returnedWeightKg ?? 0),
+      effectiveWeightKg: l.effectiveWeightKg !== undefined ? Number(l.effectiveWeightKg) : (Number(l.quantityKg) || 0),
       ratePaise: toPaise(l.rate),
       discountPaise: toPaise(l.discountAmount),
       taxablePaise: toPaise(l.taxableAmount),
@@ -112,6 +119,10 @@ export function normalizeInvoice(inv) {
       sgstPaise: toPaise(l.sgstAmount),
       igstPaise: toPaise(l.igstAmount),
       lineTotalPaise: toPaise(l.lineTotal),
+      returnedAmountPaise: toPaise(l.returnedAmount || 0),
+      effectiveLineTotalPaise: l.effectiveLineTotal !== undefined ? toPaise(l.effectiveLineTotal) : toPaise(l.lineTotal),
+      isFullyReturned: Boolean(l.isFullyReturned),
+      returnVouchers: Array.isArray(l.returnVouchers) ? l.returnVouchers : [],
     })),
     attachments: (inv.attachments || []).map((a) =>
       normalizeAttachment(a, `${API_ENDPOINTS.SALES_INVOICES.ROOT}/${inv.id}/attachments/${a.id}/url`)
@@ -723,6 +734,10 @@ export async function fetchSalesReturns(params = {}) {
     items: (data || []).map(normalizeSalesReturn),
     meta: meta || { page: 1, pageSize: 25, total: 0 },
   };
+}
+
+export async function fetchReturnableInvoiceDetails(invoiceId) {
+  return apiRequest(`${API_ENDPOINTS.SALES_RETURNS}/returnable/${invoiceId}`, { method: 'GET' });
 }
 
 export async function fetchSalesReturnById(id) {

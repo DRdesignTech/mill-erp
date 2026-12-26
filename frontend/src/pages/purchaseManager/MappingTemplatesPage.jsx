@@ -24,6 +24,7 @@ import Tabs from '@/components/ui/Tabs';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import ModalLoader from '@/components/ui/ModalLoader';
 
 const SYNONYM_FIELDS = [
   'vendorName',
@@ -53,6 +54,7 @@ export default function MappingTemplatesPage() {
   const vendorAliases = useSelector((state) => state.purchaseImports.vendorAliases);
   const productAliases = useSelector((state) => state.purchaseImports.productAliases);
   const synonyms = useSelector((state) => state.purchaseImports.synonyms);
+  const loading = useSelector((state) => state.purchaseImports.loading);
   const vendors = useSelector(vendorsSelectors.selectAll);
   const products = useSelector(productsSelectors.selectAll);
 
@@ -115,6 +117,11 @@ export default function MappingTemplatesPage() {
       />
 
       {tab === 'templates' && (
+        loading && templates.length === 0 ? (
+          <Card>
+            <ModalLoader title="Loading mapping templates..." subtitle="Fetching saved Excel formats from the database" />
+          </Card>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {templates.map((t) => (
             <Card
@@ -145,6 +152,7 @@ export default function MappingTemplatesPage() {
             </Card>
           ))}
         </div>
+        )
       )}
 
       {tab === 'vendorAliases' && (

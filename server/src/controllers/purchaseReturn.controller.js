@@ -17,6 +17,14 @@ function callerContext(req) {
   };
 }
 
+async function getReturnablePurchaseDetails(req, res) {
+  const excludeReturnId = typeof req.query.excludeReturnId === 'string' && req.query.excludeReturnId.trim()
+    ? req.query.excludeReturnId.trim()
+    : null;
+  const data = await purchaseReturnService.getReturnablePurchaseDetails(req.params.purchaseId, { excludeReturnId });
+  res.json({ data });
+}
+
 async function createPurchaseReturn(req, res) {
   const created = await purchaseReturnService.createPurchaseReturn(req.body, callerContext(req));
   return sendCreated(res, created);
@@ -102,6 +110,7 @@ async function cancelPurchaseReturn(req, res) {
 }
 
 module.exports = {
+  getReturnablePurchaseDetails,
   createPurchaseReturn,
   listPurchaseReturns,
   getPurchaseReturn,

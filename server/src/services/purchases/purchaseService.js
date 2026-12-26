@@ -44,6 +44,10 @@ const PURCHASE_LIST_INCLUDE = {
   vendor: { select: { id: true, code: true, name: true, state: true, gstin: true } },
   createdBy: { select: { id: true, userCode: true, name: true } },
   approvedBy: { select: { id: true, userCode: true, name: true } },
+  returns: {
+    where: { status: 'APPROVED' },
+    select: { id: true, status: true, netAmount: true },
+  },
 };
 
 const PURCHASE_DETAIL_INCLUDE = {
@@ -81,15 +85,57 @@ const PURCHASE_DETAIL_INCLUDE = {
       reason: true,
       journalEntryId: true,
       createdAt: true,
+      lines: {
+        orderBy: { lineNo: 'asc' },
+        select: {
+          id: true,
+          purchaseLineId: true,
+          productId: true,
+          quantity: true,
+          unit: true,
+          weightKg: true,
+          amount: true,
+          taxAmount: true,
+          product: { select: { id: true, code: true, name: true } },
+        },
+      },
     },
   },
 };
 
 function serializePurchase(p, extra = {}) {
   if (!p) return null;
+  const approvedReturns = (p.returns || []).filter((r) => r.status === 'APPROVED');
+  const returnedTotalD = approvedReturns.reduce(
+    (sum, r) => sum.plus(toDecimal(r.netAmount || 0)),
+    new Decimal(0)
+  );
+
+  // Per-line aggregation of approved returns
+  const retQtyByLine = new Map();
+  const retWtByLine = new Map();
+  const retAmtByLine = new Map();
+  const retTaxByLine = new Map();
+  const retRefsByLine = new Map();
+
+  for (const r of approvedReturns) {
+    for (const rl of r.lines || []) {
+      const key = rl.purchaseLineId;
+      retQtyByLine.set(key, (retQtyByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.quantity || 0)));
+      retWtByLine.set(key, (retWtByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.weightKg || 0)));
+      retAmtByLine.set(key, (retAmtByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.amount || 0)));
+      retTaxByLine.set(key, (retTaxByLine.get(key) || new Decimal(0)).plus(toDecimal(rl.taxAmount || 0)));
+      if (!retRefsByLine.has(key)) retRefsByLine.set(key, []);
+      if (r.voucherNumber && !retRefsByLine.get(key).includes(r.voucherNumber)) {
+        retRefsByLine.get(key).push(r.voucherNumber);
+      }
+    }
+  }
+
   const netD = toDecimal(p.netPayable);
   const paidD = toDecimal(p.paidAmount || 0);
-  const balanceD = Decimal.max(0, netD.minus(paidD)).toDecimalPlaces(2);
+  const effectivePayableD = Decimal.max(0, netD.minus(returnedTotalD)).toDecimalPlaces(2);
+  const balanceD = Decimal.max(0, effectivePayableD.minus(paidD)).toDecimalPlaces(2);
 
   return {
     id: p.id,
@@ -107,6 +153,8 @@ function serializePurchase(p, extra = {}) {
     taxTotal: formatMoney(p.taxTotal),
     roundOff: toDecimal(p.roundOff).toFixed(2),
     netPayable: formatMoney(p.netPayable),
+    returnedAmount: formatMoney(returnedTotalD),
+    effectivePayable: formatMoney(effectivePayableD),
     paidAmount: formatMoney(p.paidAmount || 0),
     balancePayable: formatMoney(balanceD),
     remarks: p.remarks,
@@ -137,21 +185,45 @@ function serializePurchase(p, extra = {}) {
     version: p.version,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
-    lines: (p.lines || []).map((l) => ({
-      id: l.id,
-      lineNo: l.lineNo,
-      productId: l.productId,
-      product: l.product || null,
-      quantity: formatQty(l.quantity),
-      unit: l.unit,
-      bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? formatQty(l.bagWeightKg) : null,
-      weightKg: formatQty(l.weightKg),
-      rate: formatMoney(l.rate),
-      amount: formatMoney(l.amount),
-      taxRate: formatMoney(l.taxRate),
-      taxAmount: formatMoney(l.taxAmount),
-      remarks: l.remarks,
-    })),
+    lines: (p.lines || []).map((l) => {
+      const origQty = toDecimal(l.quantity);
+      const origWt = toDecimal(l.weightKg);
+      const origAmt = toDecimal(l.amount);
+      const origTax = toDecimal(l.taxAmount || 0);
+      const retQty = retQtyByLine.get(l.id) || new Decimal(0);
+      const retWt = retWtByLine.get(l.id) || new Decimal(0);
+      const retAmt = retAmtByLine.get(l.id) || new Decimal(0);
+      const retTax = retTaxByLine.get(l.id) || new Decimal(0);
+      const effQty = Decimal.max(0, origQty.minus(retQty));
+      const effWt = Decimal.max(0, origWt.minus(retWt));
+      const effAmt = Decimal.max(0, origAmt.minus(retAmt));
+      const effTax = Decimal.max(0, origTax.minus(retTax));
+      return {
+        id: l.id,
+        lineNo: l.lineNo,
+        productId: l.productId,
+        product: l.product || null,
+        quantity: formatQty(l.quantity),
+        returnedQuantity: formatQty(retQty),
+        effectiveQuantity: formatQty(effQty),
+        unit: l.unit,
+        bagWeightKg: l.bagWeightKg !== null && l.bagWeightKg !== undefined ? formatQty(l.bagWeightKg) : null,
+        weightKg: formatQty(l.weightKg),
+        returnedWeightKg: formatQty(retWt),
+        effectiveWeightKg: formatQty(effWt),
+        rate: formatMoney(l.rate),
+        amount: formatMoney(l.amount),
+        returnedAmount: formatMoney(retAmt),
+        effectiveAmount: formatMoney(effAmt),
+        taxRate: formatMoney(l.taxRate),
+        taxAmount: formatMoney(l.taxAmount),
+        returnedTaxAmount: formatMoney(retTax),
+        effectiveTaxAmount: formatMoney(effTax),
+        isFullyReturned: retQty.gt(0) && effQty.lte(0),
+        returnVouchers: retRefsByLine.get(l.id) || [],
+        remarks: l.remarks,
+      };
+    }),
     charges: (p.charges || []).map((c) => ({
       id: c.id,
       lineNo: c.lineNo,
