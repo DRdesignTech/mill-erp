@@ -655,6 +655,62 @@ registerApprovalHandler('RECEIPT', {
       });
     }
 
+    // Automatically settle any remaining unallocated receipt amount against older unpaid invoices (FIFO)
+    const refreshed = await tx.receipt.findUnique({
+      where: { id: receipt.id },
+      select: { unallocatedAmount: true },
+    });
+    let remainingAvailD = toDecimal(refreshed?.unallocatedAmount || 0).toDecimalPlaces(2);
+    if (remainingAvailD.gt(0)) {
+      const openInvoices = await tx.salesInvoice.findMany({
+        where: {
+          customerId: receipt.customerId,
+          status: 'APPROVED',
+          balanceAmount: { gt: 0 },
+        },
+        orderBy: [{ invoiceDate: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, invoiceNumber: true, balanceAmount: true },
+      });
+
+      const autoSettled = [];
+      for (const inv of openInvoices) {
+        if (remainingAvailD.lte(0)) break;
+        const dueD = toDecimal(inv.balanceAmount || 0).toDecimalPlaces(2);
+        if (dueD.lte(0)) continue;
+        const applyD = Decimal.min(remainingAvailD, dueD).toDecimalPlaces(2);
+        await settlementService.allocate(tx, {
+          sourceType: 'RECEIPT',
+          sourceId: receipt.id,
+          targetType: 'SALES_INVOICE',
+          targetId: inv.id,
+          amount: formatMoney(applyD),
+          actorUserId: isAutoApproved ? null : actorUserId,
+        });
+        remainingAvailD = remainingAvailD.minus(applyD).toDecimalPlaces(2);
+        autoSettled.push({
+          invoiceId: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          amount: formatMoney(applyD),
+        });
+      }
+
+      if (autoSettled.length > 0) {
+        await logActivity(tx, {
+          userId: actorUserId,
+          action: 'RECEIPT_AUTO_SETTLED_OLD_DUES',
+          entityType: 'receipt',
+          entityId: receipt.id,
+          after: {
+            receiptNumber,
+            invoices: autoSettled,
+            remainingAdvance: formatMoney(remainingAvailD),
+          },
+          ip: context?.ip || null,
+          requestId: context?.requestId || null,
+        });
+      }
+    }
+
     return { receiptNumber, journalEntryId: journalEntry.id, status: 'APPROVED' };
   },
 

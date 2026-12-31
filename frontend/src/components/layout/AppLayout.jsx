@@ -6,7 +6,9 @@ import Sidebar from '@/components/layout/Sidebar';
 import Topbar from '@/components/layout/Topbar';
 import Breadcrumbs from '@/components/layout/Breadcrumbs';
 import Toast from '@/components/ui/Toast';
+import ShortcutsModal from '@/components/shared/ShortcutsModal';
 import { PageSkeleton } from '@/components/ui/Skeleton';
+import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { EASE_OUT } from '@/utils/motionConfig';
 import { dismissToast } from '@/store/actions';
 
@@ -15,8 +17,11 @@ export default function AppLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [toastPaused, setToastPaused] = useState(false);
   const toasts = useSelector((state) => state.admin.toasts);
+
+  useGlobalShortcuts({ onOpenShortcutsModal: () => setShortcutsOpen(true) });
 
   useEffect(() => {
     if (!toasts.length || toastPaused) return;
@@ -35,7 +40,10 @@ export default function AppLayout() {
         onCloseMobile={() => setMobileOpen(false)}
       />
       <div className="flex-1 flex flex-col min-w-0">
-        <Topbar onOpenMobileMenu={() => setMobileOpen(true)} />
+        <Topbar
+          onOpenMobileMenu={() => setMobileOpen(true)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+        />
         <main className="flex-1 px-2.5 py-3 sm:px-3.5 sm:py-4 w-full min-w-0">
           <Breadcrumbs />
           <Suspense fallback={<PageSkeleton />}>
@@ -50,6 +58,7 @@ export default function AppLayout() {
           </Suspense>
         </main>
       </div>
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <Toast
         toasts={toasts}
         onDismiss={(id) => dispatch(dismissToast(id))}

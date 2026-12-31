@@ -344,6 +344,7 @@ export default function InvoiceDetailPage() {
                 </Button>
               )}
               */}
+              
               <Button variant="outline" size="sm" icon={LuDownload} loading={busyAction === 'pdf'} onClick={() => handleDownloadPdf('A4')}>PDF (A4)</Button>
               {can('receipts.create') && rawStatus === 'APPROVED' && balancePaise > 0 && (
                 <Button

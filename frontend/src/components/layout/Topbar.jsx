@@ -11,12 +11,10 @@ import {
   LuMoon,
   LuUser,
   LuLogOut,
-  LuRotateCcw,
-  LuClock,
   LuBookOpen,
+  LuKeyboard,
 } from 'react-icons/lu';
-import { toggleTheme, logoutUser, expireSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
-import { resetAllDemoData } from '@/store/thunks/demoThunks';
+import { toggleTheme, logoutUser, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
 import { usePermission } from '@/hooks/usePermission';
 import { getStoredSession } from '@/services/apiClient';
 import { EASE_OUT } from '@/utils/motionConfig';
@@ -28,7 +26,7 @@ const DROPDOWN_MOTION = {
   transition: { duration: 0.16, ease: EASE_OUT },
 };
 
-export default function Topbar({ onOpenMobileMenu }) {
+export default function Topbar({ onOpenMobileMenu, onOpenShortcuts }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { can } = usePermission();
@@ -96,25 +94,25 @@ export default function Topbar({ onOpenMobileMenu }) {
     const results = [];
     if (can('purchases.view')) {
       purchases
-        .filter((p) => p.voucherNumber.toLowerCase().includes(q))
+        .filter((p) => String(p.voucherNumber || '').toLowerCase().includes(q))
         .slice(0, 4)
-        .forEach((p) => results.push({ label: p.voucherNumber, sub: `Purchase (${p.status})`, to: `/purchases/${p.id}` }));
+        .forEach((p) => results.push({ label: p.voucherNumber || '(Draft)', sub: `Purchase (${p.status})`, to: `/purchases/${p.id}` }));
     }
     if (can('sales.view')) {
       invoices
-        .filter((i) => i.invoiceNumber.toLowerCase().includes(q))
+        .filter((i) => String(i.invoiceNumber || '').toLowerCase().includes(q))
         .slice(0, 4)
-        .forEach((i) => results.push({ label: i.invoiceNumber, sub: `Invoice (${i.status})`, to: `/sales/invoices/${i.id}` }));
+        .forEach((i) => results.push({ label: i.invoiceNumber || '(Draft)', sub: `Invoice (${i.status})`, to: `/sales/invoices/${i.id}` }));
     }
     if (can('vendors.view')) {
       vendors
-        .filter((v) => v.name.toLowerCase().includes(q))
+        .filter((v) => String(v.name || '').toLowerCase().includes(q))
         .slice(0, 3)
         .forEach((v) => results.push({ label: v.name, sub: 'Vendor', to: `/vendors/${v.id}` }));
     }
     if (can('customers.view')) {
       customers
-        .filter((c) => c.name.toLowerCase().includes(q))
+        .filter((c) => String(c.name || '').toLowerCase().includes(q))
         .slice(0, 3)
         .forEach((c) => results.push({ label: c.name, sub: 'Customer', to: `/customers/${c.id}` }));
     }
@@ -255,6 +253,16 @@ export default function Topbar({ onOpenMobileMenu }) {
             </span>
           )}
         </Link>
+
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          aria-label="Keyboard shortcuts"
+          title="Keyboard Shortcuts (F10 / Shift+?)"
+          className="hidden sm:flex h-10 w-10 rounded-full border border-border/70 bg-surface shadow-xs items-center justify-center text-main hover:bg-surface-alt cursor-pointer transition-colors"
+        >
+          <LuKeyboard className="h-4 w-4" />
+        </button>
 
         <button
           type="button"

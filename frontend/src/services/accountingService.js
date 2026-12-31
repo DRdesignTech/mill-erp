@@ -1,5 +1,18 @@
 import { apiRequest, apiDownload, buildQueryString } from '@/services/apiClient';
 import { API_ENDPOINTS } from '@/services/apiEndpoints';
+import { getTodayIstIso } from '@/utils/validators';
+
+function getCurrentIndianFyRange() {
+  const today = getTodayIstIso();
+  const [yearStr, monthStr] = today.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const fyStartYear = month >= 4 ? year : year - 1;
+  return {
+    from: `${fyStartYear}-04-01`,
+    to: today,
+  };
+}
 
 export function rupeesStringToPaise(val) {
   if (val === null || val === undefined || val === '') return 0;
@@ -138,8 +151,14 @@ export const accountingService = {
   },
 
   async getPartyStatementReport(params = {}) {
+    const defaultRange = getCurrentIndianFyRange();
+    const queryParams = {
+      ...params,
+      from: params.from || defaultRange.from,
+      to: params.to || defaultRange.to,
+    };
     const res = await apiRequest(
-      `${API_ENDPOINTS.ACCOUNTING.REPORTS_PARTY_STATEMENT}${buildQueryString(params)}`,
+      `${API_ENDPOINTS.ACCOUNTING.REPORTS_PARTY_STATEMENT}${buildQueryString(queryParams)}`,
       { method: 'GET', returnMeta: true }
     );
     return { report: res.data, meta: res.meta };
