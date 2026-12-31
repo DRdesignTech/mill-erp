@@ -47,14 +47,19 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Procurement & Pickup',
+    label: 'Parties',
     items: [
-      { label: 'Excel Upload', to: '/purchase-imports/new', icon: LuFileUp, perm: 'imports.create' },
-      { label: 'Upload History', to: '/purchase-imports', icon: LuHistory, perm: 'imports.view' },
-      { label: 'Mapping Templates', to: '/purchase-imports/templates', icon: LuTableProperties, permsAny: ['imports.approve', 'imports.templates.manage', 'imports.aliases.manage'] },
-      { label: 'Purchases', to: '/purchases', icon: LuShoppingCart, perm: 'purchases.view' },
-      { label: 'Purchase Returns', to: '/purchase-returns', icon: LuUndo2, permsAny: ['purchases.return.view', 'purchases.edit'] },
-      { label: 'Material Pickups', to: '/pickups', icon: LuTruck, perm: 'pickups.view' },
+      { label: 'Customers', to: '/customers', icon: LuUserCheck, perm: 'customers.view' },
+      { label: 'Vendors', to: '/vendors', icon: LuStore, perm: 'vendors.view' },
+      { label: 'Transporters', to: '/transporters', icon: LuContainer, perm: 'vendors.view' },
+    ],
+  },
+  {
+    label: 'Sales & Receipts',
+    items: [
+      { label: 'Sales Invoices', to: '/sales/invoices', icon: LuFileText, perm: 'sales.view' },
+      { label: 'Receipts & Screenshots', to: '/receipts', icon: LuReceiptIndianRupee, perm: 'receipts.view' },
+      { label: 'Returns & Notes', to: '/sales/returns', icon: LuFileDiff, perm: 'sales.notes' },
     ],
   },
   {
@@ -69,11 +74,14 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Sales & Receipts',
+    label: 'Procurement & Pickup',
     items: [
-      { label: 'Sales Invoices', to: '/sales/invoices', icon: LuFileText, perm: 'sales.view' },
-      { label: 'Returns & Notes', to: '/sales/returns', icon: LuFileDiff, perm: 'sales.notes' },
-      { label: 'Receipts & Screenshots', to: '/receipts', icon: LuReceiptIndianRupee, perm: 'receipts.view' },
+      { label: 'Purchases', to: '/purchases', icon: LuShoppingCart, perm: 'purchases.view' },
+      { label: 'Purchase Returns', to: '/purchase-returns', icon: LuUndo2, permsAny: ['purchases.return.view', 'purchases.edit'] },
+      { label: 'Excel Upload', to: '/purchase-imports/new', icon: LuFileUp, perm: 'imports.create' },
+      { label: 'Upload History', to: '/purchase-imports', icon: LuHistory, perm: 'imports.view' },
+      { label: 'Mapping Templates', to: '/purchase-imports/templates', icon: LuTableProperties, permsAny: ['imports.approve', 'imports.templates.manage', 'imports.aliases.manage'] },
+      { label: 'Material Pickups', to: '/pickups', icon: LuTruck, perm: 'pickups.view' },
     ],
   },
   {
@@ -90,11 +98,8 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Parties & Analytics',
+    label: 'Reports & Documents',
     items: [
-      { label: 'Vendors', to: '/vendors', icon: LuStore, perm: 'vendors.view' },
-      { label: 'Customers', to: '/customers', icon: LuUserCheck, perm: 'customers.view' },
-      { label: 'Transporters', to: '/transporters', icon: LuContainer, perm: 'vendors.view' },
       { label: 'Reports Hub', to: '/reports', icon: LuChartBar, perm: 'reports.view' },
       { label: 'Document Centre', to: '/documents', icon: LuFolderOpen, perm: 'documents.view' },
     ],

@@ -51,6 +51,7 @@ import MoneyInput from '@/components/shared/MoneyInput';
 import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import AdvancePaymentModal from '@/components/shared/AdvancePaymentModal';
 
 const PAYMENT_MODES = ['CASH', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'];
 
@@ -64,7 +65,16 @@ export default function PaymentsPage() {
   const vendors = useSelector(vendorsSelectors.selectAll);
   const customers = useSelector(customersSelectors.selectAll);
 
-  const [tab, setTab] = useState('paid'); // 'paid' | 'received'
+  const [tab, setTab] = useState(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t === 'received' || t === 'advances' || t === 'paid') return t;
+    } catch {
+      // ignore
+    }
+    return 'paid';
+  }); // 'paid' | 'received' | 'advances'
+  const [advanceModalType, setAdvanceModalType] = useState(null); // 'CUSTOMER' | 'VENDOR' | null
 
   const { filters, setFilter, setSort, resetFilters } = useTableFilters({
     payeeType: 'ALL',
@@ -660,6 +670,91 @@ export default function PaymentsPage() {
     }),
   ];
 
+  const advanceRows = useMemo(() => {
+    const q = (filters.q || '').toLowerCase();
+    const vendorAdvs = (Array.isArray(paymentsAll) ? paymentsAll : payments)
+      .filter((p) => {
+        const isVendor = String(p.payeeType || 'VENDOR').toUpperCase() === 'VENDOR';
+        const isUnalloc = (p.unallocatedPaise || 0) > 0 || (p.allocatedPaise || 0) === 0;
+        return isVendor && isUnalloc;
+      })
+      .map((p) => ({
+        ...p,
+        _advKind: 'VENDOR',
+        _voucher: p.voucherNumber || p.paymentNumber || '—',
+        _partyName: p.party?.name || p.partyName || '—',
+        _mode: p.paymentMode || p.mode || '—',
+        _date: p.paymentDate || p.date,
+      }));
+    const customerAdvs = (Array.isArray(receiptsAll) ? receiptsAll : receipts)
+      .filter((r) => (r.unallocatedPaise || 0) > 0 || (r.allocatedPaise || 0) === 0)
+      .map((r) => ({
+        ...r,
+        _advKind: 'CUSTOMER',
+        _voucher: r.receiptNumber || r.voucherNumber || '—',
+        _partyName: r.customer?.name || r.customerName || '—',
+        _mode: r.paymentMode || r.mode || '—',
+        _date: r.receiptDate || r.date,
+      }));
+    return [...vendorAdvs, ...customerAdvs]
+      .filter((row) => {
+        if (filters.payeeType === 'VENDOR' && row._advKind !== 'VENDOR') return false;
+        if (filters.payeeType === 'CUSTOMER' && row._advKind !== 'CUSTOMER') return false;
+        if (filters.status !== 'ALL' && row.status !== filters.status && row.rawStatus !== filters.status) return false;
+        if (filters.mode !== 'ALL' && String(row._mode || '').toUpperCase() !== filters.mode) return false;
+        if (
+          q &&
+          !String(row._voucher || '').toLowerCase().includes(q) &&
+          !String(row._partyName || '').toLowerCase().includes(q) &&
+          !String(row.utr || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => String(b._date || '').localeCompare(String(a._date || '')));
+  }, [paymentsAll, payments, receiptsAll, receipts, filters]);
+
+  const advanceKpi = useMemo(() => {
+    const approvedVendor = advanceRows.filter(
+      (r) => r._advKind === 'VENDOR' && (r.rawStatus === 'APPROVED' || r.status === 'Approved')
+    );
+    const approvedCustomer = advanceRows.filter(
+      (r) => r._advKind === 'CUSTOMER' && (r.rawStatus === 'APPROVED' || r.status === 'Approved')
+    );
+    const pending = advanceRows.filter(
+      (r) => r.rawStatus === 'PENDING_APPROVAL' || r.status === 'Pending Approval'
+    );
+    return {
+      vendorLeftPaise: approvedVendor.reduce((s, r) => s + (r.unallocatedPaise || 0), 0),
+      vendorCount: approvedVendor.length,
+      customerLeftPaise: approvedCustomer.reduce((s, r) => s + (r.unallocatedPaise || 0), 0),
+      customerCount: approvedCustomer.length,
+      pendingCount: pending.length,
+      pendingPaise: pending.reduce((s, r) => s + (r.amountPaise || 0), 0),
+    };
+  }, [advanceRows]);
+
+  const advanceColumns = [
+    alignCol({ key: '_voucher', label: 'Voucher #', cellClassName: 'tabular-nums-slashed font-bold' }),
+    alignCol({
+      key: '_advKind',
+      label: 'Type',
+      render: (r) => (
+        <Badge tone={r._advKind === 'CUSTOMER' ? 'success' : 'info'}>
+          {r._advKind === 'CUSTOMER' ? 'Customer Advance' : 'Vendor Advance'}
+        </Badge>
+      ),
+    }),
+    alignCol({ key: '_date', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r._date) }),
+    alignCol({ key: '_partyName', label: 'Party', render: (r) => renderTruncated(r._partyName, 'max-w-[180px]') }),
+    alignCol({ key: '_mode', label: 'Mode', render: (r) => String(r._mode || '—').replace('_', ' ') }),
+    alignCol({ key: 'amountPaise', label: 'Total Advance', align: 'right', cellClassName: 'tabular-nums-slashed font-medium', render: (r) => formatINR(r.amountPaise || 0) }),
+    alignCol({ key: 'allocatedPaise', label: 'Adjusted', align: 'right', cellClassName: 'tabular-nums-slashed text-muted', render: (r) => (r.allocatedPaise > 0 ? formatINR(r.allocatedPaise) : '—') }),
+    alignCol({ key: 'unallocatedPaise', label: 'Advance Left', align: 'right', cellClassName: 'tabular-nums-slashed font-bold text-accent', render: (r) => (r.unallocatedPaise > 0 ? formatINR(r.unallocatedPaise) : '—') }),
+    alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} /> }),
+  ];
+
   const activeKpi = tab === 'received' ? receivedKpi : kpi;
 
   return (
@@ -669,6 +764,16 @@ export default function PaymentsPage() {
         subtitle="Track outgoing payments to vendors/transporters and incoming payments received from customers"
         actions={
           <div className="flex flex-wrap gap-2">
+            {tab === 'advances' && can('receipts.create') && (
+              <Button size="sm" variant="outline" icon={LuWallet} onClick={() => setAdvanceModalType('CUSTOMER')}>
+                Receive Customer Advance
+              </Button>
+            )}
+            {tab === 'advances' && can('payments.create') && (
+              <Button size="sm" icon={LuWallet} onClick={() => setAdvanceModalType('VENDOR')}>
+                Send Vendor Advance
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -701,9 +806,35 @@ export default function PaymentsPage() {
         tabs={[
           { key: 'paid', label: 'Paid Out (Vendors & Transporters)', count: rows.length },
           { key: 'received', label: 'Received Payments (Customers)', count: receivedRows.length },
+          { key: 'advances', label: 'Advances (On-Account)', count: advanceRows.length },
         ]}
       />
 
+      {tab === 'advances' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <StatCard
+            label="Vendor Advances Left"
+            value={formatCompactINR(advanceKpi.vendorLeftPaise)}
+            subtext={`${advanceKpi.vendorCount} voucher(s) • ${formatINR(advanceKpi.vendorLeftPaise)}`}
+            icon={LuWallet}
+            tone="info"
+          />
+          <StatCard
+            label="Customer Advances Left"
+            value={formatCompactINR(advanceKpi.customerLeftPaise)}
+            subtext={`${advanceKpi.customerCount} receipt(s) • ${formatINR(advanceKpi.customerLeftPaise)}`}
+            icon={LuCreditCard}
+            tone="success"
+          />
+          <StatCard
+            label="Pending Advance Approvals"
+            value={String(advanceKpi.pendingCount)}
+            subtext={formatINR(advanceKpi.pendingPaise)}
+            icon={LuClock}
+            tone="warning"
+          />
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
         <StatCard
           label={tab === 'received' ? 'Approved Received' : 'Approved Payments'}
@@ -731,6 +862,7 @@ export default function PaymentsPage() {
           tone="warning"
         />
       </div>
+      )}
 
       <FilterBar
         searchValue={filters.q}
@@ -791,7 +923,7 @@ export default function PaymentsPage() {
           onRowClick={(r) => openAttachments(r, 'payment')}
           exportFileName="mill-erp-payments"
         />
-      ) : (
+      ) : tab === 'received' ? (
         <DataTable
           columns={receivedColumns}
           data={receivedRows}
@@ -811,7 +943,38 @@ export default function PaymentsPage() {
           onRowClick={(r) => openAttachments(r, 'receipt')}
           exportFileName="mill-erp-received-payments"
         />
+      ) : (
+        <DataTable
+          columns={advanceColumns}
+          data={advanceRows}
+          loading={loading}
+          sortBy={filters.sortBy}
+          sortDir={filters.sortDir}
+          onSort={setSort}
+          page={filters.page}
+          pageSize={filters.pageSize}
+          onPageChange={(p) => setFilter('page', p)}
+          onPageSizeChange={(size) => setFilter('pageSize', size)}
+          pageSizeOptions={[8, 12, 20, 50]}
+          alwaysShowPagination
+          itemLabel="advances"
+          scrollClassName="overflow-x-auto"
+          onRowClick={(r) => openAttachments(r, r._advKind === 'CUSTOMER' ? 'receipt' : 'payment')}
+          exportFileName="mill-erp-advances"
+        />
       )}
+
+      <AdvancePaymentModal
+        open={Boolean(advanceModalType)}
+        onClose={() => setAdvanceModalType(null)}
+        partyType={advanceModalType || 'VENDOR'}
+        parties={advanceModalType === 'CUSTOMER' ? customers : vendors}
+        onSaved={() => {
+          loadPayments();
+          if (can('receipts.view')) loadReceipts();
+          loadSummaries();
+        }}
+      />
 
       {/* Record Payment Modal */}
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Record Vendor Payment / Advance" size="lg">

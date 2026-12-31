@@ -260,8 +260,13 @@ export default function InvoiceFormPage() {
       setBillingAddress(cObj.billingAddress || cObj.address || '');
       setShippingAddress(cObj.shippingAddress || cObj.billingAddress || cObj.address || '');
       setGstin(cObj.gstin || '');
-      if (cObj.paymentTermsDays) {
-        setDueDate(addDaysIso(date, cObj.paymentTermsDays));
+      const termsLabel = String(cObj.paymentTermsNote || cObj.paymentTerms || '').trim();
+      if (termsLabel.toLowerCase() === 'not applicable') {
+        setDueDate('');
+      } else if (Number(cObj.paymentTermsDays) > 0) {
+        setDueDate(addDaysIso(date, Number(cObj.paymentTermsDays)));
+      } else {
+        setDueDate(date);
       }
     }
   };
@@ -356,7 +361,17 @@ export default function InvoiceFormPage() {
           <Input label="Invoice Number" disabled value={existing?.invoiceNumber || 'Auto on Submit'} />
           <PartySelect partyType="customer" label="Customer" required value={customerId} onChange={handleCustomerSelect} error={errors.customerId} />
           <Input label="Invoice Date" required type="date" value={date} onChange={(e) => { setDate(e.target.value); setDirty(true); }} error={errors.date} />
-          <Input label="Due Date" type="date" value={dueDate} onChange={(e) => { setDueDate(e.target.value); setDirty(true); }} />
+          <Input
+            label="Due Date"
+            type="date"
+            value={dueDate}
+            onChange={(e) => { setDueDate(e.target.value); setDirty(true); }}
+            helperText={
+              customer?.paymentTermsNote || customer?.paymentTerms
+                ? `Customer terms: ${customer.paymentTermsNote || customer.paymentTerms}${String(customer.paymentTermsNote || customer.paymentTerms).toLowerCase() === 'not applicable' ? ' (no due date)' : ''}`
+                : undefined
+            }
+          />
           <Input label="Customer GSTIN" value={gstin} onChange={(e) => { setGstin(e.target.value.toUpperCase()); setServerTotals(null); }} helperText={isIntraState ? 'Intra-state (CGST + SGST)' : 'Inter-state (IGST)'} />
           <Select label="Dispatch Godown" options={warehouses.map((w) => ({ value: w.id, label: w.name }))} value={warehouseId} onChange={(e) => setWarehouseOverride(e.target.value)} />
           <Input label="Billing Address" value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} />

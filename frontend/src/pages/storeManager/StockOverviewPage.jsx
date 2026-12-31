@@ -10,6 +10,7 @@ import {
   LuSlidersHorizontal,
   LuCheck,
   LuX,
+  LuIndianRupee,
 } from 'react-icons/lu';
 import {
   warehousesSelectors,
@@ -32,7 +33,7 @@ import {
   updateInventorySettingsThunk,
 } from '@/store/thunks/inventoryThunks';
 import { clearProductDetail } from '@/store/slices/inventorySlice';
-import { formatDateTime } from '@/utils/formatters';
+import { formatDateTime, formatINR, formatCompactINR, toPaise } from '@/utils/formatters';
 import { alignCol, renderTruncated, COMPACT_BADGE } from '@/utils/tableColumns';
 import { useTableFilters } from '@/hooks/useTableFilters';
 import { usePermission } from '@/hooks/usePermission';
@@ -47,6 +48,8 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import Modal from '@/components/ui/Modal';
+
+const fmt2 = (val) => Number(val || 0).toFixed(2);
 
 export default function StockOverviewPage() {
   const navigate = useNavigate();
@@ -133,6 +136,10 @@ export default function StockOverviewPage() {
     () => stockOverview.reduce((s, r) => s + Number(r.totalKg || 0), 0),
     [stockOverview]
   );
+  const totalValuePaise = useMemo(
+    () => stockOverview.reduce((s, r) => s + toPaise(r.stockValue || 0), 0),
+    [stockOverview]
+  );
   const openAlerts = useMemo(
     () => alerts.filter((a) => a.status === 'OPEN' || a.status === 'ACKNOWLEDGED'),
     [alerts]
@@ -161,10 +168,25 @@ export default function StockOverviewPage() {
     alignCol({ key: 'productCode', label: 'Code', cellClassName: 'tabular-nums-slashed font-medium' }),
     alignCol({ key: 'productName', label: 'Product Variety', render: (r) => <span className="font-bold">{renderTruncated(r.productName, 'max-w-[140px] xl:max-w-[220px]')}</span> }),
     alignCol({ key: 'category', label: 'Category', render: (r) => r.category?.name || '—' }),
-    alignCol({ key: 'totalKg', label: 'Total (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${r.totalKg} KG` }),
-    alignCol({ key: 'quintals', label: 'Quintals', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.quintals} Qtl` }),
-    alignCol({ key: 'bags', label: 'Bags', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => r.bags }),
-    alignCol({ key: 'minStockKg', label: 'Min Level', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.minStockKg} KG` }),
+    alignCol({ key: 'totalKg', label: 'Total (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${fmt2(r.totalKg)} KG` }),
+    alignCol({ key: 'quintals', label: 'Quintals', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${fmt2(r.quintals)} Qtl` }),
+    alignCol({ key: 'bags', label: 'Bags', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => fmt2(r.bags) }),
+    alignCol({
+      key: 'avgRatePerQtl',
+      label: 'Rate / Qtl',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed text-muted',
+      render: (r) => (Number(r.avgRatePerQtl || 0) > 0 ? formatINR(toPaise(r.avgRatePerQtl)) : '—'),
+    }),
+    alignCol({
+      key: 'stockValue',
+      label: 'Stock Value',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed font-bold text-accent',
+      render: (r) => (Number(r.stockValue || 0) > 0 ? formatINR(toPaise(r.stockValue)) : '—'),
+      footer: (list) => formatINR(list.reduce((s, r) => s + toPaise(r.stockValue || 0), 0)),
+    }),
+    alignCol({ key: 'minStockKg', label: 'Min Level', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${fmt2(r.minStockKg)} KG` }),
     alignCol({
       key: 'isLowStock',
       label: 'Health',
@@ -181,9 +203,24 @@ export default function StockOverviewPage() {
     alignCol({ key: 'warehouse', label: 'Godown', render: (r) => <span className="font-bold">{r.warehouse?.name}</span> }),
     alignCol({ key: 'product', label: 'Product Variety', render: (r) => r.product?.name }),
     alignCol({ key: 'category', label: 'Category', render: (r) => r.product?.category?.name || '—' }),
-    alignCol({ key: 'quantityKg', label: 'Balance (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${r.quantityKg} KG` }),
-    alignCol({ key: 'quintals', label: 'Quintals', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.quintals} Qtl` }),
-    alignCol({ key: 'minStockKg', label: 'Threshold', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.minStockKg} KG` }),
+    alignCol({ key: 'quantityKg', label: 'Balance (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${fmt2(r.quantityKg)} KG` }),
+    alignCol({ key: 'quintals', label: 'Quintals', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${fmt2(r.quintals)} Qtl` }),
+    alignCol({
+      key: 'avgRatePerQtl',
+      label: 'Rate / Qtl',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed text-muted',
+      render: (r) => (Number(r.avgRatePerQtl || 0) > 0 ? formatINR(toPaise(r.avgRatePerQtl)) : '—'),
+    }),
+    alignCol({
+      key: 'stockValue',
+      label: 'Stock Value',
+      align: 'right',
+      cellClassName: 'tabular-nums-slashed font-bold text-accent',
+      render: (r) => (Number(r.stockValue || 0) > 0 ? formatINR(toPaise(r.stockValue)) : '—'),
+      footer: (list) => formatINR(list.reduce((s, r) => s + toPaise(r.stockValue || 0), 0)),
+    }),
+    alignCol({ key: 'minStockKg', label: 'Threshold', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${fmt2(r.minStockKg)} KG` }),
     alignCol({
       key: 'isLowStock',
       label: 'Status',
@@ -310,8 +347,9 @@ export default function StockOverviewPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-        <StatCard label="Total Available Stock" value={`${(totalKg / 100).toFixed(2)} Qtl`} subtext={`${totalKg.toFixed(3)} KG across ${warehouses.length} godowns`} icon={LuPackage} />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <StatCard label="Total Available Stock" value={`${fmt2(totalKg / 100)} Qtl`} subtext={`${fmt2(totalKg)} KG across ${warehouses.length} godowns`} icon={LuPackage} />
+        <StatCard label="Total Stock Value" value={formatCompactINR(totalValuePaise)} subtext={`${formatINR(totalValuePaise)} (weighted avg)`} tone="info" icon={LuIndianRupee} />
         <StatCard label="Low-Stock Varieties" value={`${lowVarietyCount} Varieties`} subtext="At or below minimum KG threshold" tone={lowVarietyCount > 0 ? 'warning' : 'success'} icon={LuTriangleAlert} />
         <StatCard label="Active Low-Stock Alerts" value={`${openAlerts.length} Alerts`} subtext="OPEN or ACKNOWLEDGED notifications" tone={openAlerts.length > 0 ? 'danger' : 'success'} icon={LuTriangleAlert} />
       </div>
@@ -358,6 +396,7 @@ export default function StockOverviewPage() {
           onPageSizeChange={(size) => setFilter('pageSize', size)}
           pageSizeOptions={[8, 12, 25, 50]}
           alwaysShowPagination
+          showTotals
           itemLabel="varieties"
           scrollClassName="overflow-x-auto"
           onRowClick={(r) => dispatch(fetchProductStockDetailThunk(r.productId))}
@@ -375,6 +414,7 @@ export default function StockOverviewPage() {
           onPageSizeChange={(size) => setFilter('pageSize', size)}
           pageSizeOptions={[8, 12, 25, 50]}
           alwaysShowPagination
+          showTotals
           itemLabel="balances"
           scrollClassName="overflow-x-auto"
           onRowClick={(r) => {
@@ -414,8 +454,8 @@ export default function StockOverviewPage() {
             columns={[
               alignCol({ key: 'product', label: 'Variety', render: (r) => <span className="font-bold">{r.product?.name}</span> }),
               alignCol({ key: 'warehouse', label: 'Scope / Godown', render: (r) => r.warehouse?.name || 'All Warehouses (Global)' }),
-              alignCol({ key: 'currentKg', label: 'Current (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-bold text-danger' }),
-              alignCol({ key: 'thresholdKg', label: 'Threshold (KG)', align: 'right', cellClassName: 'tabular-nums-slashed' }),
+              alignCol({ key: 'currentKg', label: 'Current (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-bold text-danger', render: (r) => fmt2(r.currentKg) }),
+              alignCol({ key: 'thresholdKg', label: 'Threshold (KG)', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => fmt2(r.thresholdKg) }),
               alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
               alignCol({ key: 'firstTriggeredAt', label: 'Triggered', render: (r) => formatDateTime(r.firstTriggeredAt) }),
               alignCol({
@@ -478,7 +518,7 @@ export default function StockOverviewPage() {
             columns={[
               alignCol({ key: 'product', label: 'Variety', render: (r) => <span className="font-bold">{r.product?.name}</span> }),
               alignCol({ key: 'warehouse', label: 'Godown Scope', render: (r) => r.warehouse?.name || 'Global (All Godowns)' }),
-              alignCol({ key: 'minStockKg', label: 'Minimum (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold' }),
+              alignCol({ key: 'minStockKg', label: 'Minimum (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => fmt2(r.minStockKg) }),
               alignCol({ key: 'isActive', label: 'Status', render: (r) => <Badge status={r.isActive ? 'Active' : 'Inactive'} className={COMPACT_BADGE} /> }),
               alignCol({ key: 'updatedAt', label: 'Updated', render: (r) => formatDateTime(r.updatedAt) }),
             ]}
@@ -528,9 +568,9 @@ export default function StockOverviewPage() {
                         <td className="p-2 tabular-nums-slashed font-medium">{item.product?.code || '—'}</td>
                         <td className="p-2 font-semibold">{item.product?.name || '—'}</td>
                         <td className="p-2 text-muted">{item.product?.category?.name || '—'}</td>
-                        <td className="p-2 text-right tabular-nums-slashed font-semibold">{item.quantityKg} KG</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{item.quintals} Qtl</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{item.minStockKg} KG</td>
+                        <td className="p-2 text-right tabular-nums-slashed font-semibold">{fmt2(item.quantityKg)} KG</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{fmt2(item.quintals)} Qtl</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{fmt2(item.minStockKg)} KG</td>
                         <td className="p-2 text-center">
                           <Badge status={item.isLowStock ? 'Low Stock' : 'Active'} className={COMPACT_BADGE}>
                             {item.isLowStock ? 'Low' : 'OK'}
@@ -543,8 +583,8 @@ export default function StockOverviewPage() {
                     <tfoot className="bg-surface-alt border-t border-border font-bold">
                       <tr>
                         <td colSpan={3} className="p-2 text-left">Total Stock in Godown</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{whTotalKg.toFixed(3)} KG</td>
-                        <td className="p-2 text-right tabular-nums-slashed">{(whTotalKg / 100).toFixed(3)} Qtl</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{fmt2(whTotalKg)} KG</td>
+                        <td className="p-2 text-right tabular-nums-slashed">{fmt2(whTotalKg / 100)} Qtl</td>
                         <td colSpan={2} />
                       </tr>
                     </tfoot>
@@ -563,8 +603,8 @@ export default function StockOverviewPage() {
         {productDetail && (
           <div className="space-y-4 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-muted">Code: <strong>{productDetail.product.code}</strong> • Global Min: <strong>{productDetail.globalThresholdKg} KG</strong></span>
-              <span className="text-sm font-bold text-accent">{productDetail.totalKg} KG ({productDetail.quintals} Qtl)</span>
+              <span className="text-muted">Code: <strong>{productDetail.product.code}</strong> • Global Min: <strong>{fmt2(productDetail.globalThresholdKg)} KG</strong></span>
+              <span className="text-sm font-bold text-accent">{fmt2(productDetail.totalKg)} KG ({fmt2(productDetail.quintals)} Qtl)</span>
             </div>
             <div className="overflow-x-auto rounded border border-border">
               <table className="w-full text-xs">
@@ -580,8 +620,8 @@ export default function StockOverviewPage() {
                   {productDetail.byWarehouse.map((w) => (
                     <tr key={w.warehouseId}>
                       <td className="p-2 font-medium">{w.warehouseName} ({w.warehouseCode})</td>
-                      <td className="p-2 text-right tabular-nums-slashed font-semibold">{w.quantityKg}</td>
-                      <td className="p-2 text-right tabular-nums-slashed">{w.minStockKg}</td>
+                      <td className="p-2 text-right tabular-nums-slashed font-semibold">{fmt2(w.quantityKg)}</td>
+                      <td className="p-2 text-right tabular-nums-slashed">{fmt2(w.minStockKg)}</td>
                       <td className="p-2 text-center"><Badge status={w.isLowStock ? 'Low Stock' : 'Active'} className={COMPACT_BADGE} /></td>
                     </tr>
                   ))}
@@ -596,7 +636,7 @@ export default function StockOverviewPage() {
                     <div key={m.id} className="flex justify-between rounded border border-border px-2.5 py-1.5">
                       <span>{m.movementDate} • {m.movementType} ({m.sourceNumber || '—'}) • {m.warehouse?.code}</span>
                       <span className={`font-bold tabular-nums-slashed ${Number(m.quantityKg) >= 0 ? 'text-success' : 'text-danger'}`}>
-                        {Number(m.quantityKg) >= 0 ? `+${m.quantityKg}` : m.quantityKg} KG
+                        {Number(m.quantityKg) >= 0 ? `+${fmt2(m.quantityKg)}` : fmt2(m.quantityKg)} KG
                       </span>
                     </div>
                   ))}
@@ -755,7 +795,7 @@ export default function StockOverviewPage() {
                             <td className="p-2 tabular-nums-slashed font-semibold text-xs">{r.warehouse?.code || '—'}</td>
                             <td className="p-2 font-medium">{r.warehouse?.name || '—'}</td>
                             <td className="p-2">{r.product?.name || '—'}</td>
-                            <td className="p-2 text-right tabular-nums-slashed font-semibold">{r.quantityKg} KG</td>
+                            <td className="p-2 text-right tabular-nums-slashed font-semibold">{fmt2(r.quantityKg)} KG</td>
                             <td className="p-2 text-center">
                               <Badge status={verifyResult.matched ? 'Active' : 'Low Stock'} className={COMPACT_BADGE}>
                                 {verifyResult.matched ? 'Matched' : 'Check'}

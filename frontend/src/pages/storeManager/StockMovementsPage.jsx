@@ -47,6 +47,7 @@ const MOVEMENT_TYPES = [
 ];
 
 const UNIT_TO_API = { KG: 'KG', Quintal: 'QUINTAL', Ton: 'TON', Bags: 'BAG', Bag: 'BAG' };
+const fmt2 = (val) => Number(val || 0).toFixed(2);
 
 export default function StockMovementsPage() {
   const dispatch = useDispatch();
@@ -172,7 +173,7 @@ export default function StockMovementsPage() {
       label: 'Entered Qty',
       align: 'right',
       cellClassName: 'tabular-nums-slashed',
-      render: (r) => `${r.enteredQuantity} ${r.enteredUnit}`,
+      render: (r) => `${fmt2(r.enteredQuantity)} ${r.enteredUnit}`,
     }),
     alignCol({
       key: 'quantityKg',
@@ -181,7 +182,7 @@ export default function StockMovementsPage() {
       cellClassName: 'tabular-nums-slashed',
       render: (r) => (
         <span className={`font-bold ${Number(r.quantityKg) >= 0 ? 'text-success' : 'text-danger'}`}>
-          {Number(r.quantityKg) >= 0 ? `+${r.quantityKg}` : r.quantityKg} KG
+          {Number(r.quantityKg) >= 0 ? `+${fmt2(r.quantityKg)}` : fmt2(r.quantityKg)} KG
         </span>
       ),
     }),
@@ -192,7 +193,7 @@ export default function StockMovementsPage() {
             label: 'Running Bal (KG)',
             align: 'right',
             cellClassName: 'tabular-nums-slashed font-bold',
-            render: (r) => `${r.runningBalanceKg ?? '0.000'} KG`,
+            render: (r) => `${fmt2(r.runningBalanceKg)} KG`,
           }),
         ]
       : []),
@@ -220,9 +221,9 @@ export default function StockMovementsPage() {
 
       {summary && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-          <StatCard label="Total Inward (Filtered)" value={`${summary.totalInwardKg} KG`} tone="success" />
-          <StatCard label="Total Outward (Filtered)" value={`${summary.totalOutwardKg} KG`} tone="warning" />
-          <StatCard label="Net Change (Filtered)" value={`${summary.netChangeKg} KG`} tone="info" />
+          <StatCard label="Total Inward (Filtered)" value={`${fmt2(summary.totalInwardKg)} KG`} tone="success" />
+          <StatCard label="Total Outward (Filtered)" value={`${fmt2(summary.totalOutwardKg)} KG`} tone="warning" />
+          <StatCard label="Net Change (Filtered)" value={`${fmt2(summary.netChangeKg)} KG`} tone="info" />
         </div>
       )}
 
@@ -286,7 +287,7 @@ export default function StockMovementsPage() {
             alignCol({ key: 'documentNumber', label: 'Document #', render: (r) => <span className="font-bold">{r.documentNumber || 'Draft'}</span> }),
             alignCol({ key: 'type', label: 'Type' }),
             alignCol({ key: 'documentDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate) }),
-            alignCol({ key: 'totalWeightKg', label: 'Weight (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold' }),
+            alignCol({ key: 'totalWeightKg', label: 'Weight (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${fmt2(r.totalWeightKg)} KG` }),
             alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
             alignCol({ key: 'reason', label: 'Reason', render: (r) => renderTruncated(r.reason || '—', 'max-w-[160px] xl:max-w-[240px]') }),
             alignCol({
@@ -312,7 +313,7 @@ export default function StockMovementsPage() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded border border-border p-3 bg-surface-alt/40">
               <p><strong>Type:</strong> {selectedDocument.type}</p>
               <p><strong>Date:</strong> {formatDate(selectedDocument.documentDate)}</p>
-              <p><strong>Weight:</strong> {selectedDocument.totalWeightKg} KG</p>
+              <p><strong>Weight:</strong> {fmt2(selectedDocument.totalWeightKg)} KG</p>
               <p><strong>Status:</strong> <Badge status={selectedDocument.status} /></p>
             </div>
             {selectedDocument.reason && <p className="text-muted"><strong>Reason:</strong> {selectedDocument.reason}</p>}
@@ -331,7 +332,7 @@ export default function StockMovementsPage() {
                       <tr key={l.id}>
                         <td className="p-2 font-medium">{l.product?.name || l.productId}</td>
                         <td className="p-2 text-right">{l.quantity} {l.unit}</td>
-                        <td className="p-2 text-right font-semibold">{l.weightKg} KG</td>
+                        <td className="p-2 text-right font-semibold">{fmt2(l.weightKg)} KG</td>
                       </tr>
                     ))}
                   </tbody>

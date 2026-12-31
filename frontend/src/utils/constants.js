@@ -78,7 +78,7 @@ export const VENDOR_TYPES = [
   'Mill Supplier',
 ];
 
-export const PAYMENT_TERMS = ['Immediate', '7 Days', '15 Days', '30 Days', '45 Days', 'Advance'];
+export const PAYMENT_TERMS = ['Immediate', '7 Days', '15 Days', '30 Days', '45 Days', 'Advance', 'Not Applicable'];
 
 export const GST_RATES = [0, 5, 12, 18];
 
