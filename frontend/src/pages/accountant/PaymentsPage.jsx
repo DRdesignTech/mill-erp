@@ -52,6 +52,7 @@ import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import AdvancePaymentModal from '@/components/shared/AdvancePaymentModal';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 
 const PAYMENT_MODES = ['CASH', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'];
 
@@ -312,6 +313,10 @@ export default function PaymentsPage() {
     }
     if (!(form.amountPaise > 0)) {
       return setError('Amount must be greater than ₹0.00.');
+    }
+    const payCheck = validatePaymentDetails(payDetails);
+    if (!payCheck.valid) {
+      return setError(payCheck.firstError);
     }
 
     setSaving(true);

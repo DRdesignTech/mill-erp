@@ -8,6 +8,7 @@ import * as salesFinanceService from '@/services/salesFinanceService';
 import { pushToast } from '@/store/actions';
 import { TODAY_ISO } from '@/utils/constants';
 import { isNotFutureDate } from '@/utils/validators';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 import { formatINR } from '@/utils/formatters';
 import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';
 import PageHeader from '@/components/shared/PageHeader';
@@ -108,6 +109,11 @@ export default function ReceiptFormPage() {
     if (!(amountPaise > 0)) errs.amount = 'Amount must be greater than ₹0.00';
     if (Object.keys(errs).length) {
       setErrors(errs);
+      return;
+    }
+    const payCheck = validatePaymentDetails(payment);
+    if (!payCheck.valid) {
+      setFormError(payCheck.firstError);
       return;
     }
 

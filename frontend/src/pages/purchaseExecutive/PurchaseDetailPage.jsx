@@ -33,6 +33,7 @@ import * as salesFinanceService from '@/services/salesFinanceService';
 import { pushToast } from '@/store/actions';
 import { buildPurchaseJournal } from '@/utils/accounting';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import Card from '@/components/ui/Card';
@@ -688,6 +689,11 @@ export default function PurchaseDetailPage() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!(payAmountPaise > 0)) return;
+            const payCheck = validatePaymentDetails(payDetails);
+            if (!payCheck.valid) {
+              dispatch(pushToast({ type: 'error', title: 'Invalid Payment Details', message: payCheck.firstError }));
+              return;
+            }
             setBusy(true);
             try {
               const isCash = String(payDetails.mode || '').toUpperCase() === 'CASH';

@@ -4,6 +4,7 @@ import { LuUpload, LuX } from 'react-icons/lu';
 import * as salesFinanceService from '@/services/salesFinanceService';
 import { savePaymentThunk, saveReceiptThunk } from '@/store/thunks/salesFinanceThunks';
 import { getTodayIstIso, isNotFutureDate } from '@/utils/validators';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 import { formatINR } from '@/utils/formatters';
 import { pushToast } from '@/store/actions';
 import Modal from '@/components/ui/Modal';
@@ -50,6 +51,10 @@ function AdvancePaymentFormInner({
     }
     if (!(amountPaise > 0)) {
       return setError('Advance amount must be greater than ₹0.00.');
+    }
+    const payCheck = validatePaymentDetails(payDetails);
+    if (!payCheck.valid) {
+      return setError(payCheck.firstError);
     }
 
     setSaving(true);

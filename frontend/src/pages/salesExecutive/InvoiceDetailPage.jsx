@@ -33,6 +33,7 @@ import { triggerBlobDownload, resolveApiHostUrl } from '@/services/apiClient';
 import { pushToast } from '@/store/actions';
 import { buildInvoiceJournal } from '@/utils/accounting';
 import { formatINR, formatDate, toPaise } from '@/utils/formatters';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 import { usePermission } from '@/hooks/usePermission';
 import PageHeader from '@/components/shared/PageHeader';
 import PrintLayout from '@/components/shared/PrintLayout';
@@ -198,6 +199,11 @@ export default function InvoiceDetailPage() {
   const handleRecordDirectPayment = async (e, extra = {}) => {
     if (e?.preventDefault) e.preventDefault();
     if (!(payAmountPaise > 0)) return;
+    const payCheck = validatePaymentDetails(payDetails);
+    if (!payCheck.valid) {
+      dispatch(pushToast({ type: 'error', title: 'Invalid Payment Details', message: payCheck.firstError }));
+      return;
+    }
     setBusy(true);
     try {
       const createdReceipt = await salesFinanceService.recordInvoicePayment(invoice.id, {
