@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPencil, LuArrowLeft, LuPower, LuPowerOff, LuClipboardList } from 'react-icons/lu';
+import { LuPencil, LuArrowLeft, LuPower, LuPowerOff, LuClipboardList, LuWallet } from 'react-icons/lu';
 import { vendorsSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
 import * as salesFinanceService from '@/services/salesFinanceService';
@@ -21,6 +21,7 @@ import Modal from '@/components/ui/Modal';
 import DataTable from '@/components/shared/DataTable';
 import StatCard from '@/components/shared/StatCard';
 import PartyBankAccountsCard from '@/components/shared/PartyBankAccountsCard';
+import AdvancePaymentModal from '@/components/shared/AdvancePaymentModal';
 
 export default function VendorDetailPage() {
   const { id } = useParams();
@@ -37,6 +38,7 @@ export default function VendorDetailPage() {
     }
   });
   const [deactivating, setDeactivating] = useState(false);
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
   const storeVendor = useSelector((state) => vendorsSelectors.selectById(state, id));
   const [summary, setSummary] = useState(null);
   const [liveOutstanding, setLiveOutstanding] = useState(null);
@@ -121,6 +123,11 @@ export default function VendorDetailPage() {
         actions={
           <div className="flex gap-2">
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/vendors')}>Back</Button>
+            {can('payments.create') && vendor.status === 'Active' && (
+              <Button variant="outline" size="sm" icon={LuWallet} onClick={() => setAdvanceModalOpen(true)}>
+                Send Advance
+              </Button>
+            )}
             {can('vendors.edit') && (
               <>
                 <Button
@@ -354,6 +361,17 @@ export default function VendorDetailPage() {
           </div>
         </form>
       </Modal>
+      <AdvancePaymentModal
+        open={advanceModalOpen}
+        onClose={() => setAdvanceModalOpen(false)}
+        partyType="VENDOR"
+        fixedParty={{ id: vendor.id, name: vendor.name }}
+        onSaved={() => {
+          salesFinanceService.fetchVendorOutstanding(id).then(setLiveOutstanding).catch(() => {});
+          salesFinanceService.fetchVendorPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+          accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
+        }}
+      />
     </div>
   );
 }

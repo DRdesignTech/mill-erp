@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useParams, useNavigate } from 'react-router';
-import { LuPencil, LuArrowLeft, LuPower, LuPowerOff, LuClipboardList } from 'react-icons/lu';
+import { LuPencil, LuArrowLeft, LuPower, LuPowerOff, LuClipboardList, LuWallet } from 'react-icons/lu';
 import { customersSelectors, togglePartyActiveThunk } from '@/store/slices/mastersSlice';
 import { masterService } from '@/services/masterService';
 import * as salesFinanceService from '@/services/salesFinanceService';
@@ -22,6 +22,7 @@ import DataTable from '@/components/shared/DataTable';
 import StatCard from '@/components/shared/StatCard';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
 import PartyBankAccountsCard from '@/components/shared/PartyBankAccountsCard';
+import AdvancePaymentModal from '@/components/shared/AdvancePaymentModal';
 
 export default function CustomerDetailPage() {
   const { id } = useParams();
@@ -38,6 +39,7 @@ export default function CustomerDetailPage() {
     }
   });
   const [deactivating, setDeactivating] = useState(false);
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
   const storeCustomer = useSelector((state) => customersSelectors.selectById(state, id));
   const [summary, setSummary] = useState(null);
   const [liveOutstanding, setLiveOutstanding] = useState(null);
@@ -93,7 +95,13 @@ export default function CustomerDetailPage() {
     if (liveDocs.length > 0) {
       return liveDocs.map((d) => ({
         id: d.documentId,
-        fileName: d.fileName,
+        rawId: d.rawId,
+        name: d.fileName || d.originalName || 'attachment',
+        fileName: d.fileName || d.originalName || 'attachment',
+        mimeType: d.mimeType || '',
+        type: d.mimeType || '',
+        size: d.sizeBytes || 0,
+        isServerFile: true,
         receiptNumber: d.linkedNumber || d.category,
         uploadedAt: d.uploadedAt,
       }));
@@ -119,6 +127,11 @@ export default function CustomerDetailPage() {
         actions={
           <div className="flex gap-2">
             <Button variant="outline" size="sm" icon={LuArrowLeft} onClick={() => navigate('/customers')}>Back</Button>
+            {can('receipts.create') && customer.status === 'Active' && (
+              <Button variant="outline" size="sm" icon={LuWallet} onClick={() => setAdvanceModalOpen(true)}>
+                Receive Advance
+              </Button>
+            )}
             {can('customers.edit') && (
               <>
                 <Button
@@ -288,7 +301,16 @@ export default function CustomerDetailPage() {
       {tab === 'documents' && (
         <Card title="Customer Payment Screenshots & Supporting Evidence">
           {can('receipts.screenshots') ? (
-            <AttachmentViewer attachments={allScreenshots} emptyText="No payment screenshots attached yet." />
+            <AttachmentViewer
+              attachments={allScreenshots}
+              emptyText="No payment screenshots attached yet."
+              customGetUrl={async (item) => {
+                if (item.id && String(item.id).includes(':')) {
+                  return insightService.previewDocument(item.id);
+                }
+                return null;
+              }}
+            />
           ) : (
             <p className="text-xs text-muted">Payment screenshot viewing is restricted by role permissions.</p>
           )}
@@ -350,6 +372,19 @@ export default function CustomerDetailPage() {
           </div>
         </form>
       </Modal>
+      <AdvancePaymentModal
+        open={advanceModalOpen}
+        onClose={() => setAdvanceModalOpen(false)}
+        partyType="CUSTOMER"
+        fixedParty={{ id: customer.id, name: customer.name }}
+        onSaved={() => {
+          salesFinanceService.fetchCustomerOutstanding(id).then(setLiveOutstanding).catch(() => {});
+          salesFinanceService.fetchCustomerPaymentHistory(id, { pageSize: 50 }).then((r) => setPaymentHistory(r.items || [])).catch(() => {});
+          accountingService.getPartyStatement({ partyId: id }).then(setLiveStatement).catch(() => {});
+          insightService.getCustomerDocuments(id).then((items) => setLiveDocs(Array.isArray(items) ? items : [])).catch(() => {});
+          dispatch(fetchReceiptsThunk({ customerId: id, pageSize: 50 }));
+        }}
+      />
     </div>
   );
 }

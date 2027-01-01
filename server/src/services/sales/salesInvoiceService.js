@@ -4,7 +4,7 @@ const { checkFreightLoadingRatio, loadFinanceGuardSettings } = require('../accou
 const { DEFAULT_SETTINGS } = require('../../configs/constants');
 const { AppError } = require('../../utils/errors');
 const { sha256Hex } = require('../../utils/crypto');
-const { toDecimal, formatMoney } = require('../../utils/money');
+const { Decimal, toDecimal, formatMoney } = require('../../utils/money');
 const { parseCalendarDate, formatCalendarDate, getTodayIstDateString } = require('../../utils/dates');
 const { parsePagination } = require('../../utils/pagination');
 const { SYSTEM_ACCOUNT_CODES } = require('../../utils/defaultChartOfAccounts');
@@ -23,6 +23,7 @@ const {
 } = require('../approvals/approvalService');
 const { createInvoiceDispatchesInTx, reverseInvoiceDispatchesInTx } = require('../inventory/stockDocumentService');
 const financeAttachmentService = require('../finance/financeAttachmentService');
+const settlementService = require('../finance/settlementService');
 const { calculateSalesDocument, amountInWordsIndia } = require('./gstCalculator');
 const { generateInvoicePdfWithPrisma } = require('./invoicePdfService');
 
@@ -1150,8 +1151,69 @@ registerApprovalHandler('SALES_INVOICE', {
       },
     });
 
+    // Automatically apply any unallocated customer advance receipts (FIFO) against this approved invoice
+    let remainingInvD = toDecimal(inv.grandTotal || 0).toDecimalPlaces(2);
+    let autoAppliedTotalD = new Decimal(0);
+    const autoAppliedRefs = [];
+    if (remainingInvD.gt(0)) {
+      const advanceReceipts = await tx.receipt.findMany({
+        where: {
+          customerId: inv.customerId,
+          status: 'APPROVED',
+          unallocatedAmount: { gt: 0 },
+        },
+        orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, receiptNumber: true, unallocatedAmount: true },
+      });
+
+      for (const rcpt of advanceReceipts) {
+        if (remainingInvD.lte(0)) break;
+        const availD = toDecimal(rcpt.unallocatedAmount || 0).toDecimalPlaces(2);
+        if (availD.lte(0)) continue;
+        const applyD = Decimal.min(remainingInvD, availD).toDecimalPlaces(2);
+        await settlementService.allocate(tx, {
+          sourceType: 'RECEIPT',
+          sourceId: rcpt.id,
+          targetType: 'SALES_INVOICE',
+          targetId: inv.id,
+          amount: formatMoney(applyD),
+          actorUserId: isAutoApproved ? null : actorUserId,
+        });
+        remainingInvD = remainingInvD.minus(applyD).toDecimalPlaces(2);
+        autoAppliedTotalD = autoAppliedTotalD.plus(applyD).toDecimalPlaces(2);
+        autoAppliedRefs.push({
+          receiptId: rcpt.id,
+          receiptNumber: rcpt.receiptNumber,
+          amount: formatMoney(applyD),
+        });
+      }
+
+      if (autoAppliedTotalD.gt(0)) {
+        await logActivity(tx, {
+          userId: actorUserId,
+          action: 'SALES_INVOICE_AUTO_ADVANCE_APPLIED',
+          entityType: 'sales_invoice',
+          entityId: inv.id,
+          after: {
+            invoiceNumber,
+            autoAppliedTotal: formatMoney(autoAppliedTotalD),
+            remainingBalance: formatMoney(remainingInvD),
+            receipts: autoAppliedRefs,
+          },
+          ip: context?.ip || null,
+          requestId: context?.requestId || null,
+        });
+      }
+    }
+
     // Do not auto-attach a default INVOICE_PDF on approval; PDFs are generated on demand when downloaded/shared.
-    return { invoiceNumber, journalEntryId: journalEntry.id, pdfAttachmentId: null, status: 'APPROVED' };
+    return {
+      invoiceNumber,
+      journalEntryId: journalEntry.id,
+      pdfAttachmentId: null,
+      status: 'APPROVED',
+      autoAdvanceApplied: formatMoney(autoAppliedTotalD),
+    };
   },
 
   onRejected: async (tx, { entityId }) => {

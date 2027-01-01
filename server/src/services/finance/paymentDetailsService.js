@@ -11,13 +11,20 @@ const REF_ALLOWED_RE = /^[A-Za-z0-9\-/_.]+$/;
 const SCI_NOTATION_RE = /^\d+(\.\d+)?[eE][+-]?\d+$/;
 const TRAILING_DOT_ZERO_RE = /^\d+\.0+$/;
 
+const RRN_RE = /^[A-Za-z0-9]{12}$/;
+const NEFT_UTR_RE = /^[A-Za-z0-9]{16,22}$/;
+const RTGS_UTR_RE = /^[A-Za-z0-9]{22}$/;
+const GENERIC_UTR_RE = /^[A-Za-z0-9]{12,22}$/;
+const CHEQUE_NO_RE = /^\d{6}$/;
+const UPI_ID_RE = /^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9]{2,64}$/;
+
 const DEFAULT_RULES_BY_MODE = {
   CASH: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
-  UPI: { transactionIdRule: 'RECOMMENDED', rrnRule: 'RECOMMENDED', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
-  NEFT: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'RECOMMENDED', instrumentNumberRule: 'OPTIONAL' },
-  RTGS: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'RECOMMENDED', instrumentNumberRule: 'OPTIONAL' },
-  IMPS: { transactionIdRule: 'OPTIONAL', rrnRule: 'RECOMMENDED', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
-  BANK_TRANSFER: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'RECOMMENDED', instrumentNumberRule: 'OPTIONAL' },
+  UPI: { transactionIdRule: 'REQUIRED', rrnRule: 'OPTIONAL', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
+  NEFT: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'REQUIRED', instrumentNumberRule: 'OPTIONAL' },
+  RTGS: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'REQUIRED', instrumentNumberRule: 'OPTIONAL' },
+  IMPS: { transactionIdRule: 'OPTIONAL', rrnRule: 'REQUIRED', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
+  BANK_TRANSFER: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'REQUIRED', instrumentNumberRule: 'OPTIONAL' },
   CHEQUE: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'OPTIONAL', instrumentNumberRule: 'REQUIRED' },
   OTHER: { transactionIdRule: 'OPTIONAL', rrnRule: 'OPTIONAL', utrRule: 'OPTIONAL', instrumentNumberRule: 'OPTIONAL' },
 };
@@ -135,6 +142,51 @@ async function validateAndNormalizePaymentDetails(
   const rrnRef = sanitizePaymentReference(input.rrn, 'rrn', warnings);
   const utrRef = sanitizePaymentReference(input.utr, 'utr', warnings);
   const instRef = sanitizePaymentReference(input.instrumentNumber ?? input.chequeNumber, 'instrumentNumber', warnings);
+  const rawUpiId = (input.counterpartyUpi ?? input.bankUpiDetails)
+    ? String(input.counterpartyUpi ?? input.bankUpiDetails).trim()
+    : null;
+
+  // Mode-specific format validations
+  if (mode !== 'CASH') {
+    const minTxnLen = mode === 'OTHER' ? 3 : 6;
+    if (txnRef.value && txnRef.value.length < minTxnLen) {
+      throw new AppError('VALIDATION_ERROR', `transactionId must be at least ${minTxnLen} characters for ${mode}`, [
+        { field: 'transactionId', message: `Minimum ${minTxnLen} characters required` },
+      ]);
+    }
+  }
+  if (rrnRef.value && !RRN_RE.test(rrnRef.value)) {
+    throw new AppError('VALIDATION_ERROR', 'RRN must be exactly 12 alphanumeric characters', [
+      { field: 'rrn', message: 'RRN must be exactly 12 letters/digits' },
+    ]);
+  }
+  if (utrRef.value) {
+    if (mode === 'RTGS' && !RTGS_UTR_RE.test(utrRef.value)) {
+      throw new AppError('VALIDATION_ERROR', 'RTGS UTR must be exactly 22 alphanumeric characters', [
+        { field: 'utr', message: 'RTGS UTR must be exactly 22 letters/digits' },
+      ]);
+    }
+    if (mode === 'NEFT' && !NEFT_UTR_RE.test(utrRef.value)) {
+      throw new AppError('VALIDATION_ERROR', 'NEFT UTR must be 16 to 22 alphanumeric characters', [
+        { field: 'utr', message: 'NEFT UTR must be 16 to 22 letters/digits' },
+      ]);
+    }
+    if ((mode === 'BANK_TRANSFER' || mode === 'UPI') && !GENERIC_UTR_RE.test(utrRef.value)) {
+      throw new AppError('VALIDATION_ERROR', 'UTR must be 12 to 22 alphanumeric characters', [
+        { field: 'utr', message: 'UTR must be 12 to 22 letters/digits' },
+      ]);
+    }
+  }
+  if (mode === 'CHEQUE' && instRef.value && !CHEQUE_NO_RE.test(instRef.value)) {
+    throw new AppError('VALIDATION_ERROR', 'Cheque number must be exactly 6 digits', [
+      { field: 'instrumentNumber', message: 'Cheque number must be exactly 6 digits' },
+    ]);
+  }
+  if (mode === 'UPI' && rawUpiId && !UPI_ID_RE.test(rawUpiId)) {
+    throw new AppError('VALIDATION_ERROR', 'Invalid UPI ID format (expected name@bank)', [
+      { field: 'bankUpiDetails', message: 'Enter a valid UPI ID (e.g. name@okaxis)' },
+    ]);
+  }
 
   const ruleFieldChecks = [
     ['transactionId', rule.transactionIdRule, txnRef.value],

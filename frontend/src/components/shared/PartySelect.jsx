@@ -5,9 +5,13 @@ import { vendorsSelectors, customersSelectors, saveVendorThunk, saveCustomerThun
 import { masterService } from '@/services/masterService';
 import { getAccessToken } from '@/services/apiClient';
 import { pushToast } from '@/store/actions';
+import { PAYMENT_TERMS } from '@/utils/constants';
+import { isValidGSTIN, isValidMobile, isValidPAN } from '@/utils/validators';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
+import Select from '@/components/ui/Select';
 import Button from '@/components/ui/Button';
+import MoneyInput from '@/components/shared/MoneyInput';
 
 export default function PartySelect({
   partyType = 'vendor', // 'vendor' | 'customer'
@@ -29,8 +33,16 @@ export default function PartySelect({
   const [lookupItems, setLookupItems] = useState([]);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newContactPerson, setNewContactPerson] = useState('');
   const [newMobile, setNewMobile] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newGstin, setNewGstin] = useState('');
+  const [newPan, setNewPan] = useState('');
   const [newAddress, setNewAddress] = useState('');
+  const [newShippingAddress, setNewShippingAddress] = useState('');
+  const [newPaymentTerms, setNewPaymentTerms] = useState('15 Days');
+  const [newCreditLimitPaise, setNewCreditLimitPaise] = useState(50000000);
+  const [quickErrors, setQuickErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const containerRef = useRef(null);
 
@@ -77,22 +89,51 @@ export default function PartySelect({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
+  const resetQuickForm = () => {
+    setNewName('');
+    setNewContactPerson('');
+    setNewMobile('');
+    setNewEmail('');
+    setNewGstin('');
+    setNewPan('');
+    setNewAddress('');
+    setNewShippingAddress('');
+    setNewPaymentTerms('15 Days');
+    setNewCreditLimitPaise(50000000);
+    setQuickErrors({});
+  };
+
   const handleQuickSave = async (e) => {
     e.preventDefault();
-    if (!newName.trim() || !/^[6-9]\d{9}$/.test(newMobile.trim())) return;
+    const errs = {};
+    if (!newName.trim()) errs.name = 'Name is required';
+    if (!isValidMobile(newMobile)) errs.mobile = 'Enter valid 10-digit mobile';
+    if (!isValidGSTIN(newGstin)) errs.gstin = 'Invalid 15-character GSTIN';
+    if (!isValidPAN(newPan)) errs.pan = 'Invalid 10-character PAN (e.g. ABCDE1234F)';
+    if (Object.keys(errs).length) {
+      setQuickErrors(errs);
+      return;
+    }
+
     setSaving(true);
     try {
+      const cleanedGstin = newGstin.trim().toUpperCase();
+      const cleanedPan = newPan.trim().toUpperCase();
+      const addr = newAddress.trim() || 'Gondia, MH';
       const payload = {
         name: newName.trim(),
-        contactPerson: newName.trim(),
+        contactPerson: newContactPerson.trim() || newName.trim(),
         mobile: newMobile.trim(),
-        address: newAddress.trim() || 'Gondia, MH',
-        billingAddress: newAddress.trim() || 'Gondia, MH',
-        shippingAddress: newAddress.trim() || 'Gondia, MH',
-        stateCode: '27',
-        paymentTerms: '15 Days',
+        email: newEmail.trim() || undefined,
+        gstin: cleanedGstin,
+        pan: cleanedPan,
+        address: addr,
+        billingAddress: addr,
+        shippingAddress: newShippingAddress.trim() || addr,
+        stateCode: cleanedGstin ? cleanedGstin.slice(0, 2) : '27',
+        paymentTerms: newPaymentTerms,
         openingBalancePaise: 0,
-        creditLimitPaise: 50000000,
+        creditLimitPaise: newCreditLimitPaise,
       };
       const action =
         partyType === 'customer'
@@ -101,9 +142,9 @@ export default function PartySelect({
       onChange?.(action.id, action);
       dispatch(pushToast({ type: 'success', message: `${action.name} added.` }));
       setQuickAddOpen(false);
-      setNewName('');
-      setNewMobile('');
-      setNewAddress('');
+      resetQuickForm();
+    } catch (err) {
+      dispatch(pushToast({ type: 'error', message: err?.message || `Failed to add ${partyType}.` }));
     } finally {
       setSaving(false);
     }
@@ -190,22 +231,107 @@ export default function PartySelect({
 
       <Modal
         open={quickAddOpen}
-        onClose={() => setQuickAddOpen(false)}
+        onClose={() => {
+          setQuickAddOpen(false);
+          resetQuickForm();
+        }}
         title={`Quick Add ${partyType === 'customer' ? 'Customer' : 'Vendor'}`}
-        size="sm"
+        size="lg"
       >
         <form onSubmit={handleQuickSave} className="space-y-3">
-          <Input label="Name" required value={newName} onChange={(e) => setNewName(e.target.value)} />
-          <Input
-            label="Mobile Number (10 digits)"
-            required
-            value={newMobile}
-            onChange={(e) => setNewMobile(e.target.value)}
-            placeholder="98XXXXXXXX"
-          />
-          <Input label="Address" value={newAddress} onChange={(e) => setNewAddress(e.target.value)} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Name"
+              required
+              value={newName}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                if (quickErrors.name) setQuickErrors((prev) => ({ ...prev, name: '' }));
+              }}
+              error={quickErrors.name}
+            />
+            <Input
+              label="Contact Person"
+              value={newContactPerson}
+              onChange={(e) => setNewContactPerson(e.target.value)}
+            />
+            <Input
+              label="Mobile Number (10 digits)"
+              required
+              inputMode="numeric"
+              maxLength={10}
+              value={newMobile}
+              onChange={(e) => {
+                setNewMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
+                if (quickErrors.mobile) setQuickErrors((prev) => ({ ...prev, mobile: '' }));
+              }}
+              error={quickErrors.mobile}
+              placeholder="98XXXXXXXX"
+            />
+            <Input
+              label="Email"
+              type="email"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="name@example.com"
+            />
+            <Input
+              label="GSTIN"
+              value={newGstin}
+              maxLength={15}
+              onChange={(e) => {
+                setNewGstin(e.target.value.toUpperCase());
+                if (quickErrors.gstin) setQuickErrors((prev) => ({ ...prev, gstin: '' }));
+              }}
+              error={quickErrors.gstin}
+              placeholder="15-character GSTIN"
+              className="tabular-nums-slashed uppercase"
+            />
+            <Input
+              label="PAN Card Number"
+              value={newPan}
+              maxLength={10}
+              onChange={(e) => {
+                setNewPan(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10));
+                if (quickErrors.pan) setQuickErrors((prev) => ({ ...prev, pan: '' }));
+              }}
+              error={quickErrors.pan}
+              placeholder="e.g. ABCDE1234F"
+              className="tabular-nums-slashed uppercase"
+            />
+            <Input
+              label="Billing Address"
+              value={newAddress}
+              onChange={(e) => setNewAddress(e.target.value)}
+              placeholder="Enter billing address"
+            />
+            <Input
+              label="Shipping Address (if different)"
+              value={newShippingAddress}
+              onChange={(e) => setNewShippingAddress(e.target.value)}
+              placeholder="Same as billing if blank"
+            />
+            <Select
+              label="Payment Terms"
+              options={PAYMENT_TERMS}
+              value={newPaymentTerms}
+              onChange={(e) => setNewPaymentTerms(e.target.value)}
+            />
+            <MoneyInput
+              label="Credit Limit"
+              valuePaise={newCreditLimitPaise}
+              onChangePaise={setNewCreditLimitPaise}
+            />
+          </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setQuickAddOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setQuickAddOpen(false);
+                resetQuickForm();
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" loading={saving}>

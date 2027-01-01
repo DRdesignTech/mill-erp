@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { masterService } from '@/services/masterService';
 import { PAYMENT_MODES } from '@/utils/constants';
+import { getPaymentFieldMeta, validatePaymentDetails } from '@/utils/paymentValidation';
 import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 
@@ -9,8 +10,9 @@ import Select from '@/components/ui/Select';
  * Keeps RRN, UTR, Transaction ID as strings to preserve leading zeros and resolves
  * real Company Bank Account UUIDs from the backend.
  */
-export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarning }) {
+export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarning, showErrors = false }) {
   const [companyBanks, setCompanyBanks] = useState([]);
+  const [touched, setTouched] = useState({});
   const mode = value.mode || 'UPI';
 
   useEffect(() => {
@@ -39,7 +41,14 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const meta = useMemo(() => getPaymentFieldMeta(mode), [mode]);
+  const validation = useMemo(() => validatePaymentDetails({ ...value, mode }), [value, mode]);
+
+  const markTouched = (k) => setTouched((prev) => (prev[k] ? prev : { ...prev, [k]: true }));
+  const fieldErr = (k) => (showErrors || touched[k] ? validation.errors[k] : undefined);
+
   const setField = (k, v) => {
+    markTouched(k);
     onChange({ ...value, [k]: v });
   };
 
@@ -47,12 +56,6 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
     value: b.id,
     label: `${b.label || b.bankName} (..${b.accountLast4 || '****'})`,
   }));
-
-  const showUPI = mode === 'UPI';
-  const showIMPS = mode === 'IMPS';
-  const showBankTransfer = mode === 'NEFT' || mode === 'RTGS' || mode === 'Bank Transfer';
-  const showCheque = mode === 'Cheque';
-  const showOther = mode === 'Other';
 
   const selectedBankId = value.companyBankAccountId || value.bankAccountId || companyBanks[0]?.id || '';
 
@@ -68,6 +71,7 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
             const nextMode = e.target.value;
             const defBankId = companyBanks.find((b) => b.isDefault)?.id || companyBanks[0]?.id || '';
             const nextBank = nextMode === 'Cash' ? '' : (/^[0-9a-f-]{36}$/i.test(selectedBankId) ? selectedBankId : defBankId);
+            setTouched({});
             onChange({
               ...value,
               mode: nextMode,
@@ -80,86 +84,117 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
         {mode !== 'Cash' && (
           <Select
             label="Company Bank Account"
+            required={meta.bankRequired}
             placeholder={bankOptions.length ? 'Select bank account' : 'No active bank accounts'}
             options={bankOptions}
             value={selectedBankId}
-            onChange={(e) =>
+            error={fieldErr('companyBankAccountId')}
+            onChange={(e) => {
+              markTouched('companyBankAccountId');
               onChange({
                 ...value,
                 companyBankAccountId: e.target.value || null,
                 bankAccountId: e.target.value,
-              })
-            }
+              });
+            }}
           />
         )}
 
-        {(showUPI || showIMPS || showBankTransfer || showOther) && (
+        {meta.transactionId.show && (
           <Input
-            label="Transaction ID / Reference"
+            label={meta.transactionId.label}
+            required={meta.transactionId.required}
             value={value.transactionId || ''}
             onChange={(e) => setField('transactionId', e.target.value)}
-            placeholder="e.g. TXN2026120401"
+            onBlur={() => markTouched('transactionId')}
+            placeholder={meta.transactionId.placeholder}
+            maxLength={35}
             className="tabular-nums-slashed"
+            error={fieldErr('transactionId')}
+            helperText={meta.transactionId.hint}
           />
         )}
 
-        {(showUPI || showIMPS) && (
+        {meta.rrn.show && (
           <Input
-            label="RRN Number (Optional)"
+            label={meta.rrn.label}
+            required={meta.rrn.required}
             value={value.rrn || ''}
-            onChange={(e) => setField('rrn', e.target.value)}
-            placeholder="12-digit RRN string"
+            onChange={(e) => setField('rrn', e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 12))}
+            onBlur={() => markTouched('rrn')}
+            placeholder={meta.rrn.placeholder}
+            maxLength={12}
             className="tabular-nums-slashed"
-            helperText={duplicateWarning && value.rrn ? duplicateWarning : undefined}
+            error={fieldErr('rrn')}
+            helperText={duplicateWarning && value.rrn ? duplicateWarning : meta.rrn.hint}
           />
         )}
 
-        {(showUPI || showBankTransfer) && (
+        {meta.utr.show && (
           <Input
-            label="UTR Number (Optional)"
+            label={meta.utr.label}
+            required={meta.utr.required}
             value={value.utr || ''}
-            onChange={(e) => setField('utr', e.target.value)}
-            placeholder="Bank UTR string"
+            onChange={(e) => setField('utr', e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 22))}
+            onBlur={() => markTouched('utr')}
+            placeholder={meta.utr.placeholder}
+            maxLength={22}
             className="tabular-nums-slashed"
-            helperText={duplicateWarning && value.utr ? duplicateWarning : undefined}
+            error={fieldErr('utr')}
+            helperText={duplicateWarning && value.utr ? duplicateWarning : meta.utr.hint}
           />
         )}
 
-        {showUPI && (
+        {meta.upiId.show && (
           <Input
-            label="UPI Handle / Details"
+            label={meta.upiId.label}
             value={value.bankUpiDetails || ''}
             onChange={(e) => setField('bankUpiDetails', e.target.value)}
-            placeholder="party@okaxis"
+            onBlur={() => markTouched('bankUpiDetails')}
+            placeholder={meta.upiId.placeholder}
+            error={fieldErr('bankUpiDetails')}
+            helperText={meta.upiId.hint}
           />
         )}
 
-        {showCheque && (
+        {meta.cheque.show && (
           <>
             <Input
               label="Cheque Number"
+              required
               value={value.instrumentNumber || value.chequeNumber || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                markTouched('instrumentNumber');
                 onChange({
                   ...value,
-                  instrumentNumber: e.target.value,
-                  chequeNumber: e.target.value,
-                })
-              }
+                  instrumentNumber: digits,
+                  chequeNumber: digits,
+                });
+              }}
+              onBlur={() => markTouched('instrumentNumber')}
               placeholder="6-digit cheque no"
+              maxLength={6}
+              inputMode="numeric"
               className="tabular-nums-slashed"
+              error={fieldErr('instrumentNumber')}
+              helperText={meta.cheque.hint}
             />
             <Input
               label="Cheque Date"
+              required
               type="date"
               value={value.instrumentDate || value.chequeDate || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                markTouched('instrumentDate');
                 onChange({
                   ...value,
                   instrumentDate: e.target.value,
                   chequeDate: e.target.value,
-                })
-              }
+                });
+              }}
+              onBlur={() => markTouched('instrumentDate')}
+              error={fieldErr('instrumentDate')}
             />
           </>
         )}
@@ -168,8 +203,8 @@ export default function PaymentDetailsForm({ value = {}, onChange, duplicateWarn
           label="Payment Remarks"
           value={value.remarks || ''}
           onChange={(e) => setField('remarks', e.target.value)}
-          placeholder="Notes about payment..."
-          containerClassName={mode === 'Cash' ? 'sm:col-span-2' : ''}
+          placeholder="Notes about payment (e.g. bank reference, bill details, partial payment note)..."
+          containerClassName="sm:col-span-2 lg:col-span-3"
         />
       </div>
 

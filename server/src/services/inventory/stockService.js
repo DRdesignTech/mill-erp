@@ -378,6 +378,58 @@ function resolveThresholdKg(thresholdMaps, warehouseId, productId, productMinSto
 /**
  * GET /stock: Product-level stock overview across all active godowns.
  */
+function standardRateToPerKg(product, defaultBagKg) {
+  if (!product || product.standardRate === null || product.standardRate === undefined) return new Decimal(0);
+  const std = toDecimal(product.standardRate);
+  if (std.lte(0)) return new Decimal(0);
+  const unit = String(product.unit || 'KG').toUpperCase();
+  if (unit === 'QUINTAL') return std.div(100);
+  if (unit === 'TON') return std.div(1000);
+  if (unit === 'BAG') {
+    const bw = product.bagWeightKg ? toDecimal(product.bagWeightKg) : defaultBagKg;
+    return bw.gt(0) ? std.div(bw) : new Decimal(0);
+  }
+  return std;
+}
+
+async function loadProductAvgRatesPerKg(products, defaultBagKg) {
+  const ids = [...new Set((products || []).map((p) => p.id).filter(Boolean))];
+  const rateMap = new Map();
+  if (ids.length === 0) return rateMap;
+
+  const aggRows = await prisma.purchaseLine.groupBy({
+    by: ['productId'],
+    where: {
+      productId: { in: ids },
+      purchase: { status: 'APPROVED' },
+    },
+    _sum: { amount: true, weightKg: true },
+  });
+
+  const avgByProd = new Map();
+  for (const row of aggRows) {
+    const wt = toDecimal(row._sum.weightKg || 0);
+    const amt = toDecimal(row._sum.amount || 0);
+    if (wt.gt(0) && amt.gt(0)) {
+      avgByProd.set(row.productId, amt.div(wt));
+    }
+  }
+
+  for (const p of products) {
+    if (avgByProd.has(p.id)) {
+      rateMap.set(p.id, { ratePerKg: avgByProd.get(p.id), source: 'PURCHASE_AVG' });
+    } else {
+      const stdKg = standardRateToPerKg(p, defaultBagKg);
+      if (stdKg.gt(0)) {
+        rateMap.set(p.id, { ratePerKg: stdKg, source: 'STANDARD' });
+      } else {
+        rateMap.set(p.id, { ratePerKg: new Decimal(0), source: 'NONE' });
+      }
+    }
+  }
+  return rateMap;
+}
+
 async function listStockOverview(query = {}) {
   const { page, pageSize, skip } = parsePagination(query);
   const q = query.q ? query.q.trim() : '';
@@ -420,6 +472,7 @@ async function listStockOverview(query = {}) {
   }
 
   const defaultBagKg = toDecimal(settings.operations.bagWeightKg || 50);
+  const rateMap = await loadProductAvgRatesPerKg(products, defaultBagKg);
 
   let items = products.map((p) => {
     const prodBals = balByProd.get(p.id) || [];
@@ -428,6 +481,9 @@ async function listStockOverview(query = {}) {
     const minKg = resolveThresholdKg(thresholdMaps, query.warehouseId || null, p.id, p.minStock);
     const activeAlerts = alertByProd.get(p.id) || [];
     const isLowStock = (minKg.gt(0) && totalKg.lte(minKg)) || activeAlerts.length > 0;
+    const rateInfo = rateMap.get(p.id) || { ratePerKg: new Decimal(0), source: 'NONE' };
+    const ratePerKg = rateInfo.ratePerKg;
+    const stockValue = totalKg.times(ratePerKg).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     return {
       productId: p.id,
@@ -440,6 +496,10 @@ async function listStockOverview(query = {}) {
       quintals: totalKg.div(100).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3),
       tons: totalKg.div(1000).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3),
       bags: bagWt.gt(0) ? totalKg.div(bagWt).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3) : '0.000',
+      avgRatePerKg: ratePerKg.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      avgRatePerQtl: ratePerKg.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      stockValue: stockValue.toFixed(2),
+      rateSource: rateInfo.source,
       minStockKg: formatQty(minKg),
       isLowStock,
       openAlertsCount: activeAlerts.length,
@@ -484,7 +544,7 @@ async function listStockByWarehouse(query = {}) {
     ];
   }
 
-  const [rows, thresholdMaps] = await Promise.all([
+  const [rows, thresholdMaps, settings] = await Promise.all([
     prisma.stockBalance.findMany({
       where,
       include: {
@@ -496,6 +556,7 @@ async function listStockByWarehouse(query = {}) {
             name: true,
             unit: true,
             bagWeightKg: true,
+            standardRate: true,
             minStock: true,
             category: { select: { id: true, code: true, name: true } },
           },
@@ -504,11 +565,18 @@ async function listStockByWarehouse(query = {}) {
       orderBy: [{ warehouse: { code: 'asc' } }, { product: { name: 'asc' } }],
     }),
     getActiveThresholdMap(prisma),
+    getInventorySettings(prisma),
   ]);
+
+  const defaultBagKg = toDecimal(settings.operations.bagWeightKg || 50);
+  const rateMap = await loadProductAvgRatesPerKg(rows.map((r) => r.product), defaultBagKg);
 
   let items = rows.map((r) => {
     const qtyKg = toDecimal(r.quantityKg);
     const minKg = resolveThresholdKg(thresholdMaps, r.warehouseId, r.productId, r.product.minStock);
+    const rateInfo = rateMap.get(r.productId) || { ratePerKg: new Decimal(0), source: 'NONE' };
+    const ratePerKg = rateInfo.ratePerKg;
+    const stockValue = qtyKg.times(ratePerKg).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
     return {
       warehouseId: r.warehouseId,
       warehouse: r.warehouse,
@@ -522,6 +590,10 @@ async function listStockByWarehouse(query = {}) {
       },
       quantityKg: formatQty(qtyKg),
       quintals: qtyKg.div(100).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3),
+      avgRatePerKg: ratePerKg.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      avgRatePerQtl: ratePerKg.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      stockValue: stockValue.toFixed(2),
+      rateSource: rateInfo.source,
       minStockKg: formatQty(minKg),
       isLowStock: minKg.gt(0) && qtyKg.lte(minKg),
       updatedAt: r.updatedAt,

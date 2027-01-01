@@ -114,7 +114,7 @@ export default function WarehousesPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted">Stored Stock</span>
-                  <span className="font-bold tabular-nums-slashed">{usedKg.toFixed(3)} KG ({(usedKg / 100).toFixed(1)} Qtl)</span>
+                  <span className="font-bold tabular-nums-slashed">{usedKg.toFixed(2)} KG ({(usedKg / 100).toFixed(2)} Qtl)</span>
                 </div>
                 <div>
                   <div className="flex justify-between text-[11px] text-muted mb-1">

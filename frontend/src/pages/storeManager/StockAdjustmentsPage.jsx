@@ -44,6 +44,7 @@ import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 const UNIT_TO_API = { KG: 'KG', Quintal: 'QUINTAL', Ton: 'TON', Bags: 'BAG', Bag: 'BAG' };
+const fmt2 = (val) => Number(val || 0).toFixed(2);
 
 export default function StockAdjustmentsPage() {
   const location = useLocation();
@@ -202,7 +203,7 @@ export default function StockAdjustmentsPage() {
           <div>
             <p className="text-[11px] font-medium text-muted">Godown Transfers</p>
             <p className="text-lg font-extrabold text-main tabular-nums-slashed mt-0.5">{transfersList.length}</p>
-            <p className="text-[11px] text-muted tabular-nums-slashed">{transfersTotalKg.toLocaleString('en-IN', { maximumFractionDigits: 1 })} KG moved</p>
+            <p className="text-[11px] text-muted tabular-nums-slashed">{transfersTotalKg.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} KG moved</p>
           </div>
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-info/10 text-info border border-info/20">
             <LuArrowRightLeft className="h-5 w-5" />
@@ -224,7 +225,7 @@ export default function StockAdjustmentsPage() {
           <div>
             <p className="text-[11px] font-medium text-muted">Opening Entries</p>
             <p className="text-lg font-extrabold text-main tabular-nums-slashed mt-0.5">{openingList.length}</p>
-            <p className="text-[11px] text-muted tabular-nums-slashed">{openingTotalKg.toLocaleString('en-IN', { maximumFractionDigits: 1 })} KG posted</p>
+            <p className="text-[11px] text-muted tabular-nums-slashed">{openingTotalKg.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} KG posted</p>
           </div>
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success/10 text-success border border-success/20">
             <LuPackage className="h-5 w-5" />
@@ -310,7 +311,7 @@ export default function StockAdjustmentsPage() {
                           const qtyKg = row ? Number(row.quantityKg || 0) : 0;
                           return {
                             value: p.id,
-                            label: `${p.name} — ${qtyKg.toFixed(3)} KG (${(qtyKg / 100).toFixed(2)} Qtl)`,
+                            label: `${p.name} — ${fmt2(qtyKg)} KG (${fmt2(qtyKg / 100)} Qtl)`,
                           };
                         })}
                         value={stockedProducts.some((p) => p.id === effTrf.productId) ? effTrf.productId : ''}
@@ -319,7 +320,7 @@ export default function StockAdjustmentsPage() {
                           stockedProducts.length === 0
                             ? 'This godown currently has no available stock.'
                             : effTrf.productId && selectedQtyKg > 0
-                            ? `Available: ${selectedQtyKg.toFixed(3)} KG (${(selectedQtyKg / 100).toFixed(2)} Qtl)`
+                            ? `Available: ${fmt2(selectedQtyKg)} KG (${fmt2(selectedQtyKg / 100)} Qtl)`
                             : undefined
                         }
                       />
@@ -399,7 +400,7 @@ export default function StockAdjustmentsPage() {
                     </span>
                   ),
                 }),
-                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'whitespace-nowrap tabular-nums-slashed font-semibold', render: (r) => `${r.totalWeightKg} KG` }),
+                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'whitespace-nowrap tabular-nums-slashed font-semibold', render: (r) => `${fmt2(r.totalWeightKg)} KG` }),
                 alignCol({ key: 'reason', label: 'Notes', render: (r) => renderTruncated(r.reason || '—', 'max-w-[140px] xl:max-w-[200px]') }),
                 alignCol({ key: 'status', label: 'Status', cellClassName: 'whitespace-nowrap', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
                 alignCol({
@@ -456,7 +457,7 @@ export default function StockAdjustmentsPage() {
                 alignCol({ key: 'documentNumber', label: 'Ref #', render: (r) => <span className="font-bold">{r.documentNumber || 'Draft'}</span> }),
                 alignCol({ key: 'documentDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate) }),
                 alignCol({ key: 'direction', label: 'Dir', render: (r) => <Badge variant={r.direction === 'IN' ? 'success' : 'warning'} className={COMPACT_BADGE}>{r.direction}</Badge> }),
-                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${r.totalWeightKg} KG` }),
+                alignCol({ key: 'totalWeightKg', label: 'Weight', align: 'right', cellClassName: 'tabular-nums-slashed', render: (r) => `${fmt2(r.totalWeightKg)} KG` }),
                 alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
                 alignCol({ key: 'reason', label: 'Reason', render: (r) => renderTruncated(r.reason, 'max-w-[115px] xl:max-w-[190px]') }),
                 alignCol({
@@ -541,7 +542,7 @@ export default function StockAdjustmentsPage() {
                   const qtyKg = row ? Number(row.quantityKg || 0) : 0;
                   return {
                     value: p.id,
-                    label: `${p.name} — ${qtyKg.toFixed(3)} KG (${(qtyKg / 100).toFixed(2)} Qtl)`,
+                    label: `${p.name} — ${fmt2(qtyKg)} KG (${fmt2(qtyKg / 100)} Qtl)`,
                   };
                 })}
                 value={effOp.productId}
@@ -565,7 +566,7 @@ export default function StockAdjustmentsPage() {
                 alignCol({ key: 'documentNumber', label: 'Doc #', render: (r) => <span className="font-bold">{r.documentNumber}</span> }),
                 alignCol({ key: 'documentDate', label: 'Date', cellClassName: 'tabular-nums-slashed', render: (r) => formatDate(r.documentDate) }),
                 alignCol({ key: 'warehouse', label: 'Godown', render: (r) => r.warehouse?.name || '—' }),
-                alignCol({ key: 'totalWeightKg', label: 'Weight (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${r.totalWeightKg} KG` }),
+                alignCol({ key: 'totalWeightKg', label: 'Weight (KG)', align: 'right', cellClassName: 'tabular-nums-slashed font-semibold', render: (r) => `${fmt2(r.totalWeightKg)} KG` }),
                 alignCol({ key: 'status', label: 'Status', render: (r) => <Badge status={r.status} className={COMPACT_BADGE} /> }),
                 alignCol({
                   key: 'actions',

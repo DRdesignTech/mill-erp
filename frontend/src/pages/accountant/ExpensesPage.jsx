@@ -40,6 +40,7 @@ import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import MoneyInput from '@/components/shared/MoneyInput';
 import PaymentDetailsForm from '@/components/shared/PaymentDetailsForm';
+import { validatePaymentDetails } from '@/utils/paymentValidation';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import PrintLayout from '@/components/shared/PrintLayout';
 import AttachmentViewer from '@/components/shared/AttachmentViewer';
@@ -132,6 +133,8 @@ export default function ExpensesPage() {
     if (!form.payeeName.trim()) return setError('Paid To (person, staff, or shop name) is required.');
     if (!isNotFutureDate(form.date)) return setError('Expense date cannot be in the future.');
     if (!(form.amountPaise > 0)) return setError('Amount must be greater than ₹0.');
+    const payCheck = validatePaymentDetails(form.payment);
+    if (!payCheck.valid) return setError(payCheck.firstError);
 
     const selectedCat = categories.find((c) => c.id === form.categoryId);
     const metaParts = [];

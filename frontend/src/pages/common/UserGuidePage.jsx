@@ -18,11 +18,13 @@ import {
   LuArrowLeft,
   LuCircleCheck,
   LuLayers,
+  LuKeyboard,
   LuX,
 } from 'react-icons/lu';
 import { toggleTheme, logoutUser, setHydratedSession, selectTheme, selectCurrentRoleObj } from '@/store/slices/authSlice';
 import { setStoredSession } from '@/services/apiClient';
 import { GUIDE_CATEGORIES, GUIDE_ROLES, GUIDE_SECTIONS, GUIDE_FAQS } from '@/data/erpUserGuideData';
+import { SHORTCUT_GROUPS } from '@/data/shortcuts';
 
 function GuideScreenshot({ sectionId, title, onZoom }) {
   const [hidden, setHidden] = useState(false);
@@ -116,7 +118,7 @@ export default function UserGuidePage() {
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return undefined;
-    const ids = [...filteredSections.map((s) => s.id), 'roles', 'faqs'];
+    const ids = [...filteredSections.map((s) => s.id), 'shortcuts', 'roles', 'faqs'];
     const elements = ids
       .map((id) => document.getElementById(`guide-${id}`))
       .filter(Boolean);
@@ -305,6 +307,20 @@ export default function UserGuidePage() {
                 <li>
                   <button
                     type="button"
+                    onClick={() => scrollToSection('shortcuts')}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition-colors ${
+                      activeId === 'shortcuts'
+                        ? 'bg-accent/10 text-accent font-semibold'
+                        : 'text-main/80 hover:bg-surface-alt'
+                    }`}
+                  >
+                    <LuKeyboard className="h-3.5 w-3.5 text-muted shrink-0" />
+                    <span>Keyboard Shortcuts</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
                     onClick={() => scrollToSection('roles')}
                     className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition-colors ${
                       activeId === 'roles'
@@ -487,6 +503,48 @@ export default function UserGuidePage() {
               </section>
             ))
           )}
+
+          {/* Keyboard Shortcuts Reference */}
+          <section id="guide-shortcuts" className="scroll-mt-20 rounded-2xl border border-border bg-surface p-5 sm:p-6 shadow-xs space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-main flex items-center gap-2">
+                <LuKeyboard className="h-5 w-5 text-accent" />
+                Keyboard Shortcuts (TallyPrime Style)
+              </h3>
+              <p className="text-xs text-muted mt-1">
+                Press these keys anywhere inside Mill ERP, or click the keyboard icon in the Topbar to open the right-side quick launcher.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {SHORTCUT_GROUPS.map((group) => (
+                <div key={group.title} className="rounded-xl border border-border bg-surface-alt/35 p-3.5 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
+                    {group.title}
+                  </p>
+                  <div className="space-y-1.5">
+                    {group.items.map((item) => (
+                      <div
+                        key={`${group.title}-${item.label}`}
+                        className="flex items-center justify-between gap-2 text-xs py-1 border-b last:border-b-0 border-border/50"
+                      >
+                        <span className="text-main">{item.label}</span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {item.keys.map((k, idx) => (
+                            <span key={k} className="inline-flex items-center gap-1">
+                              {idx > 0 && <span className="text-[10px] text-muted">+</span>}
+                              <kbd className="inline-flex min-w-[24px] items-center justify-center rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-bold font-mono text-main shadow-2xs">
+                                {k}
+                              </kbd>
+                            </span>
+                          ))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
 
           {/* Roles Matrix */}
           <section id="guide-roles" className="scroll-mt-20 rounded-2xl border border-border bg-surface p-5 sm:p-6 shadow-xs space-y-3">

@@ -26,7 +26,7 @@ const UNIT_TO_API = {
 function parsePaymentTermsDays(terms, fallback = 0) {
   if (typeof terms === 'number' && Number.isFinite(terms)) return terms;
   const str = String(terms || '').trim().toLowerCase();
-  if (!str || str === 'immediate') return 0;
+  if (!str || str === 'immediate' || str === 'advance' || str === 'not applicable') return 0;
   const match = str.match(/(\d+)/);
   return match ? Number(match[1]) : fallback;
 }
@@ -138,10 +138,10 @@ function buildPartyPayload(party, type) {
     billingAddress: party.billingAddress?.trim(),
     shippingAddress: party.shippingAddress?.trim(),
     paymentTermsDays: parsePaymentTermsDays(
-      party.paymentTermsDays ?? party.paymentTerms,
+      party.paymentTerms ?? party.paymentTermsDays,
       0
     ),
-    paymentTermsNote: party.paymentTermsNote?.trim() || party.paymentTerms,
+    paymentTermsNote: party.paymentTerms?.trim() || party.paymentTermsNote?.trim(),
     openingBalance: openingRupees,
     openingBalanceSide:
       openingRupees > 0 ? party.openingBalanceSide || defaultSide : undefined,
@@ -360,7 +360,7 @@ export const masterService = {
       });
       return normalizeParty(updated);
     }
-    const partyType = body.type || defaultType;
+    const partyType = body.type || type;
     const createEndpoint =
       partyType === 'VENDOR'
         ? `${API_ENDPOINTS.PARTIES}/vendor`

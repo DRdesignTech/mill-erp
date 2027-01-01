@@ -44,6 +44,10 @@ export default function VendorFormPage() {
           mobile: '',
           email: '',
           address: '',
+          addressLine1: '',
+          city: '',
+          state: '',
+          pincode: '',
           gstin: '',
           pan: '',
           bankName: '',
@@ -86,8 +90,18 @@ export default function VendorFormPage() {
     try {
       const allTypes = vendorTypes.length ? vendorTypes : lookupTypes;
       const matchedType = allTypes.find((t) => t.name === form.vendorType || t.id === form.vendorTypeId);
+      const addrParts = [form.addressLine1 || form.address, form.city, form.state].filter((s) => String(s || '').trim());
+      const formattedAddr = addrParts.length
+        ? `${addrParts.join(', ')}${form.pincode ? ` - ${form.pincode}` : ''}`
+        : '';
       const payload = {
         ...form,
+        addressLine1: (form.addressLine1 || form.address || '').trim(),
+        address: (form.addressLine1 || form.address || '').trim(),
+        city: (form.city || '').trim(),
+        state: (form.state || '').trim(),
+        pincode: (form.pincode || '').trim(),
+        billingAddress: formattedAddr || undefined,
         vendorTypeId: matchedType?.id || form.vendorTypeId || undefined,
         gstin: form.gstin ? form.gstin.toUpperCase() : '',
         pan: form.pan ? form.pan.toUpperCase() : '',
@@ -218,7 +232,42 @@ export default function VendorFormPage() {
               <Input label="GSTIN" value={form.gstin} onChange={(e) => setField('gstin', e.target.value.toUpperCase())} error={errors.gstin} className="tabular-nums-slashed" />
               <Input label="PAN" value={form.pan} onChange={(e) => setField('pan', e.target.value.toUpperCase())} error={errors.pan} className="tabular-nums-slashed" />
             </div>
-            <Input label="Address / Mandi Location" value={form.address} onChange={(e) => setField('address', e.target.value)} />
+            <div className="rounded-lg border border-border bg-surface-alt/35 p-3 space-y-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted">Address / Mandi Location</p>
+              <Input
+                label="Street / Mandi Yard / Area"
+                value={form.addressLine1 ?? form.address ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setDirty(true);
+                  setForm((prev) => ({ ...prev, addressLine1: v, address: v }));
+                }}
+                placeholder="e.g. Krishi Upaj Mandi, Shop 14"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <Input
+                  label="District / City"
+                  value={form.city || ''}
+                  onChange={(e) => setField('city', e.target.value)}
+                  placeholder="e.g. Gondia"
+                />
+                <Input
+                  label="State"
+                  value={form.state || ''}
+                  onChange={(e) => setField('state', e.target.value)}
+                  placeholder="e.g. Maharashtra"
+                />
+                <Input
+                  label="Pincode"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={form.pincode || ''}
+                  onChange={(e) => setField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="e.g. 441601"
+                  className="tabular-nums-slashed"
+                />
+              </div>
+            </div>
           </div>
         </Card>
 
